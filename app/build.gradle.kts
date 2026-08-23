@@ -4,15 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.henrycattery.chatbotcodehtml"
-    compileSdk {
-        version = release(36) {
-            minorApiLevel = 1
-        }
-    }
+    namespace = "com.henry.htmlshell"
+    compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.henrycattery.chatbotcodehtml"
+        applicationId = "com.henry.htmlshell"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
@@ -34,6 +30,7 @@ android {
     }
     buildFeatures {
         compose = true
+        viewBinding = true
     }
 }
 
@@ -46,6 +43,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation("androidx.webkit:webkit:1.14.0")
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

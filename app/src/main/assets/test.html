@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebView Secure Context Test</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #0f1115;
+    color: #e8e8ea;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 16px;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 16px 14px 40px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .status {
+    background: #161a22;
+    border: 1px solid #262c38;
+    border-radius: 12px;
+    padding: 16px;
+    margin: 14px 0;
+  }
+  .secure { font-size: 26px; font-weight: 800; letter-spacing: .3px; }
+  .secure.ok { color: #35d07f; }
+  .secure.bad { color: #ff5c5c; }
+  .href {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    color: #9aa4b2;
+    word-break: break-all;
+    margin-top: 6px;
+  }
+  video {
+    display: block;
+    width: 100%;
+    max-width: 480px;
+    aspect-ratio: 16 / 9;
+    margin: 0 auto 14px;
+    background: #000;
+    border: 1px solid #262c38;
+    border-radius: 10px;
+    object-fit: cover;
+  }
+  .toolbar { margin: 0 0 10px; text-align: right; }
+  button {
+    background: #2b6df6;
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:active { transform: scale(.97); }
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; vertical-align: top; }
+  th {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: .6px;
+    color: #8b93a1;
+    border-bottom: 1px solid #262c38;
+  }
+  td { border-bottom: 1px solid #1d222c; }
+  td.name { font-weight: 600; white-space: nowrap; }
+  td.detail {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    color: #b6bdc9;
+    word-break: break-word;
+  }
+  .pill {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .4px;
+  }
+  .pill.pass { background: #12331f; color: #35d07f; }
+  .pill.fail { background: #3a1520; color: #ff7a7a; }
+  .pill.run { background: #26304a; color: #8fb0ff; }
+  @media (max-width: 600px) {
+    table, thead, tbody, tr { display: block; }
+    thead { display: none; }
+    tr {
+      margin-bottom: 10px;
+      padding: 10px 12px;
+      background: #161a22;
+      border: 0;
+      border-radius: 10px;
+    }
+    td { display: block; border: 0; padding: 2px 0; }
+    td.detail { margin-top: 4px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>WebView Gate Test</h1>
+  <div class="status">
+    <div class="secure" id="secureBadge">…</div>
+    <div class="href" id="locationHref">…</div>
+  </div>
+
+  <video id="cam" autoplay playsinline muted></video>
+
+  <div class="toolbar">
+    <button id="rerun" type="button">Re-run</button>
+  </div>
+
+  <div class="tbl-wrap">
+    <table>
+      <thead>
+        <tr><th>Test</th><th>Result</th><th>Detail</th></tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+/* ---------- table rows ---------- */
+function addRow(name) {
+  const tr = document.createElement('tr');
+  const tdName = document.createElement('td'); tdName.className = 'name'; tdName.textContent = name;
+  const tdRes = document.createElement('td');
+  const pill = document.createElement('span'); pill.className = 'pill run'; pill.textContent = '…';
+  tdRes.appendChild(pill);
+  const tdDet = document.createElement('td'); tdDet.className = 'detail'; tdDet.textContent = '';
+  tr.appendChild(tdName); tr.appendChild(tdRes); tr.appendChild(tdDet);
+  $('tbody').appendChild(tr);
+  return { pill: pill, det: tdDet };
+}
+function setRow(row, ok, detail) {
+  row.pill.textContent = ok ? 'PASS' : 'FAIL';
+  row.pill.className = 'pill ' + (ok ? 'pass' : 'fail');
+  row.det.textContent = detail || '';
+}
+
+/* ---------- helpers ---------- */
+function stopStream(stream) { if (stream) stream.getTracks().forEach(t => t.stop()); }
+let videoStream = null;
+
+/* ---------- tests ---------- */
+async function tSecure() {
+  return { ok: window.isSecureContext === true, detail: String(window.isSecureContext) };
+}
+
+async function tOrigin() {
+  const ok = location.protocol === 'https:' && location.host === 'appassets.androidplatform.net';
+  return { ok: ok, detail: location.protocol + '//' + location.host };
+}
+
+async function tMediaDevices() {
+  const md = navigator.mediaDevices;
+  return { ok: !!md && typeof md.getUserMedia === 'function',
+           detail: md ? 'mediaDevices present' : 'mediaDevices missing' };
+}
+
+async function tVideo() {
+  stopStream(videoStream); videoStream = null;
+  $('cam').srcObject = null;
+  if (!navigator.mediaDevices) return { ok: false, detail: 'mediaDevices missing' };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    videoStream = stream;
+    const cam = $('cam');
+    cam.srcObject = stream;
+    cam.play().catch(function () {});
+    const n = stream.getVideoTracks().length;
+    return { ok: true, detail: 'stream attached to #cam, ' + n + ' video track' + (n === 1 ? '' : 's') };
+  } catch (e) {
+    return { ok: false, detail: e.name + ': ' + e.message };
+  }
+}
+
+async function tAudio() {
+  if (!navigator.mediaDevices) return { ok: false, detail: 'mediaDevices missing' };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const n = stream.getAudioTracks().length;
+    stopStream(stream);
+    return { ok: n > 0,
+             detail: n > 0 ? n + ' audio track' + (n === 1 ? '' : 's') + ' (mic released after check)'
+                           : 'no audio track in stream' };
+  } catch (e) {
+    return { ok: false, detail: e.name + ': ' + e.message };
+  }
+}
+
+function tGeolocation() {
+  return new Promise(function (resolve) {
+    if (!navigator.geolocation) return resolve({ ok: false, detail: 'navigator.geolocation missing' });
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        const c = pos.coords;
+        resolve({ ok: true,
+                  detail: 'lat ' + c.latitude.toFixed(5) + ', lon ' + c.longitude.toFixed(5) +
+                           ' (±' + Math.round(c.accuracy) + ' m)' });
+      },
+      function (err) {
+        const names = { 1: 'PERMISSION_DENIED', 2: 'POSITION_UNAVAILABLE', 3: 'TIMEOUT' };
+        resolve({ ok: false, detail: (names[err.code] || 'ERR_' + err.code) + ' ' + err.message });
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 }
+    );
+  });
+}
+
+function tSensors() {
+  return new Promise(function (resolve) {
+    let settled = false;
+    const timer = setTimeout(function () {
+      finish(false, 'timeout: no sensor event within 3s');
+    }, 3000);
+    function finish(ok, detail) {
+      if (!settled) { settled = true; clearTimeout(timer); resolve({ ok: ok, detail: detail }); }
+    }
+    function onEvent(ev) {
+      const d = ev.type === 'deviceorientation'
+        ? 'alpha ' + (ev.alpha != null ? ev.alpha.toFixed(1) : 'n/a')
+        : 'accel ' + (ev.accelerationIncludingGravity ? 'x ' + ev.accelerationIncludingGravity.x.toFixed(2) : 'n/a');
+      finish(true, ev.type + ' fired: ' + d);
+    }
+    function attach() {
+      window.addEventListener('deviceorientation', onEvent, { once: true });
+      window.addEventListener('devicemotion', onEvent, { once: true });
+    }
+    const requests = [];
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
+      requests.push(DeviceOrientationEvent.requestPermission().catch(function (e) { return e; }));
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function')
+      requests.push(DeviceMotionEvent.requestPermission().catch(function (e) { return e; }));
+    if (requests.length) Promise.all(requests).then(attach); else attach();
+  });
+}
+
+async function tClipboard() {
+  if (!navigator.clipboard) return { ok: false, detail: 'navigator.clipboard missing' };
+  try {
+    await navigator.clipboard.writeText('htmlshell-probe');
+  } catch (e) {
+    return { ok: false, detail: 'writeText failed: ' + e.name + ': ' + e.message };
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    return { ok: text === 'htmlshell-probe',
+             detail: text === 'htmlshell-probe' ? 'write + read roundtrip OK'
+                                                : 'read returned: ' + JSON.stringify(text) };
+  } catch (e) {
+    return { ok: true, detail: 'writeText OK; readText blocked: ' + e.name + ': ' + e.message };
+  }
+}
+
+async function tStorage() {
+  if (!navigator.storage || typeof navigator.storage.estimate !== 'function')
+    return { ok: false, detail: 'navigator.storage.estimate missing' };
+  try {
+    const est = await navigator.storage.estimate();
+    const mb = function (b) { return (b / 1048576).toFixed(1) + ' MB'; };
+    return { ok: true, detail: 'usage ' + mb(est.usage || 0) + ' / quota ' + mb(est.quota || 0) };
+  } catch (e) {
+    return { ok: false, detail: e.name + ': ' + e.message };
+  }
+}
+
+function tIndexedDB() {
+  return new Promise(function (resolve) {
+    if (!('indexedDB' in window)) return resolve({ ok: false, detail: 'indexedDB missing' });
+    let db = null;
+    function fail(d) { try { if (db) db.close(); } catch (e) {} resolve({ ok: false, detail: d }); }
+    const req = indexedDB.open('htmlshell-scratch', 1);
+    req.onupgradeneeded = function () { req.result.createObjectStore('kv'); };
+    req.onerror = function () { fail('open failed: ' + req.error.name); };
+    req.onsuccess = function () {
+      db = req.result;
+      const put = db.transaction('kv', 'readwrite').objectStore('kv').put('probe-value', 'probe');
+      put.onerror = function () { fail('put failed: ' + put.error.name); };
+      put.onsuccess = function () {
+        const get = db.transaction('kv').objectStore('kv').get('probe');
+        get.onerror = function () { fail('get failed: ' + get.error.name); };
+        get.onsuccess = function () {
+          const val = get.result;
+          const ok = val === 'probe-value';
+          db.close(); db = null;
+          const del = indexedDB.deleteDatabase('htmlshell-scratch');
+          del.onsuccess = function () {
+            resolve({ ok: ok, detail: ok ? 'put/get roundtrip OK, scratch db deleted'
+                                         : 'get returned: ' + JSON.stringify(val) });
+          };
+          del.onerror = function () {
+            resolve({ ok: ok, detail: (ok ? 'roundtrip OK; ' : 'get returned ' + JSON.stringify(val) + '; ') +
+                                     'deleteDatabase failed: ' + del.error.name });
+          };
+          del.onblocked = function () {
+            resolve({ ok: ok, detail: ok ? 'roundtrip OK; delete blocked' : 'get returned: ' + JSON.stringify(val) });
+          };
+        };
+      };
+    };
+  });
+}
+
+const TESTS = [
+  ['isSecureContext', tSecure],
+  ['protocol / host', tOrigin],
+  ['navigator.mediaDevices', tMediaDevices],
+  ['getUserMedia video (rear)', tVideo],
+  ['getUserMedia audio', tAudio],
+  ['geolocation', tGeolocation],
+  ['device sensors (3s)', tSensors],
+  ['clipboard', tClipboard],
+  ['storage.estimate', tStorage],
+  ['IndexedDB', tIndexedDB]
+];
+
+async function runAll() {
+  const tb = $('tbody');
+  while (tb.firstChild) tb.removeChild(tb.firstChild);
+  for (const entry of TESTS) {
+    const row = addRow(entry[0]);
+    try {
+      const r = await entry[1]();
+      setRow(row, !!r.ok, r.detail);
+    } catch (e) {
+      setRow(row, false, 'uncaught: ' + e.name + ': ' + e.message);
+    }
+  }
+}
+
+/* ---------- init ---------- */
+const badge = $('secureBadge');
+if (window.isSecureContext) { badge.textContent = 'SECURE CONTEXT'; badge.className = 'secure ok'; }
+else { badge.textContent = 'NOT SECURE'; badge.className = 'secure bad'; }
+$('locationHref').textContent = location.href;
+$('rerun').addEventListener('click', runAll);
+runAll();
+</script>
+</body>
+</html>

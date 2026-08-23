@@ -1,0 +1,435 @@
+package com.henry.htmlshell
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.util.Base64
+import android.util.Log
+import android.view.View
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewClientCompat
+import com.henry.htmlshell.databinding.ActivityMainBinding
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.net.URLDecoder
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+
+    private val assetLoader = WebViewAssetLoader.Builder()
+        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+        .build()
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            loadUrl()
+        }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingPhotoUri: Uri? = null
+
+    private val openDocumentsLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            filePathCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+            filePathCallback = null
+        }
+
+    private val captureLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val uris = mutableListOf<Uri>()
+            if (result.resultCode == RESULT_OK) {
+                result.data?.data?.let { uris.add(it) }
+                result.data?.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i).uri?.let { uris.add(it) }
+                    }
+                }
+                if (uris.isEmpty()) {
+                    val f = pendingPhotoUri?.path?.let { File(it) }
+                    if (f != null && f.exists() && f.length() > 0L) pendingPhotoUri?.let { uris.add(it) }
+                }
+            }
+            pendingPhotoUri = null
+            filePathCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+            filePathCallback = null
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        setupWebView()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (binding.webView.canGoBack()) {
+                    binding.webView.goBack()
+                } else {
+                    finish()
+                }
+            }
+        })
+        permissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.CAMERA,
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            )
+        )
+    }
+
+    private fun setupWebView() {
+        val webView = binding.webView
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.settings.javaScriptEnabled = true
+        webView.settings.domStorageEnabled = true
+        webView.settings.mediaPlaybackRequiresUserGesture = false
+        webView.settings.allowFileAccess = false
+        webView.settings.allowContentAccess = false
+        webView.settings.allowFileAccessFromFileURLs = false
+        webView.settings.allowUniversalAccessFromFileURLs = false
+        webView.webViewClient = object : WebViewClientCompat() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                val url = request.url
+                return when {
+                    isAssetUrl(url) -> assetLoader.shouldInterceptRequest(url)
+                    isAllowedHttps(url) -> null // real network, including OPTIONS preflight
+                    url.scheme == "http" || url.scheme == "https" -> blockedResponse()
+                    url.scheme == "data" || url.scheme == "blob" -> null
+                    else -> blockedResponse() // file://, content://, other schemes — no escape
+                }
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+                return !isAssetUrl(request.url)
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                return !isAssetUrl(Uri.parse(url))
+            }
+        }
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val allowed = request.resources.filter {
+                    it == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                }.toTypedArray()
+                if (allowed.isEmpty()) request.deny() else request.grant(allowed)
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback
+            ) {
+                callback.invoke(origin, true, false)
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: WebChromeClient.FileChooserParams
+            ): Boolean {
+                // cancel any still-open request before accepting a new one
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+
+                val acceptTypes =
+                    fileChooserParams.acceptTypes?.filter { it.isNotBlank() } ?: emptyList()
+
+                if (fileChooserParams.isCaptureEnabled) {
+                    launchCaptureChooser(acceptTypes)
+                } else {
+                    val mimes = acceptTypes.ifEmpty { listOf("image/*", "*/*") }.toTypedArray()
+                    openDocumentsLauncher.launch(mimes)
+                }
+                return true
+            }
+        }
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            handleDownload(url, userAgent, contentDisposition, mimeType)
+        }
+        // Native export path for in-page "Export .html" — added before loadUrl
+        webView.addJavascriptInterface(HtmlShellBridge(this), "HtmlShell")
+    }
+
+    private fun blockedResponse(): WebResourceResponse {
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Forbidden",
+            emptyMap(),
+            ByteArrayInputStream("blocked by HtmlShell".toByteArray(Charsets.UTF_8))
+        )
+    }
+
+    private fun launchCaptureChooser(acceptTypes: List<String>) {
+        val cameraDir = File(cacheDir, "camera")
+        if (!cameraDir.exists()) cameraDir.mkdirs()
+        val photoFile = File.createTempFile("capture_", ".jpg", cameraDir)
+        val photoUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", photoFile)
+        pendingPhotoUri = photoUri
+
+        val cameraIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        val galleryIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = acceptTypes.firstOrNull { it.startsWith("image/") } ?: "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        val chooser = Intent.createChooser(galleryIntent, "Choose image").apply {
+            putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(cameraIntent))
+        }
+        captureLauncher.launch(chooser)
+    }
+
+    /* ---------------- downloads / save ---------------- */
+
+    private fun handleDownload(
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+        if (url.isNullOrEmpty()) return
+        val uri = Uri.parse(url)
+        when {
+            url.startsWith("data:") || url.startsWith("blob:") ->
+                handleEmbeddedDownload(url, mimeType)
+            isAssetUrl(uri) -> saveAssetFile(uri, mimeType)
+            isAllowedHttps(uri) -> enqueueDownload(url, userAgent, contentDisposition, mimeType)
+            else -> toast("Download blocked by HtmlShell")
+        }
+    }
+
+    /** text/html embedded downloads are Chatbot Code exports — the HtmlShell bridge is the only
+     *  save path for those (exact JS filename); never produce a junk "export.html" here. */
+    private fun handleEmbeddedDownload(url: String, mimeType: String?) {
+        val isHtml = mimeType?.startsWith("text/html") == true || url.startsWith("data:text/html")
+        if (isHtml) {
+            Log.d("HtmlShell", "HTML export handled by bridge; skipping embedded download: $url")
+            return
+        }
+        if (url.startsWith("data:")) saveDataUrl(url, mimeType) else saveBlobUrl(url, mimeType)
+    }
+
+    private fun enqueueDownload(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+        val fileName = URLUtil.guessFileName(
+            url,
+            contentDisposition ?: "",
+            mimeType ?: "application/octet-stream"
+        )
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle(fileName)
+            .setDescription(url)
+            .setMimeType(mimeType ?: "application/octet-stream")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(true)
+        val dm = getSystemService(DownloadManager::class.java)
+        try {
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            dm.enqueue(request)
+            toast("Download started: $fileName")
+        } catch (e: Exception) {
+            try {
+                request.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, fileName)
+                dm.enqueue(request)
+                toast("Download started (app folder): $fileName")
+            } catch (e2: Exception) {
+                toast("Download failed: ${e2.message}")
+            }
+        }
+    }
+
+    private fun saveDataUrl(dataUrl: String, mimeType: String?) {
+        try {
+            val comma = dataUrl.indexOf(',')
+            if (comma < 0) {
+                toast("Download failed: invalid data URL")
+                return
+            }
+            val meta = dataUrl.substring(5, comma)
+            val payload = dataUrl.substring(comma + 1)
+            val isBase64 = meta.contains(";base64")
+            val mime = mimeType?.takeIf { it.isNotBlank() }
+                ?: meta.substringBefore(';').ifEmpty { "application/octet-stream" }
+            val bytes = if (isBase64) {
+                Base64.decode(payload, Base64.DEFAULT)
+            } else {
+                URLDecoder.decode(payload, "UTF-8").toByteArray(Charsets.UTF_8)
+            }
+            saveBytes(bytes, filenameForMime(mime), mime)
+        } catch (e: Exception) {
+            toast("Download failed: ${e.message}")
+        }
+    }
+
+    private fun saveBlobUrl(blobUrl: String, mimeType: String?) {
+        val script = """
+            (function(){
+              window.__htmlshell_dl = '';
+              fetch("$blobUrl")
+                .then(function(r){ return r.arrayBuffer(); })
+                .then(function(buf){
+                  var bytes = new Uint8Array(buf);
+                  var bin = '';
+                  var CH = 32768;
+                  for (var i = 0; i < bytes.length; i += CH) {
+                    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+                  }
+                  window.__htmlshell_dl = btoa(bin);
+                })
+                .catch(function(e){ window.__htmlshell_dl = 'ERR:' + (e && e.message || e); });
+            })(); '';
+        """.trimIndent()
+        try {
+            binding.webView.evaluateJavascript(script, null)
+        } catch (e: Exception) {
+            toast("Download failed: ${e.message}")
+            return
+        }
+        pollBlobResult(0, filenameForMime(mimeType), mimeType)
+    }
+
+    private fun pollBlobResult(attempt: Int, fileName: String, mimeType: String?) {
+        if (attempt > 100) { // ~10s cap
+            toast("Download failed: timeout reading blob")
+            return
+        }
+        binding.webView.evaluateJavascript("window.__htmlshell_dl || ''") { result ->
+            try {
+                val value = result.trim().removeSurrounding("\"")
+                when {
+                    value.isEmpty() -> mainHandler.postDelayed(
+                        { pollBlobResult(attempt + 1, fileName, mimeType) }, 100
+                    )
+                    value.startsWith("ERR:") ->
+                        toast("Download failed: ${value.removePrefix("ERR:")}")
+                    else -> {
+                        val bytes = Base64.decode(value, Base64.NO_WRAP)
+                        saveBytes(bytes, fileName, mimeType ?: "application/octet-stream")
+                    }
+                }
+            } catch (e: Exception) {
+                toast("Download failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun saveAssetFile(uri: Uri, mimeType: String?) {
+        try {
+            val path = uri.path ?: return
+            if (!path.startsWith("/assets/")) {
+                toast("Download blocked")
+                return
+            }
+            val assetPath = path.removePrefix("/assets/")
+            val bytes = assets.open(assetPath).use { it.readBytes() }
+            val fileName = assetPath.substringAfterLast('/')
+            saveBytes(bytes, fileName, mimeType ?: "application/octet-stream")
+        } catch (e: Exception) {
+            toast("Download failed: ${e.message}")
+        }
+    }
+
+    private fun filenameForMime(mime: String?): String {
+        val ext = when (mime?.lowercase()?.substringBefore(';')?.trim()) {
+            "text/markdown", "text/x-markdown" -> "md"
+            "application/json" -> "json"
+            "text/plain" -> "txt"
+            "text/html" -> "html"
+            "text/csv" -> "csv"
+            "text/xml", "application/xml" -> "xml"
+            "text/yaml", "application/x-yaml" -> "yaml"
+            "image/png" -> "png"
+            "image/jpeg" -> "jpg"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "image/svg+xml" -> "svg"
+            "application/pdf" -> "pdf"
+            "application/zip" -> "zip"
+            else -> null
+        }
+        return if (ext != null) "export.$ext" else "export.bin"
+    }
+
+    @SuppressLint("ObsoleteSdkInt")
+    private fun saveBytes(bytes: ByteArray, fileName: String, mime: String) {
+        val safeName = fileName.substringAfterLast('/').ifEmpty { "export.bin" }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, mime.ifEmpty { "application/octet-stream" })
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IOException("MediaStore insert failed")
+                resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IOException("MediaStore stream failed")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                toast("Saved to Downloads: $safeName")
+            } else {
+                // API < 29: app-specific folder — no storage permission required
+                val dir = File(
+                    getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir,
+                    "downloads"
+                )
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, safeName).writeBytes(bytes)
+                toast("Saved to app folder: $safeName")
+            }
+        } catch (e: Exception) {
+            toast("Save failed: ${e.message}")
+        }
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun loadUrl() {
+        binding.webView.loadUrl("https://$ASSET_HOST/assets/chatbot-code.html")
+    }
+}
