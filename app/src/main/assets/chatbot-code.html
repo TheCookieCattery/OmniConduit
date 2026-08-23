@@ -217,6 +217,14 @@ body.standalone .pwa-only{display:inline-flex}
 .chat-item.dragging{opacity:.45}
 .chat-item.drag-before{box-shadow:inset 0 2px 0 0 var(--accent)}
 .chat-item.drag-after{box-shadow:inset 0 -2px 0 0 var(--accent)}
+.chat-item-swipe{position:relative;overflow:hidden;border-radius:8px;margin-bottom:2px;background:#c0392b}
+.chat-item-swipe .swipe-bg{position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;padding:0 16px;color:#fff;font-size:12px;font-weight:600;pointer-events:none;letter-spacing:.02em}
+.chat-item-swipe .chat-item{position:relative;z-index:1;margin-bottom:0;background:var(--bg);touch-action:pan-y;transition:transform .12s ease-out;will-change:transform}
+html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"]) .chat-item-swipe .chat-item{background:var(--bg)}
+.sidebar .chat-item-swipe .chat-item{background:var(--bg-2)}
+.chat-item-swipe .chat-item.active{background:var(--bg-3)}
+.chat-item-swipe .chat-item.swiping{transition:none}
+.chat-item-swipe .chat-item.swipe-out{transition:transform .18s ease-in;transform:translateX(-110%)!important}
 .sidebar-footer{padding:8px;border-top:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .sidebar-footer button{padding:8px 6px;border-radius:8px;color:var(--fg-2);font-size:13px;display:flex;align-items:center;justify-content:center;gap:6px;min-width:0}
 .sidebar-footer button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -229,10 +237,11 @@ body.standalone .pwa-only{display:inline-flex}
 
 /* Main */
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
-.top-bar{padding:10px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;background:var(--bg)}
-.top-bar .title{flex:1;font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.top-bar select{font-size:13px;padding:6px 8px;min-width:180px}
-.mode-switch{display:inline-grid;grid-template-columns:1fr 1fr;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg-2);flex:none}
+.top-bar{padding:10px 16px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.top-bar-row{display:flex;align-items:center;gap:10px;min-width:0;width:100%}
+.top-bar .title{flex:1;font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.top-bar select{font-size:13px;padding:6px 8px;width:100%;min-width:0;max-width:none;box-sizing:border-box}
+.mode-switch{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg-2);width:100%;flex:none}
 .mode-tab{padding:6px 12px;font-size:12.5px;color:var(--fg-2);background:transparent;border-radius:0;min-width:54px}
 .mode-tab:hover{background:var(--bg-3);color:var(--fg)}
 .mode-tab.active{background:var(--accent);color:#fff}
@@ -580,10 +589,10 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   .sidebar-footer button{padding:10px 6px}
 
   /* Top bar: keep everything on one line on narrow screens */
-  .top-bar{padding:8px 12px;gap:6px;padding-top:max(8px, env(safe-area-inset-top));flex-wrap:wrap}
+  .top-bar{padding:8px 12px;gap:6px;padding-top:max(8px, env(safe-area-inset-top))}
   .top-bar .title{font-size:13px;flex:1;min-width:0}
-  .top-bar select{min-width:0;max-width:46vw;font-size:13px;padding:6px 6px}
-  .mode-switch{order:4;width:100%}
+  .top-bar select{width:100%;max-width:none;font-size:13px;padding:6px 6px}
+  .mode-switch{width:100%}
   .mode-tab{padding:7px 10px}
   .thinking-toggle{padding:5px 8px;font-size:11.5px}
   .thinking-toggle span:last-child{display:none}
@@ -643,7 +652,6 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
 /* Small phones */
 @media (max-width:380px){
-  .top-bar select{max-width:38vw}
   .thinking-toggle{padding:4px 6px}
   .new-chat{font-size:14px}
 }
@@ -694,15 +702,18 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
   <main class="main">
     <div class="top-bar">
-      <button class="icon-btn menu-btn" id="menuBtn">☰</button>
-      <span class="title" id="chatTitle">New chat</span>
+      <div class="top-bar-row">
+        <button class="icon-btn menu-btn" id="menuBtn">☰</button>
+        <span class="title" id="chatTitle">New chat</span>
+        <button class="icon-btn" id="scenarioBtn" data-i18n-title="scenario.edit.title" title="Edit scenario" style="display:none">🎬</button>
+      </div>
+      <div class="top-bar-row">
+        <select id="modelSelect" data-i18n-title="model.select.title" title="Select model"></select>
+      </div>
       <div class="mode-switch" role="tablist" aria-label="View mode">
         <button type="button" class="mode-tab active" id="chatModeBtn" data-mode="chat" data-i18n="mode.chat">Plan</button>
         <button type="button" class="mode-tab" id="codeModeBtn" data-mode="code" data-i18n="mode.code">Code</button>
       </div>
-      <button class="icon-btn" id="scenarioBtn" data-i18n-title="scenario.edit.title" title="Edit scenario" style="display:none">🎬</button>
-      <button type="button" class="thinking-toggle" id="thinkingToggle" data-i18n-title="thinking.toggle.title" title="Enable/show model thinking"><span class="sw"></span><span data-i18n="thinking.label">Thinking</span></button>
-      <select id="modelSelect" data-i18n-title="model.select.title" title="Select model"></select>
     </div>
 
     <section class="chat-view" id="chatView">
@@ -712,13 +723,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <button type="button" class="scroll-bottom-btn" id="scrollBottomBtn" data-i18n-title="scroll.bottom.title" data-i18n-aria="scroll.bottom.aria" title="Scroll to latest" aria-label="Scroll to latest">↓<span class="new-dot"></span></button>
         <div class="composer">
           <div class="attach-strip" id="attachStrip"></div>
-          <textarea id="input" rows="1" data-i18n-placeholder="composer.input.placeholder" placeholder="Type a message. Enter for newline, Ctrl/⌘+Enter to send. Paste/drop images and files supported…"></textarea>
+          <textarea id="input" rows="1" data-i18n-placeholder="composer.input.placeholder" placeholder="Long-press empty Send to finalize specs → Code."></textarea>
           <div class="composer-actions">
             <button class="icon-btn" id="attachImageBtn" data-i18n-title="attach.image.title" title="Upload image">🖼</button>
             <button class="icon-btn" id="attachFileBtn" data-i18n-title="attach.file.title" title="Upload file (PDF/Word/TXT/code)">📎</button>
             <button class="icon-btn" id="webSearchBtn" data-i18n-title="search.toggle.title" title="Web search (Kimi $web_search / Tavily)">🔍</button>
             <select id="effortSelect" class="effort-select" data-i18n-title="effort.select.title" title="Reasoning effort (Kimi / DeepSeek)">
-              <option value="">effort</option>
+              <option value="off" data-i18n="effort.off">Thinking: OFF</option>
               <option value="low">low</option>
               <option value="high">high</option>
               <option value="max">max</option>
@@ -729,7 +740,6 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <button class="icon-btn" id="clearBtn" data-i18n-title="chat.clear.title" title="Clear current chat">🗑</button>
             <span class="spacer"></span>
             <span class="hint" id="statusHint"></span>
-            <button class="icon-btn" id="runNowBtn" title="Run latest HTML (Code mode)" style="display:none">▶</button>
             <button class="send-btn" id="sendBtn" data-i18n-title="send.title" title="Send">➤</button>
           </div>
         </div>
@@ -1118,7 +1128,9 @@ const DEFAULT_STATE = {
     // 采样参数：留空 = 该字段完全不发送（本地小模型缺 top_k/min_p/presence_penalty 极易复读）
     topP:"", topK:"", minP:"", presencePenalty:"",
     thinkMode:"auto",       // auto | on | off —— 是否"请求"模型思考（与 showThinking 的"是否展示"分离）
-    reasoningEffort:"",     // "" | low | high | max —— Kimi K3 / DeepSeek reasoning_effort
+    reasoningEffort:"",     // legacy global; prefer plan/code specific
+    reasoningEffortPlan:"", // "" | low | high | max — Plan mode
+    reasoningEffortCode:"", // "" | low | high | max — Code mode
     webSearch:false,        // Kimi $web_search or Tavily tool loop
     tavilyKey:"",
     numCtx:"",              // Ollama num_ctx，留空 = 用服务端默认（常见 4096）
@@ -1134,7 +1146,9 @@ const DEFAULT_STATE = {
     imageDetail:"standard",
     attachmentKeepRecent:1
   },
-  lastModel:""
+  lastModel:"",           // legacy
+  lastModelPlan:"",
+  lastModelCode:""
 };
 
 /* ------------------------- i18n ------------------------- */
@@ -1267,7 +1281,10 @@ const I18N = {
     "thinking.done.hidden":"Thinking · hidden",
     "scroll.bottom.title":"Scroll to latest",
     "scroll.bottom.aria":"Scroll to latest content",
-    "composer.input.placeholder":"Type a message. Enter for newline, Ctrl/⌘+Enter to send. Paste/drop images and files supported…",
+    "composer.input.placeholder":"Long-press empty Send to finalize specs → Code.",
+    "composer.input.placeholder.plan":"Long-press empty Send to finalize specs → Code.",
+    "composer.input.placeholder.code":"Long-press empty Send to run the latest HTML.",
+    "effort.off":"Thinking: OFF",
     "attach.image.title":"Upload image",
     "attach.file.title":"Upload file (PDF/Word/TXT/code)",
     "search.toggle.title":"Web search (Kimi $web_search / Tavily)",
@@ -1567,7 +1584,10 @@ const I18N = {
     "thinking.done.hidden":"思考过程·已隐藏",
     "scroll.bottom.title":"滚到最新",
     "scroll.bottom.aria":"滚到最新内容",
-    "composer.input.placeholder":"输入消息，Enter 换行，Ctrl/⌘+Enter 发送。支持粘贴/拖拽图片和文件…",
+    "composer.input.placeholder":"长按空发送 → 整理规格并交给代码模式。",
+    "composer.input.placeholder.plan":"长按空发送 → 整理规格并交给代码模式。",
+    "composer.input.placeholder.code":"长按空发送 → 运行最新 HTML。",
+    "effort.off":"思考：关",
     "attach.image.title":"上传图片",
     "attach.file.title":"上传文件 (PDF/Word/TXT/代码)",
     "search.toggle.title":"联网搜索（Kimi $web_search / Tavily）",
@@ -1776,11 +1796,9 @@ const WELCOME_SUGGESTIONS = ["welcome.q1","welcome.q2","welcome.q3","welcome.q4"
 const WELCOME_TIP_KEYS = ["welcome.tip.1","welcome.tip.2","welcome.tip.3","welcome.tip.4","welcome.tip.5"];
 function hasConfiguredLLM(){
   const cfg = state && state.config; if(!cfg) return false;
-  // any provider with an API key set
-  if(["openai","kimi","claude","gemini","ollama"].some(p => (cfg[p]?.key||"").trim())) return true;
-  // ollama can work without key — count it if user has changed base from default OR fetched/used models
-  // (kept conservative: require explicit key for "configured" check to avoid false positives on defaults)
-  return false;
+  return ["openai","kimi","claude","gemini","ollama"].some(p => {
+    try{ return isProviderUsable(p); }catch{ return false; }
+  });
 }
 function createWelcomeChat(){
   const id = uid();
@@ -2070,6 +2088,18 @@ function loadState(){
       if(ac && (ac.mode||"plan")==="plan") merged.activePlanChatId = merged.activeChatId;
       if(ac && ac.mode==="code") merged.activeCodeChatId = merged.activeChatId;
     }
+    if(!merged.lastModelPlan && merged.lastModel) merged.lastModelPlan = merged.lastModel;
+    if(!merged.lastModelCode && merged.lastModel) merged.lastModelCode = merged.lastModel;
+    const gg = merged.general || {};
+    if(!(gg.reasoningEffortPlan === "low" || gg.reasoningEffortPlan === "high" || gg.reasoningEffortPlan === "max")){
+      if(gg.reasoningEffort === "low" || gg.reasoningEffort === "high" || gg.reasoningEffort === "max")
+        gg.reasoningEffortPlan = gg.reasoningEffort;
+    }
+    if(!(gg.reasoningEffortCode === "low" || gg.reasoningEffortCode === "high" || gg.reasoningEffortCode === "max")){
+      if(gg.reasoningEffort === "low" || gg.reasoningEffort === "high" || gg.reasoningEffort === "max")
+        gg.reasoningEffortCode = gg.reasoningEffort;
+    }
+    merged.general = gg;
     return merged;
   }catch(e){ console.error(e); return structuredClone(DEFAULT_STATE); }
 }
@@ -2634,7 +2664,7 @@ function newChat(){
   const id = uid();
   const mode = currentModeKey();
   const chat = {
-    id, title:t("chat.new.default"), model: state.lastModel || "",
+    id, title:t("chat.new.default"), model: lastModelForMode(mode) || "",
     systemPrompt: mode === "code" ? defaultCodeSystemPrompt() : defaultPlanSystemPrompt(),
     mode,
     messages: [], createdAt: Date.now()
@@ -2674,7 +2704,13 @@ function deleteChat(id){
 }
 function renameChat(id){
   const c = state.chats.find(x=>x.id===id); if(!c) return;
-  const nv = prompt(t("prompt.renameChat"), c.title); if(nv!=null){ c.title = nv.trim()||c.title; saveState(); renderChatList(); updateTopBar(); }
+  const nv = prompt(t("prompt.renameChat"), c.title);
+  if(nv!=null){
+    c.title = nv.trim()||c.title;
+    c.titleLocked = true;
+    c.autoTitleDone = true;
+    saveState(); renderChatList(); updateTopBar();
+  }
 }
 function switchChat(id){
   state.activeChatId = id;
@@ -3048,6 +3084,61 @@ async function runCompression(chat, opts={}){
   return true;
 }
 
+
+/* After the first user turn, ask the same model for a short chat title.
+   Non-blocking; provisional title (first-line slice) stays until this returns.
+   Not a full refactor — one lightweight oneShotLLM call. */
+async function maybeGenerateChatTitle(chat, modelId){
+  try{
+    if(!chat || chat.kind === "scenario" || chat.isWelcome) return;
+    if(chat.autoTitleDone || chat.titleLocked) return;
+    const users = chat.messages.filter(m => m.role === "user");
+    if(users.length !== 1) return;
+    const first = (users[0].content || "").trim();
+    if(!first && !(users[0].attachments && users[0].attachments.length)) return;
+    const defaultTitles = new Set([
+      "新对话", "New chat", "欢迎", "Welcome",
+      t("chat.new.default"), t("run.title.default")
+    ].filter(Boolean));
+    // Skip if user already renamed to something that is not the provisional slice / default
+    const provisional = (first || users[0].attachments?.[0]?.name || "").slice(0, 30);
+    if(chat.title && !defaultTitles.has(chat.title) && chat.title !== provisional){
+      chat.autoTitleDone = true;
+      return;
+    }
+    const sys =
+      "You name chat sessions. Reply with ONLY a short title, max 8 words / 40 characters. " +
+      "No quotes, no punctuation at the ends, no emoji unless essential, no explanation. " +
+      "Match the user's language. Capture the intent (e.g. plan or app being built).";
+    const user =
+      "First message:\n" + (first || "(attachment only: " + (users[0].attachments?.[0]?.name || "file") + ")") +
+      "\n\nTitle:";
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => { try{ ctrl.abort(); }catch{} }, 20000);
+    let raw = "";
+    try{
+      raw = await oneShotLLM(modelId, sys, user, ctrl.signal);
+    }finally{
+      clearTimeout(timer);
+    }
+    if(!raw) return;
+    let title = String(raw).trim().split(/\r?\n/)[0].trim();
+    title = title.replace(/^["'「『《]+|[《》"'」』.。!！?？:：]+$/g, "").trim();
+    title = title.replace(/^title\s*[:：]\s*/i, "").trim();
+    if(title.length > 48) title = title.slice(0, 48).trim();
+    if(!title || title.length < 2) return;
+    // Only apply if this chat is still the same first-turn session title-wise
+    if(chat.autoTitleDone || chat.titleLocked) return;
+    chat.title = title;
+    chat.autoTitleDone = true;
+    saveState();
+    renderChatList();
+    updateTopBar();
+  }catch(e){
+    console.warn("[autoTitle]", e);
+  }
+}
+
 /* Called after each scenario reply: auto-fold history into memory once the live
    context grows past the configured size. No button, no user action required. */
 async function maybeAutoCompress(chat){
@@ -3099,17 +3190,75 @@ function openaiVendorLabel(base){
     return main.charAt(0).toUpperCase() + main.slice(1);
   }catch{ return "OpenAI"; }
 }
+/* A provider is listed in the model dropdown only when it can actually be called. */
+function isProviderUsable(provider){
+  const cfg = state && state.config && state.config[provider];
+  if(!cfg) return false;
+  const key = (cfg.key || "").trim();
+  const base = (cfg.base || "").trim();
+  const models = parseModelLines(cfg.models);
+  if(!models.length) return false;
+  if(provider === "ollama"){
+    // Local: need a base URL (host) and at least one model name. Key optional.
+    return !!base;
+  }
+  // Cloud / OpenAI-compatible / Claude / Gemini / Kimi: API key required.
+  // Base may fall back to built-in defaults at request time, but without a key the call is useless.
+  return !!key;
+}
 function getAllModels(){
   const cfg = state.config;
   const list = [];
-  const openaiLabel = openaiVendorLabel(cfg.openai.base);
-  parseModelLines(cfg.openai.models).forEach(m=>list.push({id:`openai::${m}`, provider:"openai", model:m, label:`${openaiLabel} · ${m}`}));
-  parseModelLines((cfg.kimi||{}).models).forEach(m=>list.push({id:`kimi::${m}`, provider:"kimi", model:m, label:`Kimi · ${m}`}));
-  parseModelLines(cfg.claude.models).forEach(m=>list.push({id:`claude::${m}`, provider:"claude", model:m, label:`Claude · ${m}`}));
-  parseModelLines(cfg.gemini.models).forEach(m=>list.push({id:`gemini::${m}`, provider:"gemini", model:m, label:`Gemini · ${m}`}));
-  parseModelLines(cfg.ollama.models).forEach(m=>list.push({id:`ollama::${m}`, provider:"ollama", model:m, label:`${t("vendor.local")} · ${m}`}));
+  if(isProviderUsable("openai")){
+    const openaiLabel = openaiVendorLabel(cfg.openai.base);
+    parseModelLines(cfg.openai.models).forEach(m=>list.push({id:`openai::${m}`, provider:"openai", model:m, label:`${openaiLabel} · ${m}`}));
+  }
+  if(isProviderUsable("kimi")){
+    parseModelLines((cfg.kimi||{}).models).forEach(m=>list.push({id:`kimi::${m}`, provider:"kimi", model:m, label:`Kimi · ${m}`}));
+  }
+  if(isProviderUsable("claude")){
+    parseModelLines(cfg.claude.models).forEach(m=>list.push({id:`claude::${m}`, provider:"claude", model:m, label:`Claude · ${m}`}));
+  }
+  if(isProviderUsable("gemini")){
+    parseModelLines(cfg.gemini.models).forEach(m=>list.push({id:`gemini::${m}`, provider:"gemini", model:m, label:`Gemini · ${m}`}));
+  }
+  if(isProviderUsable("ollama")){
+    parseModelLines(cfg.ollama.models).forEach(m=>list.push({id:`ollama::${m}`, provider:"ollama", model:m, label:`${t("vendor.local")} · ${m}`}));
+  }
   return list;
 }
+
+function lastModelForMode(mode){
+  mode = mode || currentModeKey();
+  if(mode === "code") return state.lastModelCode || state.lastModel || "";
+  return state.lastModelPlan || state.lastModel || "";
+}
+function setLastModelForMode(modelId, mode){
+  mode = mode || currentModeKey();
+  if(mode === "code") state.lastModelCode = modelId || "";
+  else state.lastModelPlan = modelId || "";
+  state.lastModel = modelId || ""; // legacy mirror
+}
+function reasoningEffortForMode(mode){
+  mode = mode || currentModeKey();
+  const g = state.general || {};
+  if(mode === "code"){
+    const v = g.reasoningEffortCode;
+    if(v === "low" || v === "high" || v === "max") return v;
+    return (g.reasoningEffort === "low" || g.reasoningEffort === "high" || g.reasoningEffort === "max") ? g.reasoningEffort : "";
+  }
+  const v = g.reasoningEffortPlan;
+  if(v === "low" || v === "high" || v === "max") return v;
+  return (g.reasoningEffort === "low" || g.reasoningEffort === "high" || g.reasoningEffort === "max") ? g.reasoningEffort : "";
+}
+function setReasoningEffortForMode(v, mode){
+  mode = mode || currentModeKey();
+  v = (v === "low" || v === "high" || v === "max") ? v : "";
+  if(mode === "code") state.general.reasoningEffortCode = v;
+  else state.general.reasoningEffortPlan = v;
+  state.general.reasoningEffort = v; // legacy mirror for settings display of "current"
+}
+
 function populateModelSelect(){
   const sel = document.getElementById("modelSelect");
   const models = getAllModels();
@@ -3121,11 +3270,13 @@ function populateModelSelect(){
     const o = document.createElement("option"); o.value=m.id; o.textContent=m.label; sel.appendChild(o);
   }
   const chat = currentChat();
-  const want = chat?.model || state.lastModel || models[0].id;
+  const mode = (chat && chat.mode === "code") ? "code" : currentModeKey();
+  const want = chat?.model || lastModelForMode(mode) || models[0].id;
   if(models.find(m=>m.id===want)) sel.value = want;
   else sel.value = models[0].id;
-  if(chat){ chat.model = sel.value; saveState(); }
-  state.lastModel = sel.value;
+  if(chat){ chat.model = sel.value; }
+  setLastModelForMode(sel.value, mode);
+  saveState();
 }
 
 /* ------------------------- Rendering ------------------------- */
@@ -3153,9 +3304,17 @@ function renderChatList(){
   const wantMode = currentModeKey();
   const visible = state.chats.filter(c => (c.mode || "plan") === wantMode);
   for(const c of visible){
+    const wrap = document.createElement("div");
+    wrap.className = "chat-item-swipe";
+    const bg = document.createElement("div");
+    bg.className = "swipe-bg";
+    bg.textContent = t("chat.action.delete") || "Delete";
+    wrap.appendChild(bg);
+
     const div = document.createElement("div");
     div.className = "chat-item"+(c.id===state.activeChatId?" active":"")+(isStreaming(c.id)?" streaming":"");
-    div.draggable = true;
+    // Desktop reorder only — touch devices use swipe-to-delete
+    div.draggable = !(("ontouchstart" in window) || (navigator.maxTouchPoints > 0));
     div.dataset.id = c.id;
     const icon = c.kind === "scenario" ? "🎬" : (wantMode === "code" ? "🧩" : "💬");
     const editBtn = c.kind === "scenario"
@@ -3171,6 +3330,7 @@ function renderChatList(){
         <button class="icon-btn" data-act="delete" title="${escapeHtml(t("chat.action.delete"))}">🗑</button>
       </span>`;
     div.addEventListener("click",(e)=>{
+      if(div.dataset.swiped === "1"){ e.preventDefault(); e.stopPropagation(); return; }
       const act = e.target.closest("button")?.dataset.act;
       if(act==="editScenario"){ e.stopPropagation(); openScenarioModal(c.id); }
       else if(act==="rename"){ e.stopPropagation(); renameChat(c.id); }
@@ -3178,6 +3338,7 @@ function renderChatList(){
       else switchChat(c.id);
     });
     div.addEventListener("dragstart",(e)=>{
+      if(!div.draggable){ e.preventDefault(); return; }
       _dragChatId = c.id; div.classList.add("dragging");
       e.dataTransfer.effectAllowed = "move";
       try{ e.dataTransfer.setData("text/plain", c.id); }catch{}
@@ -3200,9 +3361,68 @@ function renderChatList(){
       clearDragMarks();
       moveChat(_dragChatId, c.id, before);
     });
-    list.appendChild(div);
+    bindChatItemSwipe(div, c.id);
+    wrap.appendChild(div);
+    list.appendChild(wrap);
   }
 }
+/* Swipe left on a chat row → same as trash (confirm + deleteChat). */
+function bindChatItemSwipe(el, chatId){
+  const THRESH = 88;
+  let startX = 0, startY = 0, dx = 0, dy = 0, tracking = false, horizontal = null;
+  const reset = ()=>{
+    el.classList.remove("swiping");
+    el.style.transform = "";
+    el.dataset.swiped = "0";
+    tracking = false;
+    horizontal = null;
+    dx = 0; dy = 0;
+  };
+  el.addEventListener("touchstart", (e)=>{
+    if(e.touches.length !== 1) return;
+    const t = e.touches[0];
+    startX = t.clientX; startY = t.clientY;
+    tracking = true; horizontal = null; dx = 0; dy = 0;
+    el.classList.add("swiping");
+    el.dataset.swiped = "0";
+  }, {passive:true});
+  el.addEventListener("touchmove", (e)=>{
+    if(!tracking || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    dx = t.clientX - startX;
+    dy = t.clientY - startY;
+    if(horizontal === null){
+      if(Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      horizontal = Math.abs(dx) > Math.abs(dy);
+      if(!horizontal){ reset(); return; }
+    }
+    if(!horizontal) return;
+    // only swipe left (reveal delete)
+    const x = Math.min(0, dx);
+    el.style.transform = `translateX(${x}px)`;
+    if(e.cancelable) e.preventDefault();
+  }, {passive:false});
+  el.addEventListener("touchend", ()=>{
+    if(!tracking) return;
+    el.classList.remove("swiping");
+    if(horizontal && dx < -THRESH){
+      el.dataset.swiped = "1";
+      el.classList.add("swipe-out");
+      setTimeout(()=>{
+        // deleteChat prompts; if user cancels, re-render restores the row
+        deleteChat(chatId);
+        // if still present (cancelled), snap back via re-render
+        if(state.chats.some(c=>c.id===chatId)) renderChatList();
+      }, 160);
+    }else{
+      el.style.transform = "";
+      el.dataset.swiped = "0";
+    }
+    tracking = false; horizontal = null;
+  });
+  el.addEventListener("touchcancel", reset);
+}
+
 
 function updateTopBar(){
   const c = currentChat();
@@ -3418,7 +3638,7 @@ async function regenerateAssistant(idx){
   chat.messages = chat.messages.slice(0, idx);
   const sel = document.getElementById("modelSelect").value;
   if(!sel){ alert(t("alert.modelRequired")); return; }
-  chat.model = sel; state.lastModel = sel;
+  chat.model = sel; setLastModelForMode(sel, (chat.mode==='code'?'code':'plan'));
   const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
   chat.messages.push(aiMsg);
   saveState(); renderMessages();
@@ -3569,7 +3789,7 @@ async function sendMessage(){
   const sel = document.getElementById("modelSelect").value;
   if(!welcomeMode){
     if(!sel){ alert(t("alert.modelRequiredSend")); return; }
-    chat.model = sel; state.lastModel = sel;
+    chat.model = sel; setLastModelForMode(sel, (chat.mode==='code'?'code':'plan'));
   }
 
   const userMsg = {
@@ -3598,6 +3818,8 @@ async function sendMessage(){
     return;
   }
   await streamResponse(chat, aiMsg, sel);
+  // Background: replace provisional title with a short AI summary (first turn only).
+  maybeGenerateChatTitle(chat, sel);
   // Scenario chats: auto-fold older context into long-term memory when it grows too large.
   maybeAutoCompress(chat);
 }
@@ -4130,14 +4352,25 @@ function setAppMode(mode){
   renderMessages();
   updateTopBar();
   updateNewChatBtnLabel();
+  populateModelSelect();
+  updateEffortSelect();
   const sel = document.getElementById("modelSelect");
-  if(sel) sel.value = currentChat()?.model || state.lastModel || "";
+  if(sel) sel.value = currentChat()?.model || lastModelForMode(currentModeKey()) || "";
   syncComposerUI();
   saveState();
-  if(appMode === "chat" || (appMode === "code" && codeSubMode === "session")){
-    setTimeout(()=>document.getElementById("input")?.focus(), 0);
-  }
+  // Do not focus the composer on Plan/Code tab switch — pops the mobile keyboard.
 }
+
+function updateComposerPlaceholder(){
+  const ta = document.getElementById("input");
+  if(!ta) return;
+  const mode = currentModeKey();
+  const key = mode === "code" ? "composer.input.placeholder.code" : "composer.input.placeholder.plan";
+  const text = t(key) || t("composer.input.placeholder") || "";
+  ta.placeholder = text;
+  ta.setAttribute("data-i18n-placeholder", key);
+}
+
 function applyModeUI(){
   const isChat = appMode === "chat";
   const isCodeSession = appMode === "code" && codeSubMode === "session";
@@ -4149,11 +4382,10 @@ function applyModeUI(){
   document.getElementById("chatModeBtn").classList.toggle("active", isChat);
   const codeBtn = document.getElementById("codeModeBtn");
   if(codeBtn) codeBtn.classList.toggle("active", appMode === "code");
-  const runNow = document.getElementById("runNowBtn");
-  if(runNow) runNow.style.display = isCodeSession ? "inline-flex" : "none";
   // Scenario only makes sense in Plan mode
   const newSc = document.getElementById("newScenarioBtn");
   if(newSc) newSc.style.display = isChat ? "" : "none";
+  updateComposerPlaceholder();
 }
 function updateNewChatBtnLabel(){
   const btn = document.getElementById("newChatBtn");
@@ -4467,7 +4699,9 @@ function pickSearchTools(cfg){
 /* Provider-specific thinking params. Kept independent so DeepSeek's thinking
    object never hits Moonshot, and Kimi $web_search never hits DeepSeek. */
 function applyReasoningParams(optional, cfg, think){
-  const effort = state.general.reasoningEffort;
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  const mode = (chat && chat.mode === "code") ? "code" : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
+  const effort = reasoningEffortForMode(mode);
   const hasEffort = effort === "low" || effort === "high" || effort === "max";
   const ds = isDeepSeekEndpoint(cfg.base);
   const ks = isMoonshotEndpoint(cfg.base);
@@ -4613,8 +4847,11 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     optional.reasoning = think === "off" ? { exclude:true } : { effort:"medium" };
   }
   if(!onKimi) applyReasoningParams(optional, cfg, think);
-  else if(state.general.reasoningEffort === "low" || state.general.reasoningEffort === "high" || state.general.reasoningEffort === "max"){
-    optional.reasoning_effort = state.general.reasoningEffort;
+  else {
+    const chatK = (typeof currentChat === "function") ? currentChat() : null;
+    const modeK = (chatK && chatK.mode === "code") ? "code" : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
+    const efK = reasoningEffortForMode(modeK);
+    if(efK === "low" || efK === "high" || efK === "max") optional.reasoning_effort = efK;
   }
   const search = pickSearchTools(cfg);
   if(search) optional.tools = search.tools;
@@ -5176,8 +5413,13 @@ function updateSearchToggle(){
 function updateEffortSelect(){
   const el = document.getElementById("effortSelect");
   if(!el) return;
-  const v = state.general.reasoningEffort || "";
-  el.value = (v === "low" || v === "high" || v === "max") ? v : "";
+  // OFF is stored as empty effort + showThinking false
+  if(!state.general.showThinking){
+    el.value = "off";
+    return;
+  }
+  const v = reasoningEffortForMode(currentModeKey());
+  el.value = (v === "low" || v === "high" || v === "max") ? v : "high";
 }
 /* -------- 模型列表拉取 + 复选框选择器 -------- */
 async function fetchProviderModels(provider){
@@ -5951,7 +6193,6 @@ function init(){
   });
   document.getElementById("chatModeBtn").onclick = ()=>setAppMode("chat");
   document.getElementById("codeModeBtn").onclick = ()=>setAppMode("code");
-  document.getElementById("runNowBtn")?.addEventListener("click", ()=>runFromCurrentChat());
   // Run session controls
   document.getElementById("runBackBtn")?.addEventListener("click", leaveRunSession);
   document.getElementById("runReloadBtn")?.addEventListener("click", ()=>{
@@ -5987,7 +6228,7 @@ async function handoffPlanToCode(){
   chat.messages.push(userMsg);
   const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
   chat.messages.push(aiMsg);
-  chat.model = sel; state.lastModel = sel;
+  chat.model = sel; setLastModelForMode(sel, (chat.mode==='code'?'code':'plan'));
   saveState(); renderChatList(); renderMessages(); updateTopBar();
 
   try{
@@ -6104,9 +6345,18 @@ async function handoffPlanToCode(){
   };
   document.getElementById("effortSelect").onchange = ()=>{
     const v = document.getElementById("effortSelect").value || "";
-    state.general.reasoningEffort = (v === "low" || v === "high" || v === "max") ? v : "";
+    if(v === "off"){
+      state.general.showThinking = false;
+      setReasoningEffortForMode("", currentModeKey());
+    }else{
+      state.general.showThinking = true;
+      setReasoningEffortForMode(v, currentModeKey());
+    }
     const settingsEl = document.getElementById("cfg_reasoning_effort");
-    if(settingsEl) settingsEl.value = state.general.reasoningEffort;
+    if(settingsEl) settingsEl.value = reasoningEffortForMode(currentModeKey());
+    const showEl = document.getElementById("cfg_show_thinking");
+    if(showEl) showEl.checked = !!state.general.showThinking;
+    updateEffortSelect();
     saveState();
   };
   document.getElementById("thinkingToggle").onclick = (e)=>{
@@ -6157,7 +6407,10 @@ async function handoffPlanToCode(){
   };
 
   document.getElementById("modelSelect").addEventListener("change",(e)=>{
-    const c = currentChat(); if(c){ c.model = e.target.value; state.lastModel = e.target.value; saveState(); }
+    const c = currentChat();
+    if(c){ c.model = e.target.value; }
+    setLastModelForMode(e.target.value, currentModeKey());
+    saveState();
   });
 
   // 用户滚动 → 切换 stickToBottom；程序触发的滚动不算
