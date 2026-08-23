@@ -1,12 +1,9 @@
 package com.henry.htmlshell
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.DownloadManager
-import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
@@ -33,7 +30,6 @@ import androidx.webkit.WebViewClientCompat
 import com.henry.htmlshell.databinding.ActivityMainBinding
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.IOException
 import java.net.URLDecoder
 
 class MainActivity : ComponentActivity() {
@@ -251,11 +247,14 @@ class MainActivity : ComponentActivity() {
         contentDisposition: String?,
         mimeType: String?
     ) {
-        val fileName = URLUtil.guessFileName(
+        var fileName = URLUtil.guessFileName(
             url,
             contentDisposition ?: "",
             mimeType ?: "application/octet-stream"
         )
+        if (fileName == "download" || !fileName.contains('.')) {
+            fileName = HtmlShellSaver.fallbackName(mimeType)
+        }
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle(fileName)
             .setDescription(url)
@@ -296,7 +295,10 @@ class MainActivity : ComponentActivity() {
             } else {
                 URLDecoder.decode(payload, "UTF-8").toByteArray(Charsets.UTF_8)
             }
-            saveBytes(bytes, filenameForMime(mime), mime)
+            val result = HtmlShellSaver.save(
+                this, bytes, HtmlShellSaver.fallbackName(mime), mime
+            )
+            toast("Saved: ${result.publicPath ?: result.privateFile.absolutePath}")
         } catch (e: Exception) {
             toast("Download failed: ${e.message}")
         }
@@ -326,10 +328,10 @@ class MainActivity : ComponentActivity() {
             toast("Download failed: ${e.message}")
             return
         }
-        pollBlobResult(0, filenameForMime(mimeType), mimeType)
+        pollBlobResult(0, mimeType)
     }
 
-    private fun pollBlobResult(attempt: Int, fileName: String, mimeType: String?) {
+    private fun pollBlobResult(attempt: Int, mimeType: String?) {
         if (attempt > 100) { // ~10s cap
             toast("Download failed: timeout reading blob")
             return
@@ -339,13 +341,17 @@ class MainActivity : ComponentActivity() {
                 val value = result.trim().removeSurrounding("\"")
                 when {
                     value.isEmpty() -> mainHandler.postDelayed(
-                        { pollBlobResult(attempt + 1, fileName, mimeType) }, 100
+                        { pollBlobResult(attempt + 1, mimeType) }, 100
                     )
                     value.startsWith("ERR:") ->
                         toast("Download failed: ${value.removePrefix("ERR:")}")
                     else -> {
                         val bytes = Base64.decode(value, Base64.NO_WRAP)
-                        saveBytes(bytes, fileName, mimeType ?: "application/octet-stream")
+                        val name = HtmlShellSaver.fallbackName(mimeType)
+                        val result = HtmlShellSaver.save(
+                            this, bytes, name, mimeType ?: "application/octet-stream"
+                        )
+                        toast("Saved: ${result.publicPath ?: result.privateFile.absolutePath}")
                     }
                 }
             } catch (e: Exception) {
@@ -364,64 +370,12 @@ class MainActivity : ComponentActivity() {
             val assetPath = path.removePrefix("/assets/")
             val bytes = assets.open(assetPath).use { it.readBytes() }
             val fileName = assetPath.substringAfterLast('/')
-            saveBytes(bytes, fileName, mimeType ?: "application/octet-stream")
+            val result = HtmlShellSaver.save(
+                this, bytes, fileName, mimeType ?: "application/octet-stream"
+            )
+            toast("Saved: ${result.publicPath ?: result.privateFile.absolutePath}")
         } catch (e: Exception) {
             toast("Download failed: ${e.message}")
-        }
-    }
-
-    private fun filenameForMime(mime: String?): String {
-        val ext = when (mime?.lowercase()?.substringBefore(';')?.trim()) {
-            "text/markdown", "text/x-markdown" -> "md"
-            "application/json" -> "json"
-            "text/plain" -> "txt"
-            "text/html" -> "html"
-            "text/csv" -> "csv"
-            "text/xml", "application/xml" -> "xml"
-            "text/yaml", "application/x-yaml" -> "yaml"
-            "image/png" -> "png"
-            "image/jpeg" -> "jpg"
-            "image/webp" -> "webp"
-            "image/gif" -> "gif"
-            "image/svg+xml" -> "svg"
-            "application/pdf" -> "pdf"
-            "application/zip" -> "zip"
-            else -> null
-        }
-        return if (ext != null) "export.$ext" else "export.bin"
-    }
-
-    @SuppressLint("ObsoleteSdkInt")
-    private fun saveBytes(bytes: ByteArray, fileName: String, mime: String) {
-        val safeName = fileName.substringAfterLast('/').ifEmpty { "export.bin" }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                    put(MediaStore.Downloads.MIME_TYPE, mime.ifEmpty { "application/octet-stream" })
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val resolver = contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw IOException("MediaStore insert failed")
-                resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                    ?: throw IOException("MediaStore stream failed")
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-                toast("Saved to Downloads: $safeName")
-            } else {
-                // API < 29: app-specific folder — no storage permission required
-                val dir = File(
-                    getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir,
-                    "downloads"
-                )
-                if (!dir.exists()) dir.mkdirs()
-                File(dir, safeName).writeBytes(bytes)
-                toast("Saved to app folder: $safeName")
-            }
-        } catch (e: Exception) {
-            toast("Save failed: ${e.message}")
         }
     }
 

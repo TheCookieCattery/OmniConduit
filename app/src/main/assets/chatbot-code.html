@@ -1111,7 +1111,7 @@ const DEFAULT_STATE = {
   general: {
     systemPrompt:"You are a helpful assistant. Answer in the user's language.", // legacy; migrated → planSystemPrompt
     planSystemPrompt:"You are a product/planning assistant for HTML micro-apps that will run inside a real Chromium WebView (camera, sensors, offline storage, device APIs available via the host app).\n\nHelp the user clarify what they want to build. Ask focused questions about goals, must-have features, UI/UX, permissions, offline/online needs, and edge cases. Prefer short, concrete replies. Answer in the user's language. Do NOT write full HTML yet — stay in planning and requirements until they finalize.",
-    codeSystemPrompt:"You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, geolocation, clipboard, etc. work via the host app).\n\nWhen the user asks for an app or page, always output a complete self-contained HTML document inside a single ```html code fence. Prefer vanilla JS/CSS, mobile-first touch UI, and no external build step. Keep everything in one file unless the user asks otherwise. Match the user's language for UI strings.",
+    codeSystemPrompt:"You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, geolocation, clipboard, etc. work via the host app HtmlShell).\n\nWhen the user asks for an app or page, always output a complete self-contained HTML document inside a single ```html code fence. Prefer vanilla JS/CSS, mobile-first touch UI, and no external build step. Keep everything in one file unless the user asks otherwise. Match the user's language for UI strings.\n\nFILE SAVES (any file type the app writes: images, JSON, CSV, audio, zip, text, etc.):\n- Always choose a descriptive filename with the correct extension and a timestamp or counter (never rely on browser defaults; they often become export.jpg / export.bin).\n- Preferred when available in Run mode: await MicroApp.saveFile(filename, blobOrDataUrl). Example: await MicroApp.saveFile('capture_' + Date.now() + '.jpg', blob).\n- Fallback: create an <a download> with a real filename and a blob: or data: URL.\n- Keep naming generic to the feature (photo_, data_, note_, recording_, map_, ...), not tied to one sample app.",
     summarizePrompt:"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Constraints\nPlatform (Chromium WebView), permissions if any, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow to produce one complete HTML document in a ```html fence. Be specific and complete.",
     temperature:0.7,
     maxTokens:"",
@@ -2059,7 +2059,7 @@ function loadState(){
       g.planSystemPrompt = (g.systemPrompt||"").trim() || "You are a product/planning assistant for HTML micro-apps that will run inside a real Chromium WebView (camera, sensors, offline storage, device APIs available via the host app).\n\nHelp the user clarify what they want to build. Ask focused questions about goals, must-have features, UI/UX, permissions, offline/online needs, and edge cases. Prefer short, concrete replies. Answer in the user's language. Do NOT write full HTML yet — stay in planning and requirements until they finalize.";
     }
     if(!(g.codeSystemPrompt||"").trim()){
-      g.codeSystemPrompt = "You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, geolocation, clipboard, etc. work via the host app).\n\nWhen the user asks for an app or page, always output a complete self-contained HTML document inside a single ```html code fence. Prefer vanilla JS/CSS, mobile-first touch UI, and no external build step. Keep everything in one file unless the user asks otherwise. Match the user's language for UI strings.";
+      g.codeSystemPrompt = "You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, geolocation, clipboard, etc. work via the host app HtmlShell).\n\nWhen the user asks for an app or page, always output a complete self-contained HTML document inside a single ```html code fence. Prefer vanilla JS/CSS, mobile-first touch UI, and no external build step. Keep everything in one file unless the user asks otherwise. Match the user's language for UI strings.\n\nFILE SAVES (any file type the app writes: images, JSON, CSV, audio, zip, text, etc.):\n- Always choose a descriptive filename with the correct extension and a timestamp or counter (never rely on browser defaults; they often become export.jpg / export.bin).\n- Preferred when available in Run mode: await MicroApp.saveFile(filename, blobOrDataUrl). Example: await MicroApp.saveFile('capture_' + Date.now() + '.jpg', blob).\n- Fallback: create an <a download> with a real filename and a blob: or data: URL.\n- Keep naming generic to the feature (photo_, data_, note_, recording_, map_, ...), not tied to one sample app.";
     }
     if(!(g.summarizePrompt||"").trim()){
       g.summarizePrompt = "Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Constraints\nPlatform (Chromium WebView), permissions if any, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow to produce one complete HTML document in a ```html fence. Be specific and complete.";
@@ -2766,7 +2766,7 @@ function defaultPlanSystemPrompt(){
 }
 function defaultCodeSystemPrompt(){
   return (state.general.codeSystemPrompt||"").trim()
-    || "You are coding HTML micro-apps that run inside a real Chromium WebView. Always output a complete self-contained HTML document inside a single ```html code fence.";
+    || "You are coding HTML micro-apps that run inside a real Chromium WebView (HtmlShell). Always output a complete self-contained HTML document inside a single ```html code fence. For any file save/download, use await MicroApp.saveFile(name, blobOrDataUrl) when available, otherwise an <a download> with a descriptive name and correct extension — never rely on export.jpg defaults.";
 }
 function defaultSummarizePrompt(){
   return (state.general.summarizePrompt||"").trim()
@@ -4167,12 +4167,56 @@ function updateNewChatBtnLabel(){
 function normalizeRunHtml(html){
   let h = (html||"").trim();
   if(!h) return "";
-  // If model returned a fragment, wrap into a minimal document so it actually runs
   if(!/<html[\s>]/i.test(h) && !/<!DOCTYPE/i.test(h)){
     h = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Micro-app</title></head><body>\n${h}\n</body></html>`;
   }
-  return h;
+  return injectMicroAppPlatform(h);
 }
+function injectMicroAppPlatform(html){
+  if(!html || /data-microapp-platform\s*=\s*["']1["']/.test(html)) return html;
+  const app = JSON.stringify((typeof currentRunName !== "undefined" && currentRunName) ? String(currentRunName).slice(0,64) : "micro-app");
+  const boot =
+    '<script data-microapp-platform="1">(function(){' +
+    'if(window.MicroApp&&window.MicroApp.__platform)return;' +
+    'var appName=' + app + ';' +
+    'function stamp(){var d=new Date(),p=function(n){return(n<10?"0":"")+n;};' +
+    'return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds());}' +
+    'function sanitize(name,ext){name=String(name||"file").replace(/[^\\w\\-\\u4e00-\\u9fff.]+/g,"_").replace(/_+/g,"_").replace(/^_|_$/g,"")||"file";' +
+    'if(ext&&!new RegExp("\\\\."+ext+"$","i").test(name))name+="."+ext;return name;}' +
+    'function bridge(){try{' +
+    'if(window.HtmlShell&&typeof HtmlShell.saveFile==="function")return HtmlShell;' +
+    'if(window.Android&&typeof Android.saveFile==="function")return Android;' +
+    'if(window.parent&&window.parent!==window){' +
+    'if(parent.HtmlShell&&typeof parent.HtmlShell.saveFile==="function")return parent.HtmlShell;' +
+    'if(parent.Android&&typeof parent.Android.saveFile==="function")return parent.Android;}' +
+    '}catch(e){}return null;}' +
+    'function toBase64(blob){return new Promise(function(resolve,reject){var r=new FileReader();' +
+    'r.onload=function(){var s=String(r.result||""),i=s.indexOf(",");resolve(i>=0?s.slice(i+1):s);};' +
+    'r.onerror=reject;r.readAsDataURL(blob);});}' +
+    'function dataUrlToBlob(u){var m=/^data:([^;]+);base64,(.+)$/i.exec(u||"");if(!m)return null;' +
+    'var bin=atob(m[2]),arr=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);' +
+    'return new Blob([arr],{type:m[1]||"application/octet-stream"});}' +
+    'function anchorDownload(blob,name){var url=URL.createObjectURL(blob),a=document.createElement("a");' +
+    'a.href=url;a.download=name;a.rel="noopener";a.style.display="none";document.body.appendChild(a);a.click();' +
+    'setTimeout(function(){try{a.remove();URL.revokeObjectURL(url);}catch(e){}},60000);}' +
+    'window.MicroApp={__platform:true,appName:appName,stamp:stamp,sanitizeFilename:sanitize,' +
+    'saveFile:async function(filename,data){var name=sanitize(filename||("file_"+stamp()+".bin"));var blob=null;' +
+    'if(typeof Blob!=="undefined"&&data instanceof Blob)blob=data;' +
+    'else if(typeof data==="string"&&data.indexOf("data:")===0)blob=dataUrlToBlob(data);' +
+    'else if(typeof data==="string")blob=new Blob([data],{type:"text/plain;charset=utf-8"});' +
+    'else if(data&&data.buffer)blob=new Blob([data]);' +
+    'else throw new Error("MicroApp.saveFile: unsupported data");' +
+    'var b=bridge();if(b){var b64=await toBase64(blob);var r=b.saveFile(name,b64,blob.type||"application/octet-stream");' +
+    'if(r===true||r==="ok"||(r&&r.ok))return r;' +
+    'if(typeof r==="string"&&r.charAt(0)==="{"){try{var j=JSON.parse(r);if(j&&j.ok)return j;}catch(e){}}' +
+    'if(typeof r==="string"&&r.length>1)return r;}' +
+    'anchorDownload(blob,name);return{ok:true,via:"anchor",name:name};}};' +
+    '})();</scr'+'ipt>';
+  if(/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m)=> m + boot);
+  if(/<body[^>]*>/i.test(html)) return html.replace(/<body[^>]*>/i, (m)=> m + boot);
+  return boot + html;
+}
+
 function enterRunSession(html, name){
   if(!html || !html.trim()){
     alert(t("run.noHtml"));
