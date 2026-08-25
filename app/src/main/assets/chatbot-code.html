@@ -913,6 +913,10 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <div class="form-row"><label data-i18n="general.userName.label">User name (display)</label><input id="cfg_user_name" data-i18n-placeholder="general.userName.placeholder" placeholder="Me / Hen / Alex" /><span class="hint" data-i18n="general.userName.hint">Shown above your avatar and messages. The avatar uses the first character.</span></div>
           <div class="form-row"><label data-i18n="general.aiName.label">AI name (display)</label><input id="cfg_ai_name" data-i18n-placeholder="general.aiName.placeholder" placeholder="AI / Claude / GPT" /><span class="hint" data-i18n="general.aiName.hint">Shown above the assistant's avatar and messages.</span></div>
         </div>
+        <div class="form-row"><label data-i18n="general.titleModel.label">Title model (session names)</label>
+          <select id="cfg_title_model"></select>
+          <span class="hint" data-i18n="general.titleModel.hint">Used only to name chats after the first message. Empty / "Same as chat" uses the model you sent with. Prefer a cheap fast model (e.g. deepseek-v4-flash).</span>
+        </div>
         <div class="form-row"><label data-i18n="general.generalSystem.label">General mode · system prompt</label><textarea id="cfg_general_system" rows="3" placeholder="Helpful assistant…"></textarea><span class="hint" data-i18n="general.generalSystem.hint">Used for every message in General chat. Independent from Plan/Code.</span></div>
         <div class="form-row"><label data-i18n="general.planSystem.label">Plan mode · system prompt</label><textarea id="cfg_plan_system" rows="4" placeholder="Planning assistant…"></textarea><span class="hint" data-i18n="general.planSystem.hint">Used for every message in Plan mode (requirements, clarifying questions). Scenario chats still use their own scenario instructions.</span></div>
         <div class="form-row"><label data-i18n="general.codeSystem.label">Code mode · system prompt</label><textarea id="cfg_code_system" rows="4" placeholder="HTML micro-app coder…"></textarea><span class="hint" data-i18n="general.codeSystem.hint">Used for every message in Code mode. Full HTML only when the user says "Would you kindly".</span></div>
@@ -1145,6 +1149,7 @@ const DEFAULT_STATE = {
     contextTokenBudget:"",  // token 预算二级裁剪，留空 = 不启用
     historyN:40,
     showThinking:true,
+    titleModel:"",
     userName:"",
     aiName:"AI",
     scenarioAutoCompress:true,
@@ -1341,6 +1346,9 @@ const I18N = {
     "general.aiName.label":"AI name (display)",
     "general.aiName.placeholder":"AI / Claude / GPT",
     "general.aiName.hint":"Shown above the assistant's avatar and messages.",
+    "general.titleModel.label":"Title model (session names)",
+    "general.titleModel.hint":"Used only to name chats after the first message. Prefer a cheap fast model; leave as Same as chat to reuse the send model.",
+    "general.titleModel.same":"Same as chat model",
     "general.system.label":"System prompt (default)",
     "general.planSystem.label":"Plan mode · system prompt",
     "general.planSystem.hint":"Used for every message in Plan mode (requirements, clarifying questions). Scenario chats still use their own scenario instructions.",
@@ -1646,6 +1654,9 @@ const I18N = {
     "general.aiName.label":"AI 名称（显示）",
     "general.aiName.placeholder":"AI / Claude / GPT",
     "general.aiName.hint":"显示在助手一侧的头像和消息上方。",
+    "general.titleModel.label":"标题模型（会话命名）",
+    "general.titleModel.hint":"仅用于首条消息后自动命名会话。建议选便宜快速的模型；留空/「与对话相同」则用本次发送的模型。",
+    "general.titleModel.same":"与对话模型相同",
     "general.system.label":"系统提示词（默认）",
     "general.planSystem.label":"规划模式 · 系统提示词",
     "general.planSystem.hint":"规划模式每条消息都会带上。用于澄清需求、追问功能与约束。场景对话仍用各自的场景说明。",
@@ -3142,6 +3153,50 @@ async function runCompression(chat, opts={}){
 /* After the first user turn, ask the same model for a short chat title.
    Non-blocking; provisional title (first-line slice) stays until this returns.
    Not a full refactor — one lightweight oneShotLLM call. */
+
+/* Title length budget: ~48 Latin letters or ~24 CJK characters (CJK counts as 2 units). */
+function titleCharUnits(ch){
+  return /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\u3040-\u30FF\uAC00-\uD7AF\uFF00-\uFFEF]/.test(ch) ? 2 : 1;
+}
+function clipChatTitle(text, maxUnits){
+  maxUnits = maxUnits == null ? 48 : maxUnits;
+  text = String(text||"").replace(/\s+/g, " ").trim();
+  if(!text) return "";
+  let units = 0, out = "";
+  for(const ch of text){
+    const u = titleCharUnits(ch);
+    if(units + u > maxUnits) break;
+    out += ch; units += u;
+  }
+  return out.trim();
+}
+function titleUnitLength(text){
+  let n = 0;
+  for(const ch of String(text||"")) n += titleCharUnits(ch);
+  return n;
+}
+
+function populateTitleModelSelect(){
+  const sel = document.getElementById("cfg_title_model");
+  if(!sel) return;
+  const models = getAllModels();
+  const cur = state.general.titleModel || "";
+  sel.innerHTML = "";
+  const o0 = document.createElement("option");
+  o0.value = "";
+  o0.textContent = t("general.titleModel.same") || "Same as chat model";
+  sel.appendChild(o0);
+  for(const m of models){
+    const o = document.createElement("option");
+    o.value = m.id; o.textContent = m.label;
+    sel.appendChild(o);
+  }
+  if(cur && models.some(m => m.id === cur)) sel.value = cur;
+  else sel.value = "";
+}
+
+/* After the first user turn, ask title model (or chat model) for a short session name.
+   Non-blocking; provisional title stays until this returns. */
 async function maybeGenerateChatTitle(chat, modelId){
   try{
     if(!chat || chat.kind === "scenario" || chat.isWelcome) return;
@@ -3154,45 +3209,94 @@ async function maybeGenerateChatTitle(chat, modelId){
       "新对话", "New chat", "欢迎", "Welcome",
       t("chat.new.default"), t("run.title.default")
     ].filter(Boolean));
-    // Provisional first-line slice (also used by sendMessage) — LLM should replace it
-    const provisional = (first || users[0].attachments?.[0]?.name || "").replace(/\s+/g," ").slice(0, 30);
+    const provisional = clipChatTitle(first || users[0].attachments?.[0]?.name || "", 48);
     if(chat.title && !defaultTitles.has(chat.title) && chat.title !== provisional){
       chat.autoTitleDone = true;
       return;
     }
+    // Prefer dedicated title model when set and still in the model list
+    let titleModelId = (state.general.titleModel || "").trim();
+    const all = getAllModels();
+    if(titleModelId && !all.some(m => m.id === titleModelId)) titleModelId = "";
+    if(!titleModelId) titleModelId = modelId;
+    if(!titleModelId) return;
+
+    // Full user question (cheap models; no need to aggressively truncate)
+    const userFull = first || "(attachment only: " + (users[0].attachments?.[0]?.name || "file") + ")";
+
+    // Assistant context: first ~1000 words only, and drop trailing offer/CTA lines
+    // so the title is not stolen by "Want a ranking?" / "要不要再推荐?" style closings.
+    function firstNWords(text, n){
+      const parts = String(text||"").trim().split(/\s+/).filter(Boolean);
+      if(parts.length <= n) return parts.join(" ");
+      return parts.slice(0, n).join(" ") + "…";
+    }
+    function stripClosingOffers(text){
+      let lines = String(text||"").split(/\r?\n/).map(l => l.trimEnd());
+      // Drop empty trailing lines
+      while(lines.length && !lines[lines.length-1].trim()) lines.pop();
+      const offerRe = /^(do you want|would you like|shall i|should i|want me to|need me to|let me know if|if you want|要不要|需要我|要我|是否需要|还需要|還需要|要我再|需要再|请问还|請問還|还想|還想)/i;
+      // Remove up to last 4 trailing lines that look like offers / follow-up questions
+      let removed = 0;
+      while(lines.length > 1 && removed < 4){
+        const last = lines[lines.length-1].trim();
+        if(!last){ lines.pop(); continue; }
+        const isQ = /[?？]\s*$/.test(last);
+        if(offerRe.test(last) || (isQ && last.length < 120)){
+          lines.pop();
+          removed++;
+          continue;
+        }
+        break;
+      }
+      return lines.join("\n").trim();
+    }
+
+    const assistant = chat.messages.find(m => m.role === "assistant" && (m.content||"").trim());
+    let asstCtx = "";
+    if(assistant){
+      asstCtx = firstNWords(stripClosingOffers(assistant.content), 1000);
+    }
+
     const sys =
-      "You name chat sessions. Reply with ONLY a short title, max 8 words / 40 characters. " +
-      "No quotes, no punctuation at the ends, no emoji unless essential, no explanation, no thinking aloud. " +
-      "Match the user's language. Capture the intent (e.g. plan or app being built).";
-    // Cap prompt size so title call stays cheap even with long first messages
-    const snippet = first.length > 400 ? first.slice(0, 400) + "…" : first;
-    const user =
-      "First message:\n" + (snippet || "(attachment only: " + (users[0].attachments?.[0]?.name || "file") + ")") +
-      "\n\nTitle:";
+      "You name chat sessions. Reply with ONLY a short noun-phrase title. " +
+      "Budget: at most 48 Latin characters or about 24 Chinese characters. " +
+      "No quotes, no trailing punctuation, no emoji unless essential, no explanation, no thinking aloud. " +
+      "Match the user's language. " +
+      "Title the USER's topic/intent only (what they asked about or want to build). " +
+      "Ignore the assistant's offers, rankings, follow-up questions, and CTAs " +
+      "(e.g. 'want me to recommend more', '要不要排名'). " +
+      "Never use a question as the title.";
+
+    let user = "User message:\n" + userFull;
+    if(asstCtx){
+      user += "\n\nAssistant reply (context only — do not title from its questions or offers):\n" + asstCtx;
+    }
+    user += "\n\nSession title:";
+
     const ctrl = new AbortController();
     const timer = setTimeout(() => { try{ ctrl.abort(); }catch{} }, 25000);
     let raw = "";
     try{
-      raw = await oneShotLLM(modelId, sys, user, ctrl.signal);
+      raw = await oneShotLLM(titleModelId, sys, user, ctrl.signal);
     }finally{
       clearTimeout(timer);
     }
     let title = String(raw||"").trim();
     if(title){
-      // Prefer last line if model dumped reasoning then the title
       const lines = title.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
       title = lines.length ? lines[lines.length-1] : title;
       title = title.replace(/^["'「『《]+|[《》"'」』.。!！?？:：]+$/g, "").trim();
-      title = title.replace(/^(title|标题|標題)\s*[:：]\s*/i, "").trim();
-      if(title.length > 48) title = title.slice(0, 48).trim();
+      title = title.replace(/^(title|标题|標題|session title)\s*[:：]\s*/i, "").trim();
+      // If model still returned a question, strip trailing ? and prefer heuristic if it stays interrogative
+      if(/[?？]\s*$/.test(title)) title = title.replace(/[?？]\s*$/, "").trim();
+      title = clipChatTitle(title, 48);
     }
-    // Heuristic fallback if the model returned nothing useful
-    if(!title || title.length < 2 || title === provisional){
+    if(!title || titleUnitLength(title) < 2 || /[?？]/.test(title)){
       const line = (first || users[0].attachments?.[0]?.name || "").split(/\r?\n/)[0].trim();
-      title = line.replace(/\s+/g," ").slice(0, 28);
-      if(line.length > 28) title = title.replace(/[\s,，、;；:：]+$/, "") + "…";
+      title = clipChatTitle(line, 48);
     }
-    if(!title || title.length < 2) return;
+    if(!title || titleUnitLength(title) < 2) return;
     if(chat.autoTitleDone || chat.titleLocked) return;
     chat.title = title;
     chat.autoTitleDone = true;
@@ -3204,8 +3308,7 @@ async function maybeGenerateChatTitle(chat, modelId){
   }
 }
 
-/* Called after each scenario reply: auto-fold history into memory once the live
-   context grows past the configured size. No button, no user action required. */
+
 async function maybeAutoCompress(chat){
   if(!chat || chat.kind !== "scenario") return;
   if(state.general.scenarioAutoCompress === false) return;
@@ -3891,7 +3994,7 @@ async function sendMessage(){
   const defaultTitleEn = "New chat";
   const welcomeTitleEn = "Welcome", welcomeTitleZh = "欢迎";
   if(chat.messages.filter(m=>m.role==="user").length===1 && (chat.title===defaultTitleZh || chat.title===defaultTitleEn || chat.title===welcomeTitleEn || chat.title===welcomeTitleZh || !chat.title)){
-    chat.title = (text || userMsg.attachments[0]?.name || t("chat.new.default")).slice(0,30);
+    chat.title = clipChatTitle(text || userMsg.attachments[0]?.name || t("chat.new.default"), 48);
   }
 
   const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
@@ -5438,6 +5541,7 @@ function openSettings(){
   }
   document.getElementById("cfg_ollama_protocol").value = c.ollama.protocol || "auto";
   const cfgGen = document.getElementById("cfg_general_system"); if(cfgGen) cfgGen.value = state.general.generalSystemPrompt || state.general.systemPrompt || "";
+  populateTitleModelSelect();
   document.getElementById("cfg_plan_system").value = state.general.planSystemPrompt || state.general.systemPrompt || "";
   document.getElementById("cfg_code_system").value = state.general.codeSystemPrompt || "";
   document.getElementById("cfg_summarize").value = state.general.summarizePrompt || "";
@@ -5501,6 +5605,8 @@ function saveSettings(){
   state.general.imageDetail = document.getElementById("cfg_image_detail").value || "standard";
   state.general.attachmentKeepRecent = Math.max(0, Number(document.getElementById("cfg_attach_keep_recent").value)||0);
   state.general.scenarioMemoryMaxChars = Math.max(200, Number(document.getElementById("cfg_scenario_memory_max_chars").value)||800);
+  const titleSel = document.getElementById("cfg_title_model");
+  if(titleSel) state.general.titleModel = titleSel.value || "";
   state.general.showThinking = document.getElementById("cfg_show_thinking").checked;
   state.general.userName = document.getElementById("cfg_user_name").value.trim() || t("userName.default");
   state.general.aiName = document.getElementById("cfg_ai_name").value.trim() || t("aiName.default");
