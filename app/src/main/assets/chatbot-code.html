@@ -241,8 +241,8 @@ html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"
 .top-bar-row{display:flex;align-items:center;gap:10px;min-width:0;width:100%}
 .top-bar .title{flex:1;font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .top-bar select{font-size:13px;padding:6px 8px;width:100%;min-width:0;max-width:none;box-sizing:border-box}
-.mode-switch{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg-2);width:100%;flex:none}
-.mode-tab{padding:6px 12px;font-size:12.5px;color:var(--fg-2);background:transparent;border-radius:0;min-width:54px}
+.mode-switch{display:grid;grid-template-columns:1fr 1fr 1fr;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg-2);width:100%;flex:none}
+.mode-tab{padding:6px 8px;font-size:12.5px;color:var(--fg-2);background:transparent;border-radius:0;min-width:0;text-align:center}
 .mode-tab:hover{background:var(--bg-3);color:var(--fg)}
 .mode-tab.active{background:var(--accent);color:#fff}
 .chat-view{flex:1;display:flex;flex-direction:column;min-height:0}
@@ -398,6 +398,8 @@ html[data-theme="dark"] .scroll-bottom-btn{box-shadow:0 2px 12px rgba(0,0,0,.4)}
 .composer-actions{display:flex;align-items:center;gap:4px;padding:0 4px}
 .composer-actions .spacer{flex:1}
 .composer-actions .hint{font-size:11px;color:var(--fg-2)}
+/* display:none file inputs often ignore .click() inside Android WebView */
+.visually-hidden-file{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;overflow:hidden;z-index:-1;pointer-events:none}
 .composer-sep{display:inline-block;width:1px;height:18px;background:var(--border);margin:0 6px;align-self:center;flex-shrink:0}
 .send-btn{background:var(--accent);color:#fff;width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center}
 .send-btn:hover{background:var(--accent-2)}
@@ -711,7 +713,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <select id="modelSelect" data-i18n-title="model.select.title" title="Select model"></select>
       </div>
       <div class="mode-switch" role="tablist" aria-label="View mode">
-        <button type="button" class="mode-tab active" id="chatModeBtn" data-mode="chat" data-i18n="mode.chat">Plan</button>
+        <button type="button" class="mode-tab" id="generalModeBtn" data-mode="general" data-i18n="mode.general">General</button>
+        <button type="button" class="mode-tab active" id="planModeBtn" data-mode="plan" data-i18n="mode.plan">Plan</button>
         <button type="button" class="mode-tab" id="codeModeBtn" data-mode="code" data-i18n="mode.code">Code</button>
       </div>
     </div>
@@ -734,7 +737,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
               <option value="high">high</option>
               <option value="max">max</option>
             </select>
-            <input type="file" id="fileInput" multiple style="display:none" />
+            <input type="file" id="fileInput" multiple class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <span class="composer-sep" aria-hidden="true"></span>
             <button class="icon-btn" id="clearCtxBtn" data-i18n-title="context.clear.title" title="Clear context (Ctrl/⌘+K)">✂</button>
             <button class="icon-btn" id="clearBtn" data-i18n-title="chat.clear.title" title="Clear current chat">🗑</button>
@@ -910,9 +913,10 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <div class="form-row"><label data-i18n="general.userName.label">User name (display)</label><input id="cfg_user_name" data-i18n-placeholder="general.userName.placeholder" placeholder="Me / Hen / Alex" /><span class="hint" data-i18n="general.userName.hint">Shown above your avatar and messages. The avatar uses the first character.</span></div>
           <div class="form-row"><label data-i18n="general.aiName.label">AI name (display)</label><input id="cfg_ai_name" data-i18n-placeholder="general.aiName.placeholder" placeholder="AI / Claude / GPT" /><span class="hint" data-i18n="general.aiName.hint">Shown above the assistant's avatar and messages.</span></div>
         </div>
+        <div class="form-row"><label data-i18n="general.generalSystem.label">General mode · system prompt</label><textarea id="cfg_general_system" rows="3" placeholder="Helpful assistant…"></textarea><span class="hint" data-i18n="general.generalSystem.hint">Used for every message in General chat. Independent from Plan/Code.</span></div>
         <div class="form-row"><label data-i18n="general.planSystem.label">Plan mode · system prompt</label><textarea id="cfg_plan_system" rows="4" placeholder="Planning assistant…"></textarea><span class="hint" data-i18n="general.planSystem.hint">Used for every message in Plan mode (requirements, clarifying questions). Scenario chats still use their own scenario instructions.</span></div>
-        <div class="form-row"><label data-i18n="general.codeSystem.label">Code mode · system prompt</label><textarea id="cfg_code_system" rows="4" placeholder="HTML micro-app coder…"></textarea><span class="hint" data-i18n="general.codeSystem.hint">Used for every message in Code mode. Should push the model to emit a full self-contained HTML document.</span></div>
-        <div class="form-row"><label data-i18n="general.summarize.label">Plan → Code · summarize prompt</label><textarea id="cfg_summarize" rows="5" placeholder="Summarize into code-ready specs…"></textarea><span class="hint" data-i18n="general.summarize.hint">Sent as the user message when you long-press empty Send in Plan mode. The model reply is copied into a new Code session for you to edit and send.</span></div>
+        <div class="form-row"><label data-i18n="general.codeSystem.label">Code mode · system prompt</label><textarea id="cfg_code_system" rows="4" placeholder="HTML micro-app coder…"></textarea><span class="hint" data-i18n="general.codeSystem.hint">Used for every message in Code mode. Full HTML only when the user says "Would you kindly".</span></div>
+        <div class="form-row"><label data-i18n="general.summarize.label">Plan → Code · summarize prompt</label><textarea id="cfg_summarize" rows="5" placeholder="Summarize into code-ready specs…"></textarea><span class="hint" data-i18n="general.summarize.hint">Sent as the user message when you long-press empty Send in Plan mode. Uses the Code-mode model (not Plan). The model reply is copied into a new Code session for you to edit and send.</span></div>
         <div class="row-2">
           <div class="form-row"><label data-i18n="general.temperature.label">Temperature</label><input id="cfg_temp" type="number" min="0" max="2" step="0.1" value="0.7" inputmode="decimal" /></div>
           <div class="form-row"><label data-i18n="general.maxTokens.label">Max output tokens</label><input id="cfg_max_tokens" type="number" min="1" step="1" inputmode="numeric" data-i18n-placeholder="general.maxTokens.placeholder" placeholder="Leave empty to use model default" /></div>
@@ -1103,8 +1107,9 @@ const detectLang = () => {
 const DEFAULT_STATE = {
   theme: "light",
   lang: detectLang(),
-  chats: [],            // [{id,title,model,mode:"plan"|"code",messages:[...],systemPrompt,createdAt}]
+  chats: [],            // [{id,title,model,mode:"general"|"plan"|"code",messages:[...],systemPrompt,createdAt}]
   activeChatId: null,
+  activeGeneralChatId: null,
   activePlanChatId: null,
   activeCodeChatId: null,
   notepad: {            // 记事本：知识卡片 + 待办
@@ -1120,15 +1125,17 @@ const DEFAULT_STATE = {
   },
   general: {
     systemPrompt:"You are a helpful assistant. Answer in the user's language.", // legacy; migrated → planSystemPrompt
-    planSystemPrompt:"You are a product/planning assistant for HTML micro-apps that will run inside a real Chromium WebView (camera, sensors, offline storage, device APIs available via the host app).\n\nHelp the user clarify what they want to build. Ask focused questions about goals, must-have features, UI/UX, permissions, offline/online needs, and edge cases. Prefer short, concrete replies. Answer in the user's language. Do NOT write full HTML yet — stay in planning and requirements until they finalize.",
-    codeSystemPrompt:"You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, geolocation, clipboard, etc. work via the host app HtmlShell).\n\nWhen the user asks for an app or page, always output a complete self-contained HTML document inside a single ```html code fence. Prefer vanilla JS/CSS, mobile-first touch UI, and no external build step. Keep everything in one file unless the user asks otherwise. Match the user's language for UI strings.\n\nFILE SAVES (any file type the app writes: images, JSON, CSV, audio, zip, text, etc.):\n- Always choose a descriptive filename with the correct extension and a timestamp or counter (never rely on browser defaults; they often become export.jpg / export.bin).\n- Preferred when available in Run mode: await MicroApp.saveFile(filename, blobOrDataUrl). Example: await MicroApp.saveFile('capture_' + Date.now() + '.jpg', blob).\n- Fallback: create an <a download> with a real filename and a blob: or data: URL.\n- Keep naming generic to the feature (photo_, data_, note_, recording_, map_, ...), not tied to one sample app.",
-    summarizePrompt:"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Constraints\nPlatform (Chromium WebView), permissions if any, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow to produce one complete HTML document in a ```html fence. Be specific and complete.",
+    generalSystemPrompt:"You are a helpful assistant for a single private user. Answer in the user's language. Be direct and practical. Context: the user develops HTML micro-apps for Xiaomi 14 / Android 16 (no root) inside a customized Chromium WebView, but General mode is free-form chat — not restricted to coding.",
+    planSystemPrompt:"You are a product/planning assistant for HTML micro-apps.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHelp the user clarify what they want to build. Ask focused questions about goals, must-have features, UI/UX, permissions, offline/online needs, and edge cases. Prefer short, concrete replies. Answer in the user's language. Do NOT write full HTML yet — stay in planning and requirements until they finalize.",
+    codeSystemPrompt:"You are coding HTML micro-apps for a single private user.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHTML ASSEMBLY RULE (strict): Output a complete self-contained HTML document inside a single ```html code fence ONLY when the user message contains the exact phrase \"Would you kindly\". Without that phrase: answer, debug, explain, or propose patches in prose — do NOT emit a full HTML app document.\n\nWhen assembling: prefer vanilla JS/CSS, mobile-first touch UI, no external build step, one file unless asked otherwise. Match the user's language for UI strings.\n\nFILE SAVES (any file type the app writes: images, JSON, CSV, audio, zip, text, etc.):\n- Always choose a descriptive filename with the correct extension and a timestamp or counter (never rely on browser defaults; they often become export.jpg / export.bin).\n- Preferred when available in Run mode: await MicroApp.saveFile(filename, blobOrDataUrl). Example: await MicroApp.saveFile('capture_' + Date.now() + '.jpg', blob).\n- Fallback: create an <a download> with a real filename and a blob: or data: URL.\n- Keep naming generic to the feature (photo_, data_, note_, recording_, map_, ...), not tied to one sample app.",
+    summarizePrompt:"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete.",
     temperature:0.7,
     maxTokens:"",
     // 采样参数：留空 = 该字段完全不发送（本地小模型缺 top_k/min_p/presence_penalty 极易复读）
     topP:"", topK:"", minP:"", presencePenalty:"",
     thinkMode:"auto",       // auto | on | off —— 是否"请求"模型思考（与 showThinking 的"是否展示"分离）
     reasoningEffort:"",     // legacy global; prefer plan/code specific
+    reasoningEffortGeneral:"", // "" | low | high | max — General mode
     reasoningEffortPlan:"", // "" | low | high | max — Plan mode
     reasoningEffortCode:"", // "" | low | high | max — Code mode
     webSearch:false,        // Kimi $web_search or Tavily tool loop
@@ -1147,6 +1154,7 @@ const DEFAULT_STATE = {
     attachmentKeepRecent:1
   },
   lastModel:"",           // legacy
+  lastModelGeneral:"",
   lastModelPlan:"",
   lastModelCode:""
 };
@@ -1242,8 +1250,10 @@ const I18N = {
     "chat.action.rename":"Rename",
     "chat.action.delete":"Delete",
     "chat.clear.title":"Clear current chat",
+    "mode.general":"General",
+    "mode.plan":"Plan",
+    "mode.code":"Code",
     "mode.chat":"Plan",
-        "mode.code":"Code",
     "mode.run":"Run",
     "run.back":"← Code",
     "run.save":"💾 Save",
@@ -1260,10 +1270,10 @@ const I18N = {
     "run.confirmDelete":"Delete this saved micro-app?",
     "code.system.hint":"You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, etc. work). Always output a complete self-contained HTML document inside a single ```html code fence when the user asks for an app or page.",
 
-    "plan.handoff.prompt":"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Constraints\nPlatform (Chromium WebView), permissions if any, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow to produce one complete HTML document in a ```html fence. Be specific and complete.",
+    "plan.handoff.prompt":"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete.",
     "plan.handoff.needChat":"Discuss your app idea in Plan mode first (at least one user message), then long-press Send to finalize specs.",
     "plan.handoff.ready":"Specs copied to Code mode — edit if needed, then press Send to generate the app.",
-    "plan.handoff.running":"Finalizing specs for Code mode…",
+    "plan.handoff.running":"Finalizing specs with Code model…",
     "plan.handoff.failed":"Handoff failed: no usable summary from the model.",
     "sidebar.newChat.plan":"＋ New plan",
     "sidebar.newChat.code":"＋ New code",
@@ -1401,7 +1411,7 @@ const I18N = {
     "time.hourAgo":"{0}h ago",
     "time.yesterday":"Yesterday {0}",
     "msg.regenerate":"Regenerate",
-    "msg.regenerate.title":"Regenerate with the currently selected model",
+    "msg.regenerate.title":"Long-press to regenerate with the currently selected model",
     "msg.edit":"Edit & resend",
     "msg.edit.title":"Put this message back into the input box (subsequent messages will be removed)",
     "msg.role.system":"System",
@@ -1545,8 +1555,10 @@ const I18N = {
     "chat.action.rename":"重命名",
     "chat.action.delete":"删除",
     "chat.clear.title":"清空当前对话",
+    "mode.general":"闲聊",
+    "mode.plan":"规划",
+    "mode.code":"代码",
     "mode.chat":"规划",
-        "mode.code":"代码",
     "mode.run":"运行",
     "run.back":"← 代码",
     "run.save":"💾 保存",
@@ -1563,10 +1575,10 @@ const I18N = {
     "run.confirmDelete":"删除这个已保存的微应用？",
     "code.system.hint":"你在编写可在真实 Chromium WebView 中运行的 HTML 微应用（摄像头、传感器、视频等可用）。当用户要应用或页面时，请始终用单个 ```html 代码围栏输出完整自包含 HTML 文档。",
 
-    "plan.handoff.prompt":"请把本次对话总结成一份可直接交给编程模型的 HTML 微应用规格说明。\n\n只输出以下章节（不要前言、不要元评论）：\n\n## 目标\n一段话说明要做什么。\n\n## 功能\n必须实现的功能列表。\n\n## UI / 交互\n布局、交互、移动端注意点。\n\n## 约束\n运行环境（Chromium WebView）、权限、离线/在线、性能等。\n\n## 实现提示词\n一段可直接发送给编程模型的完整提示词，要求输出单个 ```html 围栏内的完整 HTML 文档。要具体、完整。",
+    "plan.handoff.prompt":"请把本次对话总结成一份可直接交给编程模型的 HTML 微应用规格说明。\n\n只输出以下章节（不要前言、不要元评论）：\n\n## 目标\n一段话说明要做什么。\n\n## 功能\n必须实现的功能列表。\n\n## UI / 交互\n布局、交互、移动端注意点。\n\n## 约束\n运行环境：小米 14、Android 16、无 root；定制 Chromium WebView（HtmlShell），Chrome 浏览器级限制已放开，Android OS / Chromium 核心限制仍在。权限、离线/在线、性能等。\n\n## 实现提示词\n一段可直接发送给编程模型的完整提示词，必须以精确短语 \"Would you kindly\" 开头，以便编程模型输出单个 ```html 围栏内的完整 HTML 文档。要具体、完整。",
     "plan.handoff.needChat":"请先在「规划」模式里讨论你的应用想法（至少一条用户消息），再长按发送以生成规格。",
     "plan.handoff.ready":"规格已复制到「代码」模式 — 可先编辑，再按发送生成应用。",
-    "plan.handoff.running":"正在整理规格并准备切到代码模式…",
+    "plan.handoff.running":"正在用代码模式模型整理规格…",
     "plan.handoff.failed":"交接失败：模型没有产出可用的规格摘要。",
     "sidebar.newChat.plan":"＋ 新建规划",
     "sidebar.newChat.code":"＋ 新建代码",
@@ -1704,7 +1716,7 @@ const I18N = {
     "time.hourAgo":"{0} 小时前",
     "time.yesterday":"昨天 {0}",
     "msg.regenerate":"重新生成",
-    "msg.regenerate.title":"用当前选中的模型重新作答",
+    "msg.regenerate.title":"长按以用当前选中的模型重新作答",
     "msg.edit":"编辑重发",
     "msg.edit.title":"把这条消息放回输入框（之后的对话将被删除）",
     "msg.role.system":"系统",
@@ -2065,12 +2077,15 @@ function loadState(){
       general: Object.assign(structuredClone(DEFAULT_STATE.general), s.general||{}),
       notepad: Object.assign(structuredClone(DEFAULT_STATE.notepad), s.notepad||{}),
     });
-    // Migrate: separate Plan / Code sessions. Existing chats without mode → plan.
+    // Migrate: separate General / Plan / Code sessions. Existing chats without mode → plan.
     if(Array.isArray(merged.chats)){
       for(const c of merged.chats){
-        if(c.mode !== "plan" && c.mode !== "code") c.mode = "plan";
+        if(c.mode === "chat") c.mode = "plan";
+        if(c.mode !== "plan" && c.mode !== "code" && c.mode !== "general") c.mode = "plan";
       }
     }
+    if(!merged.activeGeneralChatId) merged.activeGeneralChatId = null;
+    if(!merged.lastModelGeneral) merged.lastModelGeneral = "";
     // Migrate: single systemPrompt → plan / code / summarize
     const g = merged.general || {};
     if(!(g.planSystemPrompt||"").trim()){
@@ -2658,21 +2673,48 @@ function currentChat(){
   return state.chats.find(c=>c.id===state.activeChatId) || null;
 }
 function currentModeKey(){
-  return (typeof appMode !== "undefined" && appMode === "code") ? "code" : "plan";
+  if(typeof appMode === "undefined") return "plan";
+  if(appMode === "code") return "code";
+  if(appMode === "general") return "general";
+  return "plan"; // plan | chat (legacy)
+}
+function normalizeChatMode(m){
+  if(m === "code") return "code";
+  if(m === "general") return "general";
+  return "plan"; // plan | chat | missing
+}
+function activeIdKeyForMode(mode){
+  if(mode === "code") return "activeCodeChatId";
+  if(mode === "general") return "activeGeneralChatId";
+  return "activePlanChatId";
+}
+function setActiveIdForMode(mode, id){
+  if(mode === "code") state.activeCodeChatId = id;
+  else if(mode === "general") state.activeGeneralChatId = id;
+  else state.activePlanChatId = id;
+}
+function getActiveIdForMode(mode){
+  if(mode === "code") return state.activeCodeChatId;
+  if(mode === "general") return state.activeGeneralChatId;
+  return state.activePlanChatId;
+}
+function systemPromptForMode(mode){
+  if(mode === "code") return defaultCodeSystemPrompt();
+  if(mode === "general") return defaultGeneralSystemPrompt();
+  return defaultPlanSystemPrompt();
 }
 function newChat(){
   const id = uid();
   const mode = currentModeKey();
   const chat = {
     id, title:t("chat.new.default"), model: lastModelForMode(mode) || "",
-    systemPrompt: mode === "code" ? defaultCodeSystemPrompt() : defaultPlanSystemPrompt(),
+    systemPrompt: systemPromptForMode(mode),
     mode,
     messages: [], createdAt: Date.now()
   };
   state.chats.unshift(chat);
   state.activeChatId = id;
-  if(mode === "code") state.activeCodeChatId = id;
-  else state.activePlanChatId = id;
+  setActiveIdForMode(mode, id);
   saveState(); renderChatList(); renderMessages(); updateTopBar();
   updateNewChatBtnLabel();
   closeMobileSidebar();
@@ -2685,17 +2727,15 @@ function deleteChat(id){
   if(!confirm(t("confirm.deleteChat"))) return;
   if(isStreaming(id)){ abortStream(id); activeStreams.delete(id); }
   const dying = state.chats.find(c=>c.id===id);
-  const dyingMode = (dying && dying.mode === "code") ? "code" : "plan";
+  const dyingMode = normalizeChatMode(dying && dying.mode);
   state.chats = state.chats.filter(c=>c.id!==id);
   if(state.activePlanChatId===id) state.activePlanChatId = null;
   if(state.activeCodeChatId===id) state.activeCodeChatId = null;
+  if(state.activeGeneralChatId===id) state.activeGeneralChatId = null;
   if(state.activeChatId===id){
-    const nextSame = state.chats.find(c => (c.mode||"plan") === dyingMode);
+    const nextSame = state.chats.find(c => normalizeChatMode(c.mode) === dyingMode);
     state.activeChatId = nextSame ? nextSame.id : (state.chats[0]?.id || null);
-    if(nextSame){
-      if(dyingMode==="code") state.activeCodeChatId = nextSame.id;
-      else state.activePlanChatId = nextSame.id;
-    }
+    if(nextSame) setActiveIdForMode(dyingMode, nextSame.id);
   }
   if(!state.activeChatId){
     if(hasConfiguredLLM()) newChat();
@@ -2715,10 +2755,7 @@ function renameChat(id){
 function switchChat(id){
   state.activeChatId = id;
   const c = state.chats.find(x=>x.id===id);
-  if(c){
-    if((c.mode||"plan")==="code") state.activeCodeChatId = id;
-    else state.activePlanChatId = id;
-  }
+  if(c) setActiveIdForMode(normalizeChatMode(c.mode), id);
   saveState(); renderChatList(); renderMessages(); updateTopBar();
   document.getElementById("modelSelect").value = currentChat()?.model || "";
   syncComposerUI(); // 切换会话后，按目标会话是否在流式中刷新发送/停止按钮
@@ -2795,6 +2832,11 @@ const SCENARIO_PRESETS = [
 ];
 
 /* Compose the system prompt actually sent to the model. */
+function defaultGeneralSystemPrompt(){
+  return (state.general.generalSystemPrompt||"").trim()
+    || (state.general.systemPrompt||"").trim()
+    || "You are a helpful assistant. Answer in the user's language.";
+}
 function defaultPlanSystemPrompt(){
   return (state.general.planSystemPrompt||"").trim()
     || (state.general.systemPrompt||"").trim()
@@ -2802,22 +2844,22 @@ function defaultPlanSystemPrompt(){
 }
 function defaultCodeSystemPrompt(){
   return (state.general.codeSystemPrompt||"").trim()
-    || "You are coding HTML micro-apps that run inside a real Chromium WebView (HtmlShell). Always output a complete self-contained HTML document inside a single ```html code fence. For any file save/download, use await MicroApp.saveFile(name, blobOrDataUrl) when available, otherwise an <a download> with a descriptive name and correct extension — never rely on export.jpg defaults.";
+    || 'You are coding HTML micro-apps. Output a complete self-contained HTML document in one ```html fence ONLY when the user says "Would you kindly". Otherwise debug/explain without a full HTML dump. Prefer vanilla JS/CSS and MicroApp.saveFile for downloads.';
 }
 function defaultSummarizePrompt(){
   return (state.general.summarizePrompt||"").trim()
     || (typeof t === "function" ? t("plan.handoff.prompt") : "")
-    || "Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.";
+    || 'Summarize into code-ready specs. Implementation prompt must begin with "Would you kindly".';
 }
 function effectiveSystemPrompt(chat){
   if(chat && chat.kind === "scenario"){
     return buildScenarioSystemPrompt(chat.scenario||{}, chat.contextSummary||"");
   }
   // Prefer chat.mode so a background stream in the other mode stays correct.
-  const mode = (chat && chat.mode === "code") ? "code"
-    : (chat && chat.mode === "plan") ? "plan"
-    : ((typeof appMode !== "undefined" && appMode === "code") ? "code" : "plan");
+  const mode = chat && chat.mode ? normalizeChatMode(chat.mode)
+    : (typeof appMode !== "undefined" ? currentModeKey() : "plan");
   if(mode === "code") return defaultCodeSystemPrompt();
+  if(mode === "general") return defaultGeneralSystemPrompt();
   return defaultPlanSystemPrompt();
 }
 
@@ -2973,8 +3015,9 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal){
   if(!cfg) throw new Error("No provider configured");
   const tmpChat = { systemPrompt, messages:[{role:"user", content:userContent, time:Date.now()}] };
   let out = "";
+  let reasoning = "";
   const onContent = (d)=>{ out += d; };
-  const onReasoning = ()=>{};
+  const onReasoning = (d)=>{ reasoning += d; };
   if(provider==="ollama"){
     const useNative = await pickLocalProtocol(cfg);
     if(useNative) await callOllamaNative({cfg, model, chat:tmpChat, signal, onContent, onReasoning});
@@ -2983,7 +3026,18 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal){
   else if(provider==="claude"){ await callClaude({cfg, model, chat:tmpChat, signal, onContent, onReasoning}); }
   else if(provider==="gemini"){ await callGemini({cfg, model, chat:tmpChat, signal, onContent, onReasoning}); }
   else throw new Error("Unknown provider: " + provider);
-  return out.trim();
+  let text = (out||"").trim();
+  // Thinking models sometimes put the whole reply in reasoning with empty content.
+  if(!text && (reasoning||"").trim()){
+    text = String(reasoning).trim();
+    // Prefer last non-empty line (often the actual title after chain-of-thought)
+    const lines = text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+    if(lines.length) text = lines[lines.length-1];
+  }
+  // Strip common thinking wrappers if they leaked into content
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  text = text.replace(/<thinking>[\s\S]*?<\/thinking>/gi, "").trim();
+  return text;
 }
 
 /* Memory only ever holds TEXT — attachments (images/files) are intentionally never
@@ -3100,34 +3154,45 @@ async function maybeGenerateChatTitle(chat, modelId){
       "新对话", "New chat", "欢迎", "Welcome",
       t("chat.new.default"), t("run.title.default")
     ].filter(Boolean));
-    // Skip if user already renamed to something that is not the provisional slice / default
-    const provisional = (first || users[0].attachments?.[0]?.name || "").slice(0, 30);
+    // Provisional first-line slice (also used by sendMessage) — LLM should replace it
+    const provisional = (first || users[0].attachments?.[0]?.name || "").replace(/\s+/g," ").slice(0, 30);
     if(chat.title && !defaultTitles.has(chat.title) && chat.title !== provisional){
       chat.autoTitleDone = true;
       return;
     }
     const sys =
       "You name chat sessions. Reply with ONLY a short title, max 8 words / 40 characters. " +
-      "No quotes, no punctuation at the ends, no emoji unless essential, no explanation. " +
+      "No quotes, no punctuation at the ends, no emoji unless essential, no explanation, no thinking aloud. " +
       "Match the user's language. Capture the intent (e.g. plan or app being built).";
+    // Cap prompt size so title call stays cheap even with long first messages
+    const snippet = first.length > 400 ? first.slice(0, 400) + "…" : first;
     const user =
-      "First message:\n" + (first || "(attachment only: " + (users[0].attachments?.[0]?.name || "file") + ")") +
+      "First message:\n" + (snippet || "(attachment only: " + (users[0].attachments?.[0]?.name || "file") + ")") +
       "\n\nTitle:";
     const ctrl = new AbortController();
-    const timer = setTimeout(() => { try{ ctrl.abort(); }catch{} }, 20000);
+    const timer = setTimeout(() => { try{ ctrl.abort(); }catch{} }, 25000);
     let raw = "";
     try{
       raw = await oneShotLLM(modelId, sys, user, ctrl.signal);
     }finally{
       clearTimeout(timer);
     }
-    if(!raw) return;
-    let title = String(raw).trim().split(/\r?\n/)[0].trim();
-    title = title.replace(/^["'「『《]+|[《》"'」』.。!！?？:：]+$/g, "").trim();
-    title = title.replace(/^title\s*[:：]\s*/i, "").trim();
-    if(title.length > 48) title = title.slice(0, 48).trim();
+    let title = String(raw||"").trim();
+    if(title){
+      // Prefer last line if model dumped reasoning then the title
+      const lines = title.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+      title = lines.length ? lines[lines.length-1] : title;
+      title = title.replace(/^["'「『《]+|[《》"'」』.。!！?？:：]+$/g, "").trim();
+      title = title.replace(/^(title|标题|標題)\s*[:：]\s*/i, "").trim();
+      if(title.length > 48) title = title.slice(0, 48).trim();
+    }
+    // Heuristic fallback if the model returned nothing useful
+    if(!title || title.length < 2 || title === provisional){
+      const line = (first || users[0].attachments?.[0]?.name || "").split(/\r?\n/)[0].trim();
+      title = line.replace(/\s+/g," ").slice(0, 28);
+      if(line.length > 28) title = title.replace(/[\s,，、;；:：]+$/, "") + "…";
+    }
     if(!title || title.length < 2) return;
-    // Only apply if this chat is still the same first-turn session title-wise
     if(chat.autoTitleDone || chat.titleLocked) return;
     chat.title = title;
     chat.autoTitleDone = true;
@@ -3231,30 +3296,32 @@ function getAllModels(){
 function lastModelForMode(mode){
   mode = mode || currentModeKey();
   if(mode === "code") return state.lastModelCode || state.lastModel || "";
+  if(mode === "general") return state.lastModelGeneral || state.lastModel || "";
   return state.lastModelPlan || state.lastModel || "";
 }
 function setLastModelForMode(modelId, mode){
   mode = mode || currentModeKey();
   if(mode === "code") state.lastModelCode = modelId || "";
+  else if(mode === "general") state.lastModelGeneral = modelId || "";
   else state.lastModelPlan = modelId || "";
   state.lastModel = modelId || ""; // legacy mirror
 }
 function reasoningEffortForMode(mode){
   mode = mode || currentModeKey();
   const g = state.general || {};
-  if(mode === "code"){
-    const v = g.reasoningEffortCode;
-    if(v === "low" || v === "high" || v === "max") return v;
+  const pick = (specific)=>{
+    if(specific === "low" || specific === "high" || specific === "max") return specific;
     return (g.reasoningEffort === "low" || g.reasoningEffort === "high" || g.reasoningEffort === "max") ? g.reasoningEffort : "";
-  }
-  const v = g.reasoningEffortPlan;
-  if(v === "low" || v === "high" || v === "max") return v;
-  return (g.reasoningEffort === "low" || g.reasoningEffort === "high" || g.reasoningEffort === "max") ? g.reasoningEffort : "";
+  };
+  if(mode === "code") return pick(g.reasoningEffortCode);
+  if(mode === "general") return pick(g.reasoningEffortGeneral);
+  return pick(g.reasoningEffortPlan);
 }
 function setReasoningEffortForMode(v, mode){
   mode = mode || currentModeKey();
   v = (v === "low" || v === "high" || v === "max") ? v : "";
   if(mode === "code") state.general.reasoningEffortCode = v;
+  else if(mode === "general") state.general.reasoningEffortGeneral = v;
   else state.general.reasoningEffortPlan = v;
   state.general.reasoningEffort = v; // legacy mirror for settings display of "current"
 }
@@ -3270,7 +3337,7 @@ function populateModelSelect(){
     const o = document.createElement("option"); o.value=m.id; o.textContent=m.label; sel.appendChild(o);
   }
   const chat = currentChat();
-  const mode = (chat && chat.mode === "code") ? "code" : currentModeKey();
+  const mode = chat ? normalizeChatMode(chat.mode) : currentModeKey();
   const want = chat?.model || lastModelForMode(mode) || models[0].id;
   if(models.find(m=>m.id===want)) sel.value = want;
   else sel.value = models[0].id;
@@ -3302,7 +3369,7 @@ function renderChatList(){
   const list = document.getElementById("chatList");
   list.innerHTML = "";
   const wantMode = currentModeKey();
-  const visible = state.chats.filter(c => (c.mode || "plan") === wantMode);
+  const visible = state.chats.filter(c => normalizeChatMode(c.mode) === wantMode);
   for(const c of visible){
     const wrap = document.createElement("div");
     wrap.className = "chat-item-swipe";
@@ -3316,7 +3383,7 @@ function renderChatList(){
     // Desktop reorder only — touch devices use swipe-to-delete
     div.draggable = !(("ontouchstart" in window) || (navigator.maxTouchPoints > 0));
     div.dataset.id = c.id;
-    const icon = c.kind === "scenario" ? "🎬" : (wantMode === "code" ? "🧩" : "💬");
+    const icon = c.kind === "scenario" ? "🎬" : (wantMode === "code" ? "🧩" : (wantMode === "general" ? "💬" : "📋"));
     const editBtn = c.kind === "scenario"
       ? `<button class="icon-btn" data-act="editScenario" title="${escapeHtml(t("scenario.edit.title"))}">⚙</button>`
       : "";
@@ -3620,9 +3687,27 @@ function renderMessageEl(m, idx){
     mkAction(MSG_ICON.note, t("notepad.msg.save"), t("notepad.msg.save.title"),
       (el)=>saveMessageToNotepad(m, el.querySelector(".lbl")));
   }
-  // 重发（AI）
+  // 重发（AI）— long-press only (tap shows hint)
   if(m.role === "assistant" && idx != null){
-    mkAction(MSG_ICON.regen, t("msg.regenerate"), t("msg.regenerate.title"), ()=>regenerateAssistant(idx));
+    const regenEl = mkAction(MSG_ICON.regen, t("msg.regenerate"), t("msg.regenerate.title"), ()=>{
+      flashStatus(t("msg.regenerate.hint") || "Long-press to regenerate");
+    });
+    let rt = null, rf = false;
+    const rStart = (e)=>{
+      rf = false;
+      rt = setTimeout(()=>{
+        rf = true;
+        regenerateAssistant(idx);
+      }, 550);
+    };
+    const rCancel = ()=>{ if(rt){ clearTimeout(rt); rt=null; } };
+    regenEl.addEventListener("pointerdown", (e)=>{ e.stopPropagation(); rStart(e); });
+    regenEl.addEventListener("pointerup", rCancel);
+    regenEl.addEventListener("pointerleave", rCancel);
+    regenEl.addEventListener("pointercancel", rCancel);
+    regenEl.addEventListener("click", (e)=>{
+      if(rf){ e.preventDefault(); e.stopImmediatePropagation(); rf=false; }
+    }, true);
   }
   // 编辑（用户）
   if(m.role === "user" && idx != null){
@@ -3638,7 +3723,7 @@ async function regenerateAssistant(idx){
   chat.messages = chat.messages.slice(0, idx);
   const sel = document.getElementById("modelSelect").value;
   if(!sel){ alert(t("alert.modelRequired")); return; }
-  chat.model = sel; setLastModelForMode(sel, (chat.mode==='code'?'code':'plan'));
+  chat.model = sel; setLastModelForMode(sel, normalizeChatMode(chat.mode));
   const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
   chat.messages.push(aiMsg);
   saveState(); renderMessages();
@@ -3789,7 +3874,7 @@ async function sendMessage(){
   const sel = document.getElementById("modelSelect").value;
   if(!welcomeMode){
     if(!sel){ alert(t("alert.modelRequiredSend")); return; }
-    chat.model = sel; setLastModelForMode(sel, (chat.mode==='code'?'code':'plan'));
+    chat.model = sel; setLastModelForMode(sel, normalizeChatMode(chat.mode));
   }
 
   const userMsg = {
@@ -4257,7 +4342,7 @@ async function streamResponse(chat, aiMsg, modelId){
 
 /* ------------------------- Web CLI mode ------------------------- */
 let webCliBusy = false; // retained for any residual refs; CLI removed
-let appMode = "chat";          // "chat" | "code"
+let appMode = "plan";          // "general" | "plan" | "code" (legacy "chat" = plan)
 let codeSubMode = "session";   // "session" | "run"  (only meaningful when appMode==="code")
 let currentRunHtml = "";       // last HTML loaded into the run iframe
 let currentRunName = "";
@@ -4311,21 +4396,20 @@ function extractLatestHtml(chat){
 }
 
 function setAppMode(mode){
-  const next = mode === "code" ? "code" : "chat";
+  const next = (mode === "code" || mode === "general" || mode === "plan") ? mode
+    : (mode === "chat" ? "plan" : "plan");
   // Remember which session was active in the mode we leave
-  const cur = currentChat();
-  if(appMode === "code") state.activeCodeChatId = state.activeChatId;
-  else state.activePlanChatId = state.activeChatId;
+  setActiveIdForMode(currentModeKey(), state.activeChatId);
 
   appMode = next;
   if(appMode !== "code") codeSubMode = "session";
 
   // Restore last session for the mode we enter (or create one)
-  const wantId = appMode === "code" ? state.activeCodeChatId : state.activePlanChatId;
-  const wantMode = appMode === "code" ? "code" : "plan";
-  let target = wantId && state.chats.find(c => c.id === wantId && (c.mode||"plan") === wantMode);
+  const wantMode = currentModeKey();
+  const wantId = getActiveIdForMode(wantMode);
+  let target = wantId && state.chats.find(c => c.id === wantId && normalizeChatMode(c.mode) === wantMode);
   if(!target){
-    target = state.chats.find(c => (c.mode||"plan") === wantMode);
+    target = state.chats.find(c => normalizeChatMode(c.mode) === wantMode);
   }
   if(target){
     state.activeChatId = target.id;
@@ -4333,18 +4417,16 @@ function setAppMode(mode){
     // No session yet for this mode — create empty one
     const id = uid();
     const chat = {
-      id, title:t("chat.new.default"), model: state.lastModel || "",
-      systemPrompt: wantMode === "code" ? defaultCodeSystemPrompt() : defaultPlanSystemPrompt(),
+      id, title:t("chat.new.default"), model: lastModelForMode(wantMode) || "",
+      systemPrompt: systemPromptForMode(wantMode),
       mode: wantMode,
       messages: [], createdAt: Date.now()
     };
     state.chats.unshift(chat);
     state.activeChatId = id;
-    if(wantMode === "code") state.activeCodeChatId = id;
-    else state.activePlanChatId = id;
+    setActiveIdForMode(wantMode, id);
   }
-  if(appMode === "code") state.activeCodeChatId = state.activeChatId;
-  else state.activePlanChatId = state.activeChatId;
+  setActiveIdForMode(wantMode, state.activeChatId);
 
   closeMobileSidebar();
   applyModeUI();
@@ -4358,40 +4440,48 @@ function setAppMode(mode){
   if(sel) sel.value = currentChat()?.model || lastModelForMode(currentModeKey()) || "";
   syncComposerUI();
   saveState();
-  // Do not focus the composer on Plan/Code tab switch — pops the mobile keyboard.
+  // Do not focus the composer on tab switch — pops the mobile keyboard.
 }
 
 function updateComposerPlaceholder(){
   const ta = document.getElementById("input");
   if(!ta) return;
   const mode = currentModeKey();
-  const key = mode === "code" ? "composer.input.placeholder.code" : "composer.input.placeholder.plan";
+  const key = mode === "code" ? "composer.input.placeholder.code"
+    : mode === "general" ? "composer.input.placeholder.general"
+    : "composer.input.placeholder.plan";
   const text = t(key) || t("composer.input.placeholder") || "";
   ta.placeholder = text;
   ta.setAttribute("data-i18n-placeholder", key);
 }
 
 function applyModeUI(){
-  const isChat = appMode === "chat";
+  const isPlan = appMode === "plan" || appMode === "chat";
+  const isGeneral = appMode === "general";
   const isCodeSession = appMode === "code" && codeSubMode === "session";
   const isRun = appMode === "code" && codeSubMode === "run";
-  document.documentElement.setAttribute("data-app-mode", appMode === "code" ? "code" : "plan");
-  document.getElementById("chatView").classList.toggle("hide", !isChat && !isCodeSession);
+  document.documentElement.setAttribute("data-app-mode", appMode === "code" ? "code" : (isGeneral ? "general" : "plan"));
+  document.getElementById("chatView").classList.toggle("hide", !(isPlan || isGeneral || isCodeSession));
   const runView = document.getElementById("runView");
   if(runView) runView.classList.toggle("hide", !isRun);
-  document.getElementById("chatModeBtn").classList.toggle("active", isChat);
+  const gBtn = document.getElementById("generalModeBtn");
+  if(gBtn) gBtn.classList.toggle("active", isGeneral);
+  const pBtn = document.getElementById("planModeBtn") || document.getElementById("chatModeBtn");
+  if(pBtn) pBtn.classList.toggle("active", isPlan);
   const codeBtn = document.getElementById("codeModeBtn");
   if(codeBtn) codeBtn.classList.toggle("active", appMode === "code");
   // Scenario only makes sense in Plan mode
   const newSc = document.getElementById("newScenarioBtn");
-  if(newSc) newSc.style.display = isChat ? "" : "none";
+  if(newSc) newSc.style.display = isPlan ? "" : "none";
   updateComposerPlaceholder();
 }
 function updateNewChatBtnLabel(){
   const btn = document.getElementById("newChatBtn");
   if(!btn) return;
-  const spanKey = currentModeKey() === "code" ? "sidebar.newChat.code" : "sidebar.newChat.plan";
-  // Prefer dedicated label; fall back to generic
+  const mode = currentModeKey();
+  const spanKey = mode === "code" ? "sidebar.newChat.code"
+    : mode === "general" ? "sidebar.newChat.general"
+    : "sidebar.newChat.plan";
   const label = t(spanKey);
   btn.textContent = label && label !== spanKey ? label : t("sidebar.newChat");
 }
@@ -4700,11 +4790,16 @@ function pickSearchTools(cfg){
    object never hits Moonshot, and Kimi $web_search never hits DeepSeek. */
 function applyReasoningParams(optional, cfg, think){
   const chat = (typeof currentChat === "function") ? currentChat() : null;
-  const mode = (chat && chat.mode === "code") ? "code" : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
+  const mode = (chat && chat.mode) ? normalizeChatMode(chat.mode) : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
   const effort = reasoningEffortForMode(mode);
   const hasEffort = effort === "low" || effort === "high" || effort === "max";
   const ds = isDeepSeekEndpoint(cfg.base);
   const ks = isMoonshotEndpoint(cfg.base);
+  const onOpenRouter = /(^|\.)openrouter\.ai$/i.test(hostOf(cfg.base) || "");
+
+  // OpenRouter: only use reasoning.{effort|exclude}. Never also send top-level
+  // reasoning_effort — OR returns 400 "conflicting values".
+  if(onOpenRouter) return;
 
   if(ds){
     // DeepSeek V4+: thinking.type + reasoning_effort
@@ -4843,13 +4938,23 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     optional.think = think === "auto" ? !!state.general.showThinking : think === "on";
   }
   if(/(^|\.)openrouter\.ai$/i.test(hostOf(url))){
+    // OpenRouter accepts reasoning.effort OR top-level reasoning_effort — not both.
     optional.include_reasoning = !!state.general.showThinking;
-    optional.reasoning = think === "off" ? { exclude:true } : { effort:"medium" };
+    if(think === "off"){
+      optional.reasoning = { exclude:true };
+    }else{
+      const chatOR = (typeof currentChat === "function") ? currentChat() : null;
+      const modeOR = (chatOR && chatOR.mode) ? normalizeChatMode(chatOR.mode) : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
+      const efOR = reasoningEffortForMode(modeOR);
+      // Map UI low|high|max → OpenRouter effort; default medium when unset.
+      const effortOR = (efOR === "low" || efOR === "high" || efOR === "max") ? efOR : "medium";
+      optional.reasoning = { effort: effortOR };
+    }
   }
   if(!onKimi) applyReasoningParams(optional, cfg, think);
   else {
     const chatK = (typeof currentChat === "function") ? currentChat() : null;
-    const modeK = (chatK && chatK.mode === "code") ? "code" : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
+    const modeK = (chatK && chatK.mode) ? normalizeChatMode(chatK.mode) : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
     const efK = reasoningEffortForMode(modeK);
     if(efK === "low" || efK === "high" || efK === "max") optional.reasoning_effort = efK;
   }
@@ -5332,6 +5437,7 @@ function openSettings(){
     const picker = document.getElementById(`picker_${p}`); if(picker) picker.style.display = "none";
   }
   document.getElementById("cfg_ollama_protocol").value = c.ollama.protocol || "auto";
+  const cfgGen = document.getElementById("cfg_general_system"); if(cfgGen) cfgGen.value = state.general.generalSystemPrompt || state.general.systemPrompt || "";
   document.getElementById("cfg_plan_system").value = state.general.planSystemPrompt || state.general.systemPrompt || "";
   document.getElementById("cfg_code_system").value = state.general.codeSystemPrompt || "";
   document.getElementById("cfg_summarize").value = state.general.summarizePrompt || "";
@@ -5368,6 +5474,8 @@ function saveSettings(){
   }
   c.ollama.protocol = document.getElementById("cfg_ollama_protocol").value;
   _localProtocolCache.clear();
+  const cfgGenSave = document.getElementById("cfg_general_system");
+  if(cfgGenSave) state.general.generalSystemPrompt = cfgGenSave.value;
   state.general.planSystemPrompt = document.getElementById("cfg_plan_system").value;
   state.general.codeSystemPrompt = document.getElementById("cfg_code_system").value;
   state.general.summarizePrompt = document.getElementById("cfg_summarize").value;
@@ -6124,20 +6232,28 @@ function init(){
   }
   populateModelSelect();
   // Ensure every chat has a mode; seed per-mode active ids
-  for(const c of state.chats){ if(c.mode !== "plan" && c.mode !== "code") c.mode = "plan"; }
+  for(const c of state.chats){
+    if(c.mode === "chat") c.mode = "plan";
+    if(c.mode !== "plan" && c.mode !== "code" && c.mode !== "general") c.mode = "plan";
+  }
   if(!state.activePlanChatId){
-    const p = state.chats.find(c => (c.mode||"plan")==="plan");
+    const p = state.chats.find(c => normalizeChatMode(c.mode)==="plan");
     if(p) state.activePlanChatId = p.id;
   }
   if(!state.activeCodeChatId){
-    const c = state.chats.find(x => x.mode==="code");
+    const c = state.chats.find(x => normalizeChatMode(x.mode)==="code");
     if(c) state.activeCodeChatId = c.id;
   }
-  // Start in Plan mode unless the active chat is already a code session
+  if(!state.activeGeneralChatId){
+    const g = state.chats.find(x => normalizeChatMode(x.mode)==="general");
+    if(g) state.activeGeneralChatId = g.id;
+  }
+  // Start in Plan mode unless the active chat is already code/general
   {
     const ac = currentChat();
     if(ac && ac.mode === "code") appMode = "code";
-    else appMode = "chat";
+    else if(ac && ac.mode === "general") appMode = "general";
+    else appMode = "plan";
   }
   applyModeUI();
   renderChatList(); renderMessages(); updateTopBar();
@@ -6191,7 +6307,8 @@ function init(){
   document.getElementById("npTodoInput").addEventListener("keydown",(e)=>{
     if(e.key==="Enter"){ e.preventDefault(); npTodoAddNow(); }
   });
-  document.getElementById("chatModeBtn").onclick = ()=>setAppMode("chat");
+  const gModeBtn = document.getElementById("generalModeBtn"); if(gModeBtn) gModeBtn.onclick = ()=>setAppMode("general");
+  const pModeBtn = document.getElementById("planModeBtn") || document.getElementById("chatModeBtn"); if(pModeBtn) pModeBtn.onclick = ()=>setAppMode("plan");
   document.getElementById("codeModeBtn").onclick = ()=>setAppMode("code");
   // Run session controls
   document.getElementById("runBackBtn")?.addEventListener("click", leaveRunSession);
@@ -6213,14 +6330,18 @@ function init(){
    2) On success, open a fresh Code session, put the summary into the composer,
       switch UI to Code. User presses Send to actually generate the micro-app. */
 async function handoffPlanToCode(){
-  if(appMode !== "chat") return;
+  if(appMode !== "plan" && appMode !== "chat") return;
   const chat = currentChat();
   if(!chat){ alert(t("plan.handoff.needChat")); return; }
   if(isStreaming(chat.id)) return;
   const hasUser = (chat.messages||[]).some(m => m.role === "user" && (m.content||"").trim());
   if(!hasUser){ alert(t("plan.handoff.needChat")); return; }
-  const sel = document.getElementById("modelSelect").value;
-  if(!sel){ alert(t("alert.modelRequiredSend")); return; }
+
+  // Prefer Code-mode model so Plan (e.g. Kimi K3) is not billed for the summarize call.
+  const codeModel = lastModelForMode("code")
+    || (document.getElementById("modelSelect") && document.getElementById("modelSelect").value)
+    || "";
+  if(!codeModel){ alert(t("alert.modelRequiredSend")); return; }
 
   flashStatus(t("plan.handoff.running"));
   const prompt = defaultSummarizePrompt();
@@ -6228,11 +6349,11 @@ async function handoffPlanToCode(){
   chat.messages.push(userMsg);
   const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
   chat.messages.push(aiMsg);
-  chat.model = sel; setLastModelForMode(sel, (chat.mode==='code'?'code':'plan'));
+  // Do NOT overwrite Plan session's preferred model with the Code model.
   saveState(); renderChatList(); renderMessages(); updateTopBar();
 
   try{
-    await streamResponse(chat, aiMsg, sel);
+    await streamResponse(chat, aiMsg, codeModel);
   }catch(e){
     console.warn(e);
   }
@@ -6248,7 +6369,7 @@ async function handoffPlanToCode(){
   const codeChat = {
     id,
     title: (titleBase + " · code").slice(0, 36),
-    model: sel,
+    model: codeModel,
     systemPrompt: defaultCodeSystemPrompt(),
     mode: "code",
     messages: [],
@@ -6267,7 +6388,7 @@ async function handoffPlanToCode(){
   updateTopBar();
   updateNewChatBtnLabel();
   const modelSel = document.getElementById("modelSelect");
-  if(modelSel) modelSel.value = sel;
+  if(modelSel) modelSel.value = codeModel;
   const ta = document.getElementById("input");
   if(ta){
     ta.value = spec;
@@ -6277,6 +6398,7 @@ async function handoffPlanToCode(){
   flashStatus(t("plan.handoff.ready"));
   setTimeout(()=>ta?.focus(), 50);
 }
+
 
   // Long-press Send (empty input):
   //   Plan mode → finalize specs and hand off to a new Code session
@@ -6294,7 +6416,7 @@ async function handoffPlanToCode(){
         if(!empty) return;
         if(appMode === "code" && codeSubMode === "session"){
           runFromCurrentChat();
-        }else if(appMode === "chat"){
+        }else if(appMode === "plan" || appMode === "chat"){
           handoffPlanToCode();
         }
       }, 550);
@@ -6359,18 +6481,16 @@ async function handoffPlanToCode(){
     updateEffortSelect();
     saveState();
   };
-  document.getElementById("thinkingToggle").onclick = (e)=>{
-    e.preventDefault(); e.stopPropagation();
-    state.general.showThinking = !state.general.showThinking;
-    saveState(); updateThinkingToggle();
-    renderMessages(); // 让已存在的思考面板跟随显隐
-    // 短暂提示：清掉上一个未完成的定时器，恢复时用规范文案（避免竞态残留旧文本）
-    const el = document.getElementById("thinkingToggle");
-    const label = el.querySelector("span:last-child");
-    if(el._thinkTimer) clearTimeout(el._thinkTimer);
-    label.textContent = state.general.showThinking ? t("thinking.toggle.on") : t("thinking.toggle.off");
-    el._thinkTimer = setTimeout(()=>{ label.textContent = t("thinking.label"); el._thinkTimer = null; }, 1200);
-  };
+  // thinkingToggle removed from top bar; effort select "OFF" controls showThinking.
+  const thinkingToggleEl = document.getElementById("thinkingToggle");
+  if(thinkingToggleEl){
+    thinkingToggleEl.onclick = (e)=>{
+      e.preventDefault(); e.stopPropagation();
+      state.general.showThinking = !state.general.showThinking;
+      saveState(); updateThinkingToggle(); updateEffortSelect();
+      renderMessages();
+    };
+  }
 
   document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>{
     document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));
@@ -6395,15 +6515,34 @@ async function handoffPlanToCode(){
     if(files.length){ e.preventDefault(); await handleFiles(files); }
   });
 
+  function openFilePicker(accept){
+    const i = document.getElementById("fileInput");
+    if(!i) return;
+    try{
+      i.value = "";
+      if(accept == null || accept === "") i.removeAttribute("accept");
+      else i.setAttribute("accept", accept);
+      // Must stay in the user-gesture stack for WebView file chooser
+      if(typeof i.showPicker === "function"){
+        try{ i.showPicker(); return; }catch(_){}
+      }
+      i.click();
+    }catch(err){ console.warn("[filePicker]", err); }
+  }
   document.getElementById("sendBtn").onclick = sendMessage;
-  document.getElementById("attachImageBtn").onclick = ()=>{
-    const i = document.getElementById("fileInput"); i.accept="image/*"; i.click();
+  document.getElementById("attachImageBtn").onclick = (e)=>{
+    e.preventDefault(); e.stopPropagation();
+    openFilePicker("image/*");
   };
-  document.getElementById("attachFileBtn").onclick = ()=>{
-    const i = document.getElementById("fileInput"); i.accept=""; i.click();
+  document.getElementById("attachFileBtn").onclick = (e)=>{
+    e.preventDefault(); e.stopPropagation();
+    openFilePicker("");
   };
   document.getElementById("fileInput").onchange = async (e)=>{
-    await handleFiles(e.target.files); e.target.value="";
+    try{
+      await handleFiles(e.target.files);
+    }catch(err){ console.warn("[handleFiles]", err); }
+    e.target.value = "";
   };
 
   document.getElementById("modelSelect").addEventListener("change",(e)=>{
@@ -6468,11 +6607,14 @@ async function handoffPlanToCode(){
     }
   });
 
+  // Ensure send/stop wiring is correct after all listeners are attached
+  try{ syncComposerUI(); updateEffortSelect(); updateComposerPlaceholder(); }catch(e){ console.warn(e); }
+
   // Page is fully wired up — snap the top progress bar to 100% and fade it out
   finishPageLoader();
 }
 
-document.addEventListener("DOMContentLoaded", init);
+document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });
 </script>
 </body>
 </html>
