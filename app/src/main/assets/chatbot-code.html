@@ -143,7 +143,7 @@ html[data-theme="dark"] .page-loader{ background:#23b3a2; box-shadow:0 0 6px rgb
 }
 @keyframes reloadOvIn{ from{ opacity:0; } to{ opacity:1; } }
 
-html,body{height:100%;margin:0;font-family:"Inter","-apple-system",BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"cv11","ss01";letter-spacing:0.01em;-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior:none}
+html,body{height:100%;margin:0;overscroll-behavior-y:none;font-family:"Inter","-apple-system",BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"cv11","ss01";letter-spacing:0.01em;-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior:none}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 input,textarea,select{font-family:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;outline:none}
 input:focus,textarea:focus,select:focus{border-color:var(--accent)}
@@ -159,7 +159,8 @@ a{-webkit-tap-highlight-color:transparent}
 .sidebar-header .logo{font-weight:600;flex:1;font-size:14px}
 .icon-btn{width:32px;height:32px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--fg-2)}
 .icon-btn:hover{background:var(--bg-3);color:var(--fg)}
-.icon-btn.on{color:var(--accent);background:var(--bg-2);border:1px solid var(--border)}
+.icon-btn.on{color:#fff;background:var(--accent);border:1px solid var(--accent)}
+.icon-btn.on:hover{background:var(--accent-2);color:#fff}
 .effort-select{height:32px;max-width:78px;padding:0 6px;border-radius:8px;border:1px solid var(--border);background:var(--bg-2);color:var(--fg);font-size:12px;cursor:pointer}
 .effort-select:focus{outline:none;border-color:var(--accent)}
 .lang-btn{width:auto;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.04em}
@@ -217,7 +218,8 @@ body.standalone .pwa-only{display:inline-flex}
 .chat-item.dragging{opacity:.45}
 .chat-item.drag-before{box-shadow:inset 0 2px 0 0 var(--accent)}
 .chat-item.drag-after{box-shadow:inset 0 -2px 0 0 var(--accent)}
-.chat-item-swipe{position:relative;overflow:hidden;border-radius:8px;margin-bottom:2px;background:#c0392b}
+.chat-item-swipe{position:relative;overflow:hidden;border-radius:8px;margin-bottom:2px;background:linear-gradient(to right,var(--accent) 0 50%,#c0392b 50% 100%)}
+.chat-item-swipe.swipe-title .swipe-bg{justify-content:flex-start}
 .chat-item-swipe .swipe-bg{position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;padding:0 16px;color:#fff;font-size:12px;font-weight:600;pointer-events:none;letter-spacing:.02em}
 .chat-item-swipe .chat-item{position:relative;z-index:1;margin-bottom:0;background:var(--bg);touch-action:pan-y;transition:transform .12s ease-out;will-change:transform}
 html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"]) .chat-item-swipe .chat-item{background:var(--bg)}
@@ -1299,6 +1301,7 @@ const I18N = {
     "composer.input.placeholder":"Long-press empty Send to finalize specs → Code.",
     "composer.input.placeholder.plan":"Long-press empty Send to finalize specs → Code.",
     "composer.input.placeholder.code":"Long-press empty Send to run the latest HTML.",
+    "composer.input.placeholder.general":"Chat mode — ask anything. No Plan/Code pipeline. Attach files or turn on 🔍 for live web.",
     "effort.off":"Thinking: OFF",
     "attach.image.title":"Upload image",
     "attach.file.title":"Upload file (PDF/Word/TXT/code)",
@@ -1445,6 +1448,11 @@ const I18N = {
     "msg.error.timeoutHint":"The request timed out. A local model may still be loading into memory (try again), or the server may be stuck. You can also raise the timeout.",
     "msg.error.visionMaybe":"This looks like it may be because the model/server doesn't support image input. Try a vision-capable model, or remove the image.",
     "msg.truncated":"Output was cut off (reached the max output tokens limit).",
+    "usage.meta":"{0}",
+    "usage.cacheZero":"cache 0",
+    "cache.pin.locked":"Thinking/effort is locked on this chat so prefix cache stays valid. New chat or ✂ to change it.",
+    "cache.pin.changed":"Thinking changed — prefix cache reset for this chat.",
+    "chat.action.title":"Title",
     "msg.blocked":"The response was stopped by a safety/content filter.",
     "msg.timeout.connect":"Timed out waiting for the server to respond.",
     "msg.timeout.stall":"The response stalled (no new tokens for a while).",
@@ -1607,6 +1615,7 @@ const I18N = {
     "composer.input.placeholder":"长按空发送 → 整理规格并交给代码模式。",
     "composer.input.placeholder.plan":"长按空发送 → 整理规格并交给代码模式。",
     "composer.input.placeholder.code":"长按空发送 → 运行最新 HTML。",
+    "composer.input.placeholder.general":"对话模式：随便问。不走规划/代码流水线。可附件，开 🔍 可联网。",
     "effort.off":"思考：关",
     "attach.image.title":"上传图片",
     "attach.file.title":"上传文件 (PDF/Word/TXT/代码)",
@@ -1753,6 +1762,11 @@ const I18N = {
     "msg.error.timeoutHint":"请求超时。本地模型可能仍在加载进显存（可重试），或服务端卡住了；也可以调大超时时间。",
     "msg.error.visionMaybe":"这可能是因为该模型/服务不支持图片输入。请换用支持视觉的模型，或移除图片。",
     "msg.truncated":"输出被截断（达到最大输出 token 上限）。",
+    "usage.meta":"{0}",
+    "usage.cacheZero":"cache 0",
+    "cache.pin.locked":"本对话已锁定思考档位以保住前缀缓存。开新对话或按 ✂ 后才会改档。",
+    "cache.pin.changed":"已改思考档，本对话前缀缓存重置。",
+    "chat.action.title":"标题",
     "msg.blocked":"回复被安全/内容策略中断。",
     "msg.timeout.connect":"等待服务端响应超时。",
     "msg.timeout.stall":"响应停顿（较长时间没有新 token）。",
@@ -2801,6 +2815,7 @@ async function clearContext(){
   }
   if(!compressed){
     chat.messages.push({ role:"divider", time: Date.now() });
+    bumpCacheEpoch(chat);
     saveState(); renderMessages();
   }
 }
@@ -3020,11 +3035,20 @@ function updateScenarioUI(){
 }
 
 /* One-shot (non-streaming-consumed) completion reusing the provider callers. */
-async function oneShotLLM(modelId, systemPrompt, userContent, signal){
+async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
+  opts = opts || {};
   const [provider, model] = (modelId||"").split("::");
   const cfg = state.config[provider];
   if(!cfg) throw new Error("No provider configured");
   const tmpChat = { systemPrompt, messages:[{role:"user", content:userContent, time:Date.now()}] };
+  if(opts.think || opts.effort){
+    tmpChat.cachePin = {
+      think: opts.think || "on",
+      effort: opts.effort || "low",
+      webSearch: false,
+      at: Date.now()
+    };
+  }
   let out = "";
   let reasoning = "";
   const onContent = (d)=>{ out += d; };
@@ -3144,6 +3168,7 @@ async function runCompression(chat, opts={}){
   const at = firstKeep ? chat.messages.indexOf(firstKeep) : -1;
   if(at >= 0) chat.messages.splice(at, 0, { role:"divider", time: Date.now() });
   else if(chat.messages[chat.messages.length-1]?.role !== "divider") chat.messages.push({ role:"divider", time: Date.now() });
+  bumpCacheEpoch(chat);
   saveState(); renderMessages();
   flashStatus(t("scenario.compress.done"));
   return true;
@@ -3155,20 +3180,20 @@ async function runCompression(chat, opts={}){
    Not a full refactor — one lightweight oneShotLLM call. */
 
 /* Title length budget: ~48 Latin letters or ~24 CJK characters (CJK counts as 2 units). */
+function isCjkTitleChar(ch){
+  return /[㐀-鿿豈-﫿　-〿぀-ヿ가-힯＀-￯]/.test(ch);
+}
 function titleCharUnits(ch){
-  return /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\u3040-\u30FF\uAC00-\uD7AF\uFF00-\uFFEF]/.test(ch) ? 2 : 1;
+  return isCjkTitleChar(ch) ? 2 : 1;
 }
 function clipChatTitle(text, maxUnits){
-  maxUnits = maxUnits == null ? 48 : maxUnits;
   text = String(text||"").replace(/\s+/g, " ").trim();
   if(!text) return "";
-  let units = 0, out = "";
-  for(const ch of text){
-    const u = titleCharUnits(ch);
-    if(units + u > maxUnits) break;
-    out += ch; units += u;
-  }
-  return out.trim();
+  const chars = Array.from(text);
+  const cjkN = chars.filter(isCjkTitleChar).length;
+  const cjkHeavy = cjkN >= Math.max(4, Math.ceil(chars.length * 0.4));
+  const maxChars = cjkHeavy ? 20 : 48;
+  return chars.slice(0, maxChars).join("").trim();
 }
 function titleUnitLength(text){
   let n = 0;
@@ -3197,12 +3222,16 @@ function populateTitleModelSelect(){
 
 /* After the first user turn, ask title model (or chat model) for a short session name.
    Non-blocking; provisional title stays until this returns. */
-async function maybeGenerateChatTitle(chat, modelId){
+async function maybeGenerateChatTitle(chat, modelId, opts){
+  opts = opts || {};
+  const force = !!opts.force;
+  const rich = !!opts.rich;
   try{
     if(!chat || chat.kind === "scenario" || chat.isWelcome) return;
-    if(chat.autoTitleDone || chat.titleLocked) return;
+    if(!force && (chat.autoTitleDone || chat.titleLocked)) return;
     const users = chat.messages.filter(m => m.role === "user");
-    if(users.length !== 1) return;
+    if(!users.length) return;
+    if(!force && users.length !== 1) return;
     const first = (users[0].content || "").trim();
     if(!first && !(users[0].attachments && users[0].attachments.length)) return;
     const defaultTitles = new Set([
@@ -3210,7 +3239,7 @@ async function maybeGenerateChatTitle(chat, modelId){
       t("chat.new.default"), t("run.title.default")
     ].filter(Boolean));
     const provisional = clipChatTitle(first || users[0].attachments?.[0]?.name || "", 48);
-    if(chat.title && !defaultTitles.has(chat.title) && chat.title !== provisional){
+    if(!force && chat.title && !defaultTitles.has(chat.title) && chat.title !== provisional){
       chat.autoTitleDone = true;
       return;
     }
@@ -3221,22 +3250,20 @@ async function maybeGenerateChatTitle(chat, modelId){
     if(!titleModelId) titleModelId = modelId;
     if(!titleModelId) return;
 
-    // Full user question (cheap models; no need to aggressively truncate)
-    const userFull = first || "(attachment only: " + (users[0].attachments?.[0]?.name || "file") + ")";
+    const intent = first || "(attachment only: " + (users[0].attachments?.[0]?.name || "file") + ")";
+    const laterAsks = force
+      ? users.slice(1).map(u => (u.content||"").trim()).filter(Boolean).slice(0, 6)
+      : [];
 
-    // Assistant context: first ~1000 words only, and drop trailing offer/CTA lines
-    // so the title is not stolen by "Want a ranking?" / "要不要再推荐?" style closings.
-    function firstNWords(text, n){
-      const parts = String(text||"").trim().split(/\s+/).filter(Boolean);
-      if(parts.length <= n) return parts.join(" ");
-      return parts.slice(0, n).join(" ") + "…";
+    function clipChars(s, n){
+      s = String(s||"").trim();
+      if(s.length <= n) return s;
+      return s.slice(0, n).trim() + "…";
     }
-    function stripClosingOffers(text){
-      let lines = String(text||"").split(/\r?\n/).map(l => l.trimEnd());
-      // Drop empty trailing lines
+    function stripClosingOffers(s){
+      let lines = String(s||"").split(/\r?\n/).map(l => l.trimEnd());
       while(lines.length && !lines[lines.length-1].trim()) lines.pop();
       const offerRe = /^(do you want|would you like|shall i|should i|want me to|need me to|let me know if|if you want|要不要|需要我|要我|是否需要|还需要|還需要|要我再|需要再|请问还|請問還|还想|還想)/i;
-      // Remove up to last 4 trailing lines that look like offers / follow-up questions
       let removed = 0;
       while(lines.length > 1 && removed < 4){
         const last = lines[lines.length-1].trim();
@@ -3253,24 +3280,25 @@ async function maybeGenerateChatTitle(chat, modelId){
     }
 
     const assistant = chat.messages.find(m => m.role === "assistant" && (m.content||"").trim());
-    let asstCtx = "";
-    if(assistant){
-      asstCtx = firstNWords(stripClosingOffers(assistant.content), 1000);
-    }
+    const asstCtx = assistant ? clipChars(stripClosingOffers(assistant.content), 4000) : "";
 
     const sys =
-      "You name chat sessions. Reply with ONLY a short noun-phrase title. " +
-      "Budget: at most 48 Latin characters or about 24 Chinese characters. " +
-      "No quotes, no trailing punctuation, no emoji unless essential, no explanation, no thinking aloud. " +
-      "Match the user's language. " +
-      "Title the USER's topic/intent only (what they asked about or want to build). " +
-      "Ignore the assistant's offers, rankings, follow-up questions, and CTAs " +
-      "(e.g. 'want me to recommend more', '要不要排名'). " +
-      "Never use a question as the title.";
+      "You name chat sessions. " +
+      "The ORIGINAL USER ASK is the session intent. Weight it ~80%. " +
+      "The first assistant reply is only context (~20%) so you know the topic domain, not a source to quote. " +
+      "Later follow-up asks (recite, continue, fix this) must NOT replace the original topic. " +
+      "Output exactly one line: a noun-phrase label, at most 48 English letters or 20 Chinese characters. " +
+      "Invent a topic tag. Do not copy a sentence. Do not start with Write/Generate/帮我/写一篇. " +
+      "Good: Harbor neon heist / 纳米孔质控流程 / Kimi prefix cache. " +
+      "Bad: Recite paragraph two / Write a story about a sailor. " +
+      "No quotes, no trailing punctuation, no emoji, no explanation. Match the user's language.";
 
-    let user = "User message:\n" + userFull;
+    let user = "ORIGINAL USER ASK (session intent — title this):\n" + clipChars(intent, 2000);
     if(asstCtx){
-      user += "\n\nAssistant reply (context only — do not title from its questions or offers):\n" + asstCtx;
+      user += "\n\nFIRST ASSISTANT REPLY (context only, not the title source):\n" + asstCtx;
+    }
+    if(laterAsks.length){
+      user += "\n\nLater user follow-ups (ignore as topic):\n" + laterAsks.map((q,i)=>"• "+clipChars(q,200)).join("\n");
     }
     user += "\n\nSession title:";
 
@@ -3278,7 +3306,7 @@ async function maybeGenerateChatTitle(chat, modelId){
     const timer = setTimeout(() => { try{ ctrl.abort(); }catch{} }, 25000);
     let raw = "";
     try{
-      raw = await oneShotLLM(titleModelId, sys, user, ctrl.signal);
+      raw = await oneShotLLM(titleModelId, sys, user, ctrl.signal, { think:"on", effort:"low" });
     }finally{
       clearTimeout(timer);
     }
@@ -3292,12 +3320,20 @@ async function maybeGenerateChatTitle(chat, modelId){
       if(/[?？]\s*$/.test(title)) title = title.replace(/[?？]\s*$/, "").trim();
       title = clipChatTitle(title, 48);
     }
-    if(!title || titleUnitLength(title) < 2 || /[?？]/.test(title)){
-      const line = (first || users[0].attachments?.[0]?.name || "").split(/\r?\n/)[0].trim();
-      title = clipChatTitle(line, 48);
+    const compactIntent = (intent||"").replace(/\s+/g," ");
+    const compactTitle = (title||"").replace(/\s+/g," ");
+    const looksCopied = !!(compactTitle.length >= 16 && compactIntent && (compactIntent===compactTitle || compactIntent.startsWith(compactTitle)));
+    if(looksCopied || !title || titleUnitLength(title) < 2 || /[?？]/.test(title)){
+      if(force){
+        // Do not fall back to snipping a user sentence on manual retitle.
+        if(looksCopied || /[?？]/.test(title) || !title) return;
+      }else{
+        const line = (first || users[0].attachments?.[0]?.name || "").split(/\r?\n/)[0].trim();
+        title = clipChatTitle(line, 48);
+      }
     }
     if(!title || titleUnitLength(title) < 2) return;
-    if(chat.autoTitleDone || chat.titleLocked) return;
+    if(!force && (chat.autoTitleDone || chat.titleLocked)) return;
     chat.title = title;
     chat.autoTitleDone = true;
     saveState();
@@ -3479,6 +3515,7 @@ function renderChatList(){
     const bg = document.createElement("div");
     bg.className = "swipe-bg";
     bg.textContent = t("chat.action.delete") || "Delete";
+    wrap._swipeBg = bg;
     wrap.appendChild(bg);
 
     const div = document.createElement("div");
@@ -3539,11 +3576,13 @@ function renderChatList(){
 /* Swipe left on a chat row → same as trash (confirm + deleteChat). */
 function bindChatItemSwipe(el, chatId){
   const THRESH = 88;
+  const wrap = el.parentElement;
   let startX = 0, startY = 0, dx = 0, dy = 0, tracking = false, horizontal = null;
   const reset = ()=>{
     el.classList.remove("swiping");
     el.style.transform = "";
     el.dataset.swiped = "0";
+    if(wrap) wrap.classList.remove("swipe-title");
     tracking = false;
     horizontal = null;
     dx = 0; dy = 0;
@@ -3567,9 +3606,17 @@ function bindChatItemSwipe(el, chatId){
       if(!horizontal){ reset(); return; }
     }
     if(!horizontal) return;
-    // only swipe left (reveal delete)
-    const x = Math.min(0, dx);
+    const x = dx < 0 ? Math.max(dx, -140) : Math.min(dx, 140);
     el.style.transform = `translateX(${x}px)`;
+    if(wrap){
+      if(dx > 12){
+        wrap.classList.add("swipe-title");
+        if(wrap._swipeBg) wrap._swipeBg.textContent = t("chat.action.title") || "Title";
+      }else{
+        wrap.classList.remove("swipe-title");
+        if(wrap._swipeBg) wrap._swipeBg.textContent = t("chat.action.delete") || "Delete";
+      }
+    }
     if(e.cancelable) e.preventDefault();
   }, {passive:false});
   el.addEventListener("touchend", ()=>{
@@ -3579,14 +3626,22 @@ function bindChatItemSwipe(el, chatId){
       el.dataset.swiped = "1";
       el.classList.add("swipe-out");
       setTimeout(()=>{
-        // deleteChat prompts; if user cancels, re-render restores the row
         deleteChat(chatId);
-        // if still present (cancelled), snap back via re-render
         if(state.chats.some(c=>c.id===chatId)) renderChatList();
       }, 160);
+    }else if(horizontal && dx > THRESH){
+      el.style.transform = "";
+      el.dataset.swiped = "0";
+      if(wrap) wrap.classList.remove("swipe-title");
+      const c = state.chats.find(x=>x.id===chatId);
+      if(c){
+        flashStatus(t("chat.action.title") || "Title", 1200);
+        maybeGenerateChatTitle(c, c.model || "", { force:true, rich:true });
+      }
     }else{
       el.style.transform = "";
       el.dataset.swiped = "0";
+      if(wrap) wrap.classList.remove("swipe-title");
     }
     tracking = false; horizontal = null;
   });
@@ -4317,6 +4372,20 @@ async function streamResponse(chat, aiMsg, modelId){
     aiMsg.content += delta;
     refresh();
   };
+  const onUsage = (u)=>{
+    if(!u) return;
+    aiMsg.usage = u;
+    const pin = chat && chat.cachePin;
+    const bits = [];
+    if(pin) bits.push("think " + (pin.think === "off" ? "off" : "on"));
+    if(typeof kimiFamily === "function" && chat && chat.model){
+      const fam = kimiFamily(chat.model);
+      if(fam === "k26") bits.push("k26 keep");
+      else if(fam === "k27code") bits.push("k27 keep");
+      else if(fam === "k3") bits.push("k3");
+    }
+    aiMsg.meta = formatUsageMeta(u, bits.join(" · "));
+  };
   // 解析器发现"孤儿 </think>"时回调：把已经当正文流出去的内容改判为思考。
   const onOrphanThink = ()=>{
     if(!aiMsg.content) return;
@@ -4338,9 +4407,9 @@ async function streamResponse(chat, aiMsg, modelId){
     const useNative = await pickLocalProtocol(cfg);
     runOnce = useNative
       ? (signal)=>callOllamaNative({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink})
-      : (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, provider:"ollama"});
+      : (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider:"ollama"});
   }else if(provider==="openai" || provider==="kimi"){
-    runOnce = (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, provider});
+    runOnce = (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider});
   }else if(provider==="claude"){
     runOnce = (signal)=>callClaude({cfg, model, chat, signal, onContent, onReasoning});
   }else if(provider==="gemini"){
@@ -4435,6 +4504,18 @@ async function streamResponse(chat, aiMsg, modelId){
       if(last){
         last.innerHTML = renderStreamingPlain(aiMsg.content).replace('<span class="cursor-blink"></span>','');
         scheduleFinalRender(last, aiMsg.content, { math:true, mermaid:true });
+      }
+      if(aiMsg.meta){
+        const bodyEl = msgEl.querySelector(".body");
+        let metaEl = bodyEl && bodyEl.querySelector(".meta");
+        if(bodyEl && !metaEl){
+          metaEl = document.createElement("div");
+          metaEl.className = "meta";
+          const acts = bodyEl.querySelector(".msg-actions");
+          if(acts) bodyEl.insertBefore(metaEl, acts);
+          else bodyEl.appendChild(metaEl);
+        }
+        if(metaEl) metaEl.textContent = aiMsg.meta;
       }
     }
   }
@@ -4866,6 +4947,41 @@ function networkHint(err, cfg){
 function isMoonshotEndpoint(base){
   return /moonshot\.(cn|ai)|kimi\.(ai|com)/i.test(hostOf(base) || base || "");
 }
+/* Kimi line is three products. Wrong control surface = 400 or silent ignore + dead cache.
+   k3     — always thinks; top-level reasoning_effort; replay reasoning_content
+   k26    — thinking.type on/off; thinking.keep "all"|omit; NO reasoning_effort
+   k27code— always thinks; only {type:"enabled",keep:"all"}; replay reasoning_content
+   k25    — thinking.type only; do NOT send keep */
+function kimiFamily(model){
+  const m = String(model || "").toLowerCase();
+  if(/k2[.-]?7/.test(m) && /code/.test(m)) return "k27code";
+  if(/k2[.-]?6/.test(m)) return "k26";
+  if(/k2[.-]?5/.test(m)) return "k25";
+  if(/\bk3\b|kimi-k3|k3-/.test(m)) return "k3";
+  return "k26";
+}
+function applyKimiThinkParams(core, model, think){
+  const fam = kimiFamily(model);
+  const wantOff = think === "off";
+  if(fam === "k3"){
+    // K3 rejects the K2 thinking object. Effort is the only knob.
+    return;
+  }
+  if(fam === "k27code"){
+    core.thinking = { type: "enabled", keep: "all" };
+    return;
+  }
+  if(fam === "k25"){
+    core.thinking = { type: wantOff ? "disabled" : "enabled" };
+    return;
+  }
+  // k26
+  if(wantOff){
+    core.thinking = { type: "disabled" };
+  }else{
+    core.thinking = { type: "enabled", keep: "all" };
+  }
+}
 function isDeepSeekEndpoint(base){
   return /deepseek\.com/i.test(hostOf(base) || base || "");
 }
@@ -4891,10 +5007,7 @@ function pickSearchTools(cfg){
 }
 /* Provider-specific thinking params. Kept independent so DeepSeek's thinking
    object never hits Moonshot, and Kimi $web_search never hits DeepSeek. */
-function applyReasoningParams(optional, cfg, think){
-  const chat = (typeof currentChat === "function") ? currentChat() : null;
-  const mode = (chat && chat.mode) ? normalizeChatMode(chat.mode) : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
-  const effort = reasoningEffortForMode(mode);
+function applyReasoningParams(optional, cfg, think, effort){
   const hasEffort = effort === "low" || effort === "high" || effort === "max";
   const ds = isDeepSeekEndpoint(cfg.base);
   const ks = isMoonshotEndpoint(cfg.base);
@@ -4905,23 +5018,22 @@ function applyReasoningParams(optional, cfg, think){
   if(onOpenRouter) return;
 
   if(ds){
-    // DeepSeek V4+: thinking.type + reasoning_effort
+    // DeepSeek V4+: thinking.type + reasoning_effort.
     // Docs: do not send reasoning_effort when thinking is disabled.
-    const wantOn = think === "on" || (think === "auto" && (hasEffort || !!state.general.showThinking));
+    // V4 prepends effort text at token 0 — showThinking is display-only and
+    // must not change the request body between turns of the same chat.
     const wantOff = think === "off";
     if(wantOff){
       optional.thinking = { type: "disabled" };
-    }else if(wantOn || hasEffort){
+    }else{
       optional.thinking = { type: "enabled" };
-      if(hasEffort) optional.reasoning_effort = effort;
-      else optional.reasoning_effort = "high"; // DeepSeek default when thinking on
+      optional.reasoning_effort = hasEffort ? effort : "high";
     }
     return;
   }
 
   if(ks){
-    // Kimi / Moonshot: top-level reasoning_effort only (no thinking object).
-    if(hasEffort) optional.reasoning_effort = effort;
+    // Native Kimi body is applied in callOpenAICompat via applyKimiThinkParams.
     return;
   }
 
@@ -5005,25 +5117,127 @@ async function resolveToolResult(kind, name, rawArgs, cfg){
   }
   return rawArgs;
 }
-async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, provider}){
+function bumpCacheEpoch(chat){
+  if(!chat) return;
+  chat.cacheEpoch = (Number(chat.cacheEpoch) || 0) + 1;
+  chat.cachePin = null; // new window may pick new think/effort
+}
+function pinnedEffort(chat){
+  const pin = chat && chat.cachePin;
+  if(pin && (pin.effort === "low" || pin.effort === "high" || pin.effort === "max" || pin.effort === "")) return pin.effort;
+  return reasoningEffortForMode(chat && chat.mode);
+}
+function pinnedThink(chat){
+  const el = document.getElementById("effortSelect");
+  if(el && el.value === "off") return "off";
+  const pin = chat && chat.cachePin;
+  if(pin && (pin.think === "on" || pin.think === "off" || pin.think === "auto")) return pin.think;
+  return thinkMode();
+}
+function ensureCachePin(chat){
+  if(!chat) return null;
+  if(chat.cachePin && chat.cachePin.think) return chat.cachePin;
+  const think = thinkMode();
+  const effort = reasoningEffortForMode(chat.mode);
+  const ef = (effort === "low" || effort === "high" || effort === "max") ? effort : "high";
+  chat.cachePin = {
+    think,
+    effort: ef,
+    webSearch: !!state.general.webSearch,
+    at: Date.now()
+  };
+  return chat.cachePin;
+}
+function promptCacheKeyFor(chat){
+  if(!chat || !chat.id) return "";
+  const epoch = Number(chat.cacheEpoch) || 0;
+  return epoch ? (chat.id + "#" + epoch) : String(chat.id);
+}
+function numOrNull(v){
+  if(v === "" || v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function extractUsage(obj){
+  if(!obj || typeof obj !== "object") return null;
+  const u = obj.usage || obj;
+  if(!u || typeof u !== "object") return null;
+  const details = u.prompt_tokens_details || u.input_tokens_details || {};
+  const prompt = numOrNull(u.prompt_tokens ?? u.input_tokens);
+  const completion = numOrNull(u.completion_tokens ?? u.output_tokens);
+  const cached = numOrNull(
+    u.prompt_cache_hit_tokens ??
+    u.cached_tokens ??
+    details.cached_tokens ??
+    u.cache_read_input_tokens
+  );
+  const miss = numOrNull(u.prompt_cache_miss_tokens ?? details.cache_write_tokens);
+  if(prompt === null && completion === null && cached === null) return null;
+  return { prompt, completion, cached, miss };
+}
+function fmtTokenK(n){
+  if(n === null || n === undefined || !Number.isFinite(n)) return "";
+  const a = Math.abs(n);
+  if(a < 1000) return String(Math.round(n));
+  const s = (n/1000).toFixed(a < 10000 ? 1 : 1);
+  return s.replace(/\.0$/, "") + "k";
+}
+function formatUsageMeta(u, extra){
+  if(!u && !extra) return "";
+  const bits = [];
+  if(u){
+    if(u.prompt !== null && u.prompt !== undefined) bits.push("in " + fmtTokenK(u.prompt));
+    if(u.cached !== null && u.cached !== undefined){
+      bits.push(u.cached > 0 ? ("cache " + fmtTokenK(u.cached)) : "cache 0");
+    }
+    if(u.completion !== null && u.completion !== undefined) bits.push("out " + fmtTokenK(u.completion));
+  }
+  if(extra) bits.push(extra);
+  return bits.join(" · ");
+}
+function appendLiveStampToLatestUser(messages, stamp){
+  for(let i = messages.length - 1; i >= 0; i--){
+    const m = messages[i];
+    if(m.role !== "user") continue;
+    if(typeof m.content === "string"){
+      m.content += "\n\n" + stamp;
+    }else if(Array.isArray(m.content)){
+      const textPart = m.content.find(p => p && p.type === "text");
+      if(textPart) textPart.text = (textPart.text || "") + "\n\n" + stamp;
+      else m.content.unshift({ type:"text", text: stamp });
+    }else{
+      m.content = stamp;
+    }
+    return;
+  }
+  messages.push({ role:"user", content:stamp });
+}
+async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider}){
   const url = normalizeBase(cfg.base, provider) + "/chat/completions";
-  const onKimi = provider === "kimi" || isMoonshotEndpoint(cfg.base);
+  const onKimi = provider === "kimi" || isMoonshotEndpoint(cfg.base) || /kimi|moonshot/i.test(model||"");
   const onDeepSeek = isDeepSeekEndpoint(cfg.base);
-  const messages = buildOpenAIMessages(chat);
+  const onOpenRouter = /(^|\.)openrouter\.ai$/i.test(hostOf(cfg.base) || "");
+  const messages = buildOpenAIMessages(chat, { replayReasoning: onKimi });
   if(state.general.webSearch){
+    // Never stamp system — a changing token-0 prefix kills the entire cache.
     const stamp = "Current date/time (this browser): "+new Date().toString()+". When web_search returns headlines or dates, treat them as live facts. Do not reject them because the year is after your training cutoff.";
-    const sys = messages.find(m=>m.role==="system");
-    if(sys && typeof sys.content==="string") sys.content += "\n\n"+stamp;
-    else messages.unshift({role:"system", content:stamp});
+    appendLiveStampToLatestUser(messages, stamp);
   }
   // 核心字段：任何 OpenAI 兼容端点都认。
   // Kimi K3: temperature MUST be 1. Send a near-vanilla body otherwise —
   // extra sampling / max_tokens / reasoning_content is what triggered
   // "tokenization failed" after the temperature 400 was fixed.
+  const cacheKey = promptCacheKeyFor(chat);
   const core = {
     model, messages, stream:true,
     temperature: onKimi ? 1 : llmTemp(),
   };
+  if(cacheKey && (onKimi || onDeepSeek || onOpenRouter)){
+    core.prompt_cache_key = cacheKey;
+  }
+  if(onDeepSeek || onKimi){
+    core.stream_options = { include_usage: true };
+  }
   if(!onKimi && !onDeepSeek){
     Object.assign(core, samplingParams());
   }
@@ -5031,7 +5245,10 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   // 可选/非标字段：严格端点（Azure、部分 vLLM/网关）会以 400 "unrecognized request
   // argument" 拒绝整个请求，所以单独存放，失败时剥掉重发一次（见 postChatCompletions）。
   const optional = {};
-  const think = thinkMode();
+  if(onOpenRouter && !core.stream_options) optional.stream_options = { include_usage: true };
+  ensureCachePin(chat);
+  const think = pinnedThink(chat);
+  const pinnedEf = pinnedEffort(chat);
   const onMoonshot = onKimi;
   // Local/hybrid templates only — do not send to DeepSeek / Moonshot native APIs.
   if(think !== "auto" && !onDeepSeek && !onMoonshot){
@@ -5048,18 +5265,28 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     }else{
       const chatOR = (typeof currentChat === "function") ? currentChat() : null;
       const modeOR = (chatOR && chatOR.mode) ? normalizeChatMode(chatOR.mode) : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
-      const efOR = reasoningEffortForMode(modeOR);
+      const efOR = pinnedEf;
       // Map UI low|high|max → OpenRouter effort; default medium when unset.
       const effortOR = (efOR === "low" || efOR === "high" || efOR === "max") ? efOR : "medium";
       optional.reasoning = { effort: effortOR };
     }
   }
-  if(!onKimi) applyReasoningParams(optional, cfg, think);
-  else {
-    const chatK = (typeof currentChat === "function") ? currentChat() : null;
-    const modeK = (chatK && chatK.mode) ? normalizeChatMode(chatK.mode) : ((typeof currentModeKey === "function") ? currentModeKey() : "plan");
-    const efK = reasoningEffortForMode(modeK);
-    if(efK === "low" || efK === "high" || efK === "max") optional.reasoning_effort = efK;
+  if(onDeepSeek){
+    // Official DeepSeek fields — keep on core so the 400-unknown-arg retry
+    // cannot drop them and change the serialized prefix mid-session.
+    applyReasoningParams(core, cfg, think, pinnedEf);
+  }else if(!onKimi){
+    applyReasoningParams(optional, cfg, think, pinnedEf);
+  }else {
+    const fam = kimiFamily(model);
+    applyKimiThinkParams(core, model, think);
+    if(fam === "k3"){
+      const kimiEf = (pinnedEf === "low" || pinnedEf === "high" || pinnedEf === "max") ? pinnedEf : "high";
+      core.reasoning_effort = kimiEf;
+    }
+    if(fam === "k26" && think === "off"){
+      core.temperature = 0.6;
+    }
   }
   const search = pickSearchTools(cfg);
   if(search) optional.tools = search.tools;
@@ -5084,6 +5311,10 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     const r = await postChatCompletions(url, headers, core, optional, signal);
     await readSSE(r, (json)=>{
       if(json.error){ streamErr = new Error(streamErrMessage(json.error)); return; }
+      if(json.usage){
+        const parsed = extractUsage(json);
+        if(parsed && typeof onUsage === "function") onUsage(parsed);
+      }
       const choice = json.choices?.[0] || {};
       const delta = choice.delta || {};
       if(choice.finish_reason) finish = choice.finish_reason;
@@ -5147,7 +5378,9 @@ function mergeAdjacentRoles(list, mergeInto){
 function openAIMessagesContainImages(messages){
   return messages.some(m => Array.isArray(m.content) && m.content.some(p => p?.type === "image_url"));
 }
-function buildOpenAIMessages(chat){
+function buildOpenAIMessages(chat, opts){
+  opts = opts || {};
+  const replayReasoning = !!opts.replayReasoning;
   const out = [];
   const sys = effectiveSystemPrompt(chat);
   if(sys) out.push({role:"system", content:sys});
@@ -5156,7 +5389,13 @@ function buildOpenAIMessages(chat){
   for(const m of msgs){
     if(m.role==="assistant"){
       const content = assistantRequestContent(m);
-      if(content) out.push({role:"assistant", content});
+      const reasoning = replayReasoning ? String(m.reasoning || m.reasoning_content || "").trim() : "";
+      if(!content && !reasoning) continue;
+      const msg = { role:"assistant", content: content || "" };
+      // Kimi K3 / K2.5+ prefix cache is byte-aligned including hidden CoT.
+      // Official rule: replay the full assistant message, including reasoning_content.
+      if(reasoning) msg.reasoning_content = reasoning;
+      out.push(msg);
       continue;
     }
     // user
@@ -6138,6 +6377,8 @@ function reloadApp(){
 
 /* ------------------------- Pull-to-refresh (standalone only, touch only) ------------------------- */
 function setupPullToRefresh(){
+  // Disabled: pull-down reload wiped in-progress composer text.
+  return;
   if(!isStandalone()) return;
   if(!("ontouchstart" in window)) return;
   const messages = document.getElementById("messages");
@@ -6573,12 +6814,23 @@ async function handoffPlanToCode(){
   };
   document.getElementById("effortSelect").onchange = ()=>{
     const v = document.getElementById("effortSelect").value || "";
+    const liveChat = (typeof currentChat === "function") ? currentChat() : null;
+    const pin = liveChat && liveChat.cachePin;
     if(v === "off"){
       state.general.showThinking = false;
       setReasoningEffortForMode("", currentModeKey());
     }else{
       state.general.showThinking = true;
       setReasoningEffortForMode(v, currentModeKey());
+    }
+    if(liveChat){
+      const nextSent = (v === "off") ? "off" : "on";
+      const was = pin && pin.think === "off" ? "off" : "on";
+      if(pin && nextSent !== was){
+        bumpCacheEpoch(liveChat);
+        liveChat.cachePin = null;
+        flashStatus(t("cache.pin.changed"), 2800);
+      }
     }
     const settingsEl = document.getElementById("cfg_reasoning_effort");
     if(settingsEl) settingsEl.value = reasoningEffortForMode(currentModeKey());
