@@ -219,8 +219,9 @@ body.standalone .pwa-only{display:inline-flex}
 .chat-item.drag-before{box-shadow:inset 0 2px 0 0 var(--accent)}
 .chat-item.drag-after{box-shadow:inset 0 -2px 0 0 var(--accent)}
 .chat-item-swipe{position:relative;overflow:hidden;border-radius:8px;margin-bottom:2px;background:linear-gradient(to right,var(--accent) 0 50%,#c0392b 50% 100%)}
-.chat-item-swipe.swipe-title .swipe-bg{justify-content:flex-start}
-.chat-item-swipe .swipe-bg{position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;padding:0 16px;color:#fff;font-size:12px;font-weight:600;pointer-events:none;letter-spacing:.02em}
+.chat-item-swipe .swipe-bg{position:absolute;inset:0;display:flex;align-items:center;padding:0 16px;color:#fff;font-size:12px;font-weight:600;pointer-events:none;letter-spacing:.02em}
+.chat-item-swipe .swipe-bg-title{justify-content:flex-start}
+.chat-item-swipe .swipe-bg-delete{justify-content:flex-end}
 .chat-item-swipe .chat-item{position:relative;z-index:1;margin-bottom:0;background:var(--bg);touch-action:pan-y;transition:transform .12s ease-out;will-change:transform}
 html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"]) .chat-item-swipe .chat-item{background:var(--bg)}
 .sidebar .chat-item-swipe .chat-item{background:var(--bg-2)}
@@ -917,7 +918,15 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         </div>
         <div class="form-row"><label data-i18n="general.titleModel.label">Title model (session names)</label>
           <select id="cfg_title_model"></select>
-          <span class="hint" data-i18n="general.titleModel.hint">Used only to name chats after the first message. Empty / "Same as chat" uses the model you sent with. Prefer a cheap fast model (e.g. deepseek-v4-flash).</span>
+          <span class="hint" data-i18n="general.titleModel.hint">Used only to name chats after the first message. Empty / "Same as chat" uses the model you sent with. e.g. deepseek-v4-flash).</span>
+        </div>
+        <div class="form-row"><label data-i18n="general.titlePromptChat.label">Naming prompt · Chat &amp; Plan</label>
+          <textarea id="cfg_title_prompt_chat" rows="5"></textarea>
+          <span class="hint" data-i18n="general.titlePromptChat.hint">System prompt for titles in General and Plan. First user message only.</span>
+        </div>
+        <div class="form-row"><label data-i18n="general.titlePromptCode.label">Naming prompt · Code</label>
+          <textarea id="cfg_title_prompt_code" rows="5"></textarea>
+          <span class="hint" data-i18n="general.titlePromptCode.hint">System prompt for Code-mode titles. Prefer Goal / Features.</span>
         </div>
         <div class="form-row"><label data-i18n="general.generalSystem.label">General mode · system prompt</label><textarea id="cfg_general_system" rows="3" placeholder="Helpful assistant…"></textarea><span class="hint" data-i18n="general.generalSystem.hint">Used for every message in General chat. Independent from Plan/Code.</span></div>
         <div class="form-row"><label data-i18n="general.planSystem.label">Plan mode · system prompt</label><textarea id="cfg_plan_system" rows="4" placeholder="Planning assistant…"></textarea><span class="hint" data-i18n="general.planSystem.hint">Used for every message in Plan mode (requirements, clarifying questions). Scenario chats still use their own scenario instructions.</span></div>
@@ -1152,6 +1161,8 @@ const DEFAULT_STATE = {
     historyN:40,
     showThinking:true,
     titleModel:"",
+    titlePromptChat:"",
+    titlePromptCode:"",
     userName:"",
     aiName:"AI",
     scenarioAutoCompress:true,
@@ -1453,6 +1464,8 @@ const I18N = {
     "cache.pin.locked":"Thinking/effort is locked on this chat so prefix cache stays valid. New chat or ✂ to change it.",
     "cache.pin.changed":"Thinking changed — prefix cache reset for this chat.",
     "chat.action.title":"Title",
+    "chat.action.retitle":"Retitle",
+    "chat.action.retitling":"Retitling...",
     "msg.blocked":"The response was stopped by a safety/content filter.",
     "msg.timeout.connect":"Timed out waiting for the server to respond.",
     "msg.timeout.stall":"The response stalled (no new tokens for a while).",
@@ -1767,6 +1780,8 @@ const I18N = {
     "cache.pin.locked":"本对话已锁定思考档位以保住前缀缓存。开新对话或按 ✂ 后才会改档。",
     "cache.pin.changed":"已改思考档，本对话前缀缓存重置。",
     "chat.action.title":"标题",
+    "chat.action.retitle":"重命名",
+    "chat.action.retitling":"正在重命名...",
     "msg.blocked":"回复被安全/内容策略中断。",
     "msg.timeout.connect":"等待服务端响应超时。",
     "msg.timeout.stall":"响应停顿（较长时间没有新 token）。",
@@ -3040,6 +3055,24 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
   const [provider, model] = (modelId||"").split("::");
   const cfg = state.config[provider];
   if(!cfg) throw new Error("No provider configured");
+  if(opts.noStream && provider !== "ollama" && provider !== "claude" && provider !== "gemini"){
+    const url = normalizeBase(cfg.base, provider) + "/chat/completions";
+    const messages = [];
+    if(systemPrompt) messages.push({role:"system", content:systemPrompt});
+    messages.push({role:"user", content:userContent});
+    const body = { model, messages, stream:false, temperature:0.4 };
+    if(typeof applyKimiThinkParams === "function") applyKimiThinkParams(body, model, "off");
+    if(typeof isDeepSeekEndpoint === "function" && isDeepSeekEndpoint(cfg.base)) body.thinking = { type:"disabled" };
+    const r = await fetch(url, {
+      method:"POST",
+      headers:{ "Content-Type":"application/json", ...(cfg.key ? { Authorization:"Bearer "+cfg.key } : {}) },
+      body: JSON.stringify(body),
+      signal
+    });
+    if(!r.ok) throw await httpError(r);
+    const j = await r.json();
+    return String(j.choices?.[0]?.message?.content || "").trim();
+  }
   const tmpChat = { systemPrompt, messages:[{role:"user", content:userContent, time:Date.now()}] };
   if(opts.think || opts.effort){
     tmpChat.cachePin = {
@@ -3222,6 +3255,28 @@ function populateTitleModelSelect(){
 
 /* After the first user turn, ask title model (or chat model) for a short session name.
    Non-blocking; provisional title stays until this returns. */
+function defaultTitlePromptChat(){
+  return "You name chat sessions from the user's FIRST message only.\nOutput exactly one line: a noun-phrase topic label.\nAt most 48 English letters or 20 Chinese characters.\nName the subject of that first ask. Ignore write/generate/帮我/写一篇.\nDo not copy the message verbatim. No quotes, no punctuation tail, no emoji, no explanation.\nMatch the user's language.";
+}
+function defaultTitlePromptCode(){
+  return "You name a coding session from the user's FIRST message only.\nIf the message has Goal / Features (or 目标 / 功能) sections, title from those; ignore the rest.\nOutput exactly one line: a noun-phrase project name.\nAt most 48 English letters or 20 Chinese characters.\nGood: Lab sample tracker / 茶餐厅POS. Bad: Help me write an app.\nNo quotes, no punctuation tail, no emoji, no explanation.\nMatch the user's language.";
+}
+function resolveTitleModelId(preferred){
+  const all = getAllModels();
+  const tryId = (id)=>{
+    id = String(id||"").trim();
+    if(!id) return "";
+    if(all.some(m => m.id === id)) return id;
+    const hit = all.find(m => m.model === id || m.id.endsWith("::"+id));
+    return hit ? hit.id : "";
+  };
+  return tryId(state.general.titleModel)
+    || tryId(preferred)
+    || tryId((typeof currentChat==="function" && currentChat() && currentChat().model) || "")
+    || tryId(document.getElementById("modelSelect") && document.getElementById("modelSelect").value)
+    || (all[0] && all[0].id)
+    || "";
+}
 async function maybeGenerateChatTitle(chat, modelId, opts){
   opts = opts || {};
   const force = !!opts.force;
@@ -3244,69 +3299,34 @@ async function maybeGenerateChatTitle(chat, modelId, opts){
       return;
     }
     // Prefer dedicated title model when set and still in the model list
-    let titleModelId = (state.general.titleModel || "").trim();
-    const all = getAllModels();
-    if(titleModelId && !all.some(m => m.id === titleModelId)) titleModelId = "";
-    if(!titleModelId) titleModelId = modelId;
-    if(!titleModelId) return;
+    const titleModelId = resolveTitleModelId(modelId);
+    if(!titleModelId){
+      if(force) flashStatus("Retitle: no usable model", 2500);
+      return;
+    }
 
     const intent = first || "(attachment only: " + (users[0].attachments?.[0]?.name || "file") + ")";
-    const laterAsks = force
-      ? users.slice(1).map(u => (u.content||"").trim()).filter(Boolean).slice(0, 6)
-      : [];
-
     function clipChars(s, n){
       s = String(s||"").trim();
       if(s.length <= n) return s;
       return s.slice(0, n).trim() + "…";
     }
-    function stripClosingOffers(s){
-      let lines = String(s||"").split(/\r?\n/).map(l => l.trimEnd());
-      while(lines.length && !lines[lines.length-1].trim()) lines.pop();
-      const offerRe = /^(do you want|would you like|shall i|should i|want me to|need me to|let me know if|if you want|要不要|需要我|要我|是否需要|还需要|還需要|要我再|需要再|请问还|請問還|还想|還想)/i;
-      let removed = 0;
-      while(lines.length > 1 && removed < 4){
-        const last = lines[lines.length-1].trim();
-        if(!last){ lines.pop(); continue; }
-        const isQ = /[?？]\s*$/.test(last);
-        if(offerRe.test(last) || (isQ && last.length < 120)){
-          lines.pop();
-          removed++;
-          continue;
-        }
-        break;
-      }
-      return lines.join("\n").trim();
+    const codeMode = normalizeChatMode(chat.mode) === "code";
+    const sys = ((codeMode ? state.general.titlePromptCode : state.general.titlePromptChat) || "").trim()
+      || (codeMode ? defaultTitlePromptCode() : defaultTitlePromptChat());
+    let excerpt = clipChars(intent, 4000);
+    if(codeMode){
+      const g = intent.match(/(?:^|\n)\s*(?:#{1,3}\s*)?(?:goal|目标|目標)\s*[:：]?[\s\S]{0,800}/i);
+      const f = intent.match(/(?:^|\n)\s*(?:#{1,3}\s*)?(?:features?|功能)\s*[:：]?[\s\S]{0,800}/i);
+      if(g || f) excerpt = [g && g[0], f && f[0]].filter(Boolean).join("\n\n").slice(0,4000);
     }
-
-    const assistant = chat.messages.find(m => m.role === "assistant" && (m.content||"").trim());
-    const asstCtx = assistant ? clipChars(stripClosingOffers(assistant.content), 4000) : "";
-
-    const sys =
-      "You name chat sessions. " +
-      "The ORIGINAL USER ASK is the session intent. Weight it ~80%. " +
-      "The first assistant reply is only context (~20%) so you know the topic domain, not a source to quote. " +
-      "Later follow-up asks (recite, continue, fix this) must NOT replace the original topic. " +
-      "Output exactly one line: a noun-phrase label, at most 48 English letters or 20 Chinese characters. " +
-      "Invent a topic tag. Do not copy a sentence. Do not start with Write/Generate/帮我/写一篇. " +
-      "Good: Harbor neon heist / 纳米孔质控流程 / Kimi prefix cache. " +
-      "Bad: Recite paragraph two / Write a story about a sailor. " +
-      "No quotes, no trailing punctuation, no emoji, no explanation. Match the user's language.";
-
-    let user = "ORIGINAL USER ASK (session intent — title this):\n" + clipChars(intent, 2000);
-    if(asstCtx){
-      user += "\n\nFIRST ASSISTANT REPLY (context only, not the title source):\n" + asstCtx;
-    }
-    if(laterAsks.length){
-      user += "\n\nLater user follow-ups (ignore as topic):\n" + laterAsks.map((q,i)=>"• "+clipChars(q,200)).join("\n");
-    }
-    user += "\n\nSession title:";
+    const user = "First user message:\n" + excerpt + "\n\nSession title:";
 
     const ctrl = new AbortController();
-    const timer = setTimeout(() => { try{ ctrl.abort(); }catch{} }, 25000);
+    const timer = setTimeout(() => { try{ ctrl.abort(); }catch{} }, 45000);
     let raw = "";
     try{
-      raw = await oneShotLLM(titleModelId, sys, user, ctrl.signal, { think:"on", effort:"low" });
+      raw = await oneShotLLM(titleModelId, sys, user, ctrl.signal, { think:"off", effort:"low", noStream:true });
     }finally{
       clearTimeout(timer);
     }
@@ -3325,8 +3345,15 @@ async function maybeGenerateChatTitle(chat, modelId, opts){
     const looksCopied = !!(compactTitle.length >= 16 && compactIntent && (compactIntent===compactTitle || compactIntent.startsWith(compactTitle)));
     if(looksCopied || !title || titleUnitLength(title) < 2 || /[?？]/.test(title)){
       if(force){
-        // Do not fall back to snipping a user sentence on manual retitle.
-        if(looksCopied || /[?？]/.test(title) || !title) return;
+        if(!title){
+          flashStatus("Retitle: empty model reply", 2500);
+          return;
+        }
+        if(/[?？]/.test(title) || looksCopied){
+          // Still apply a clipped model line rather than dying silently.
+        }else{
+          return;
+        }
       }else{
         const line = (first || users[0].attachments?.[0]?.name || "").split(/\r?\n/)[0].trim();
         title = clipChatTitle(line, 48);
@@ -3341,6 +3368,7 @@ async function maybeGenerateChatTitle(chat, modelId, opts){
     updateTopBar();
   }catch(e){
     console.warn("[autoTitle]", e);
+    if(force) flashStatus("Retitle failed: " + (e && e.message ? e.message : e), 4000);
   }
 }
 
@@ -3512,11 +3540,14 @@ function renderChatList(){
   for(const c of visible){
     const wrap = document.createElement("div");
     wrap.className = "chat-item-swipe";
-    const bg = document.createElement("div");
-    bg.className = "swipe-bg";
-    bg.textContent = t("chat.action.delete") || "Delete";
-    wrap._swipeBg = bg;
-    wrap.appendChild(bg);
+    const bgTitle = document.createElement("div");
+    bgTitle.className = "swipe-bg swipe-bg-title";
+    bgTitle.textContent = t("chat.action.retitle") || "Retitle";
+    wrap.appendChild(bgTitle);
+    const bgDel = document.createElement("div");
+    bgDel.className = "swipe-bg swipe-bg-delete";
+    bgDel.textContent = t("chat.action.delete") || "Delete";
+    wrap.appendChild(bgDel);
 
     const div = document.createElement("div");
     div.className = "chat-item"+(c.id===state.activeChatId?" active":"")+(isStreaming(c.id)?" streaming":"");
@@ -3575,52 +3606,49 @@ function renderChatList(){
 }
 /* Swipe left on a chat row → same as trash (confirm + deleteChat). */
 function bindChatItemSwipe(el, chatId){
-  const THRESH = 88;
+  const THRESH = 48;
+  const HOLD = 140;
   const wrap = el.parentElement;
-  let startX = 0, startY = 0, dx = 0, dy = 0, tracking = false, horizontal = null;
+  const titleLabel = wrap && wrap.querySelector(".swipe-bg-title");
+  let startX = 0, startY = 0, dx = 0, dy = 0, tracking = false, horizontal = null, busy = false;
+  const setTitleWord = (s)=>{ if(titleLabel) titleLabel.textContent = s; };
   const reset = ()=>{
     el.classList.remove("swiping");
     el.style.transform = "";
     el.dataset.swiped = "0";
     if(wrap) wrap.classList.remove("swipe-title");
+    setTitleWord(t("chat.action.retitle") || "Retitle");
     tracking = false;
     horizontal = null;
     dx = 0; dy = 0;
   };
-  el.addEventListener("touchstart", (e)=>{
-    if(e.touches.length !== 1) return;
-    const t = e.touches[0];
-    startX = t.clientX; startY = t.clientY;
+  const onStart = (x, y)=>{
+    if(busy) return;
+    startX = x; startY = y;
     tracking = true; horizontal = null; dx = 0; dy = 0;
     el.classList.add("swiping");
     el.dataset.swiped = "0";
-  }, {passive:true});
-  el.addEventListener("touchmove", (e)=>{
-    if(!tracking || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    dx = t.clientX - startX;
-    dy = t.clientY - startY;
+  };
+  const onMove = (x, y, ev)=>{
+    if(busy || !tracking) return;
+    dx = x - startX;
+    dy = y - startY;
     if(horizontal === null){
       if(Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
       horizontal = Math.abs(dx) > Math.abs(dy);
       if(!horizontal){ reset(); return; }
     }
     if(!horizontal) return;
-    const x = dx < 0 ? Math.max(dx, -140) : Math.min(dx, 140);
-    el.style.transform = `translateX(${x}px)`;
+    const tx = dx < 0 ? Math.max(dx, -HOLD) : Math.min(dx, HOLD);
+    el.style.transform = "translateX("+tx+"px)";
     if(wrap){
-      if(dx > 12){
-        wrap.classList.add("swipe-title");
-        if(wrap._swipeBg) wrap._swipeBg.textContent = t("chat.action.title") || "Title";
-      }else{
-        wrap.classList.remove("swipe-title");
-        if(wrap._swipeBg) wrap._swipeBg.textContent = t("chat.action.delete") || "Delete";
-      }
+      if(dx > 12) wrap.classList.add("swipe-title");
+      else wrap.classList.remove("swipe-title");
     }
-    if(e.cancelable) e.preventDefault();
-  }, {passive:false});
-  el.addEventListener("touchend", ()=>{
-    if(!tracking) return;
+    if(ev && ev.cancelable) ev.preventDefault();
+  };
+  const onEnd = ()=>{
+    if(busy || !tracking) return;
     el.classList.remove("swiping");
     if(horizontal && dx < -THRESH){
       el.dataset.swiped = "1";
@@ -3630,22 +3658,49 @@ function bindChatItemSwipe(el, chatId){
         if(state.chats.some(c=>c.id===chatId)) renderChatList();
       }, 160);
     }else if(horizontal && dx > THRESH){
-      el.style.transform = "";
-      el.dataset.swiped = "0";
-      if(wrap) wrap.classList.remove("swipe-title");
+      busy = true;
+      el.style.transform = "translateX("+HOLD+"px)";
+      if(wrap) wrap.classList.add("swipe-title");
+      setTitleWord(t("chat.action.retitling") || "Retitling...");
       const c = state.chats.find(x=>x.id===chatId);
-      if(c){
-        flashStatus(t("chat.action.title") || "Title", 1200);
-        maybeGenerateChatTitle(c, c.model || "", { force:true, rich:true });
-      }
+      setTimeout(()=>{
+        if(c){
+          maybeGenerateChatTitle(c, c.model || document.getElementById("modelSelect")?.value || "", { force:true, rich:true })
+            .catch(()=>{})
+            .finally(()=>{ busy = false; reset(); });
+        }else{
+          busy = false; reset();
+        }
+      }, 500);
     }else{
-      el.style.transform = "";
-      el.dataset.swiped = "0";
-      if(wrap) wrap.classList.remove("swipe-title");
+      reset();
     }
     tracking = false; horizontal = null;
-  });
+  };
+  el.addEventListener("touchstart", (e)=>{
+    if(e.touches.length !== 1) return;
+    onStart(e.touches[0].clientX, e.touches[0].clientY);
+  }, {passive:true});
+  el.addEventListener("touchmove", (e)=>{
+    if(!tracking || e.touches.length !== 1) return;
+    onMove(e.touches[0].clientX, e.touches[0].clientY, e);
+  }, {passive:false});
+  el.addEventListener("touchend", onEnd);
   el.addEventListener("touchcancel", reset);
+  el.addEventListener("pointerdown", (e)=>{
+    if(e.pointerType === "touch") return;
+    if(e.button !== 0) return;
+    onStart(e.clientX, e.clientY);
+  });
+  el.addEventListener("pointermove", (e)=>{
+    if(e.pointerType === "touch") return;
+    if(!tracking) return;
+    onMove(e.clientX, e.clientY, e);
+  });
+  el.addEventListener("pointerup", (e)=>{
+    if(e.pointerType === "touch") return;
+    onEnd();
+  });
 }
 
 
@@ -5781,6 +5836,10 @@ function openSettings(){
   document.getElementById("cfg_ollama_protocol").value = c.ollama.protocol || "auto";
   const cfgGen = document.getElementById("cfg_general_system"); if(cfgGen) cfgGen.value = state.general.generalSystemPrompt || state.general.systemPrompt || "";
   populateTitleModelSelect();
+  const _tpc = document.getElementById("cfg_title_prompt_chat");
+  const _tpk = document.getElementById("cfg_title_prompt_code");
+  if(_tpc) _tpc.value = state.general.titlePromptChat || defaultTitlePromptChat();
+  if(_tpk) _tpk.value = state.general.titlePromptCode || defaultTitlePromptCode();
   document.getElementById("cfg_plan_system").value = state.general.planSystemPrompt || state.general.systemPrompt || "";
   document.getElementById("cfg_code_system").value = state.general.codeSystemPrompt || "";
   document.getElementById("cfg_summarize").value = state.general.summarizePrompt || "";
@@ -5819,6 +5878,8 @@ function saveSettings(){
   _localProtocolCache.clear();
   const cfgGenSave = document.getElementById("cfg_general_system");
   if(cfgGenSave) state.general.generalSystemPrompt = cfgGenSave.value;
+  if(document.getElementById("cfg_title_prompt_chat")) state.general.titlePromptChat = document.getElementById("cfg_title_prompt_chat").value;
+  if(document.getElementById("cfg_title_prompt_code")) state.general.titlePromptCode = document.getElementById("cfg_title_prompt_code").value;
   state.general.planSystemPrompt = document.getElementById("cfg_plan_system").value;
   state.general.codeSystemPrompt = document.getElementById("cfg_code_system").value;
   state.general.summarizePrompt = document.getElementById("cfg_summarize").value;
