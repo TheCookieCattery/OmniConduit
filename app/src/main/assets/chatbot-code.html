@@ -144,7 +144,7 @@ html[data-theme="dark"] .page-loader{ background:#23b3a2; box-shadow:0 0 6px rgb
 @keyframes reloadOvIn{ from{ opacity:0; } to{ opacity:1; } }
 
 html,body{height:100%;margin:0;overscroll-behavior-y:none;font-family:"Inter","-apple-system",BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"cv11","ss01";letter-spacing:0.01em;-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior:none}
-button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 input,textarea,select{font-family:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;outline:none}
 input:focus,textarea:focus,select:focus{border-color:var(--accent)}
 a{-webkit-tap-highlight-color:transparent}
@@ -157,7 +157,7 @@ a{-webkit-tap-highlight-color:transparent}
 .sidebar{width:260px;background:var(--bg-2);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0}
 .sidebar-header{padding:12px;display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--border)}
 .sidebar-header .logo{font-weight:600;flex:1;font-size:14px}
-.icon-btn{width:32px;height:32px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--fg-2)}
+.icon-btn{width:32px;height:32px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--fg-2);cursor:pointer;-webkit-user-select:none;user-select:none}
 .icon-btn:hover{background:var(--bg-3);color:var(--fg)}
 .icon-btn.on{color:#fff;background:var(--accent);border:1px solid var(--accent)}
 .icon-btn.on:hover{background:var(--accent-2);color:#fff}
@@ -244,6 +244,9 @@ html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"
 .top-bar-row{display:flex;align-items:center;gap:10px;min-width:0;width:100%}
 .top-bar .title{flex:1;font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .top-bar select{font-size:13px;padding:6px 8px;width:100%;min-width:0;max-width:none;box-sizing:border-box}
+.model-length-row{display:flex;align-items:center;gap:8px}
+.model-length-row #modelSelect{flex:3 1 0;min-width:0}
+.model-length-row #lengthSelect{flex:1 1 0;min-width:5.5em;max-width:34%}
 .mode-switch{display:grid;grid-template-columns:1fr 1fr 1fr;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg-2);width:100%;flex:none}
 .mode-tab{padding:6px 8px;font-size:12.5px;color:var(--fg-2);background:transparent;border-radius:0;min-width:0;text-align:center}
 .mode-tab:hover{background:var(--bg-3);color:var(--fg)}
@@ -254,7 +257,18 @@ html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"
 .run-view.hide{display:none}
 .run-toolbar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--bg-2);flex-shrink:0}
 .run-title{flex:1;font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.run-frame{flex:1;width:100%;border:0;background:#fff;min-height:0}
+.run-stage{flex:1;min-height:0;position:relative;overflow:hidden;background:#111}
+.run-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;min-height:0}
+.run-stage.rot90 .run-frame{
+  inset:auto;
+  top:50%;left:50%;
+  width:var(--rot-w,100%);
+  height:var(--rot-h,100%);
+  transform:translate(-50%,-50%) rotate(90deg);
+  transform-origin:center center;
+}
+#runRotateBtn.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+#lengthSelect{font-size:12.5px}
 html[data-theme="dark"] .run-frame{background:#111}
 .run-controls{display:flex;align-items:center;gap:8px;padding:10px 12px;padding-bottom:max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--border);background:var(--bg-2);flex-shrink:0;flex-wrap:wrap}
 .run-controls .btn{padding:8px 12px;border-radius:8px;font-size:13px}
@@ -402,9 +416,15 @@ html[data-theme="dark"] .scroll-bottom-btn{box-shadow:0 2px 12px rgba(0,0,0,.4)}
 .composer-actions .spacer{flex:1}
 .composer-actions .hint{font-size:11px;color:var(--fg-2)}
 /* display:none file inputs often ignore .click() inside Android WebView */
-.visually-hidden-file{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;overflow:hidden;z-index:-1;pointer-events:none}
+/* Keep file inputs in the tree and tappable — display:none / pointer-events:none
+   breaks Android WebView file-chooser callbacks after camera capture. */
+.visually-hidden-file{
+  position:fixed;left:0;bottom:0;width:1px;height:1px;margin:0;padding:0;
+  opacity:.01;overflow:hidden;z-index:0;border:0;clip:auto;
+}
 .composer-sep{display:inline-block;width:1px;height:18px;background:var(--border);margin:0 6px;align-self:center;flex-shrink:0}
-.send-btn{background:var(--accent);color:#fff;width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center}
+.send-btn{background:var(--accent);color:#fff;width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.send-btn svg{width:18px;height:18px;display:block;pointer-events:none;flex-shrink:0}
 .send-btn:hover{background:var(--accent-2)}
 .send-btn:disabled{background:var(--bg-3);color:var(--fg-2);cursor:not-allowed}
 .stop-btn{background:var(--danger);color:#fff}
@@ -712,8 +732,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <span class="title" id="chatTitle">New chat</span>
         <button class="icon-btn" id="scenarioBtn" data-i18n-title="scenario.edit.title" title="Edit scenario" style="display:none">🎬</button>
       </div>
-      <div class="top-bar-row">
+      <div class="top-bar-row model-length-row">
         <select id="modelSelect" data-i18n-title="model.select.title" title="Select model"></select>
+        <select id="lengthSelect" data-i18n-title="reply.length.title" title="Reply length">
+          <option value="short" data-i18n="reply.length.short.label">Concise</option>
+          <option value="normal" data-i18n="reply.length.normal.label">Balanced</option>
+          <option value="detailed" data-i18n="reply.length.detailed.label">Detailed</option>
+        </select>
       </div>
       <div class="mode-switch" role="tablist" aria-label="View mode">
         <button type="button" class="mode-tab" id="generalModeBtn" data-mode="general" data-i18n="mode.general">General</button>
@@ -731,7 +756,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <div class="attach-strip" id="attachStrip"></div>
           <textarea id="input" rows="1" data-i18n-placeholder="composer.input.placeholder" placeholder="Long-press empty Send to finalize specs → Code."></textarea>
           <div class="composer-actions">
-            <button class="icon-btn" id="attachImageBtn" data-i18n-title="attach.image.title" title="Upload image">🖼</button>
+            <label class="icon-btn" id="attachImageBtn" for="cameraInput" data-i18n-title="attach.image.title" title="Take photo">📷</label>
             <button class="icon-btn" id="attachFileBtn" data-i18n-title="attach.file.title" title="Upload file (PDF/Word/TXT/code)">📎</button>
             <button class="icon-btn" id="webSearchBtn" data-i18n-title="search.toggle.title" title="Web search (Kimi $web_search / Tavily)">🔍</button>
             <select id="effortSelect" class="effort-select" data-i18n-title="effort.select.title" title="Reasoning effort (Kimi / DeepSeek)">
@@ -741,12 +766,12 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
               <option value="max">max</option>
             </select>
             <input type="file" id="fileInput" multiple class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
+            <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <span class="composer-sep" aria-hidden="true"></span>
             <button class="icon-btn" id="clearCtxBtn" data-i18n-title="context.clear.title" title="Clear context (Ctrl/⌘+K)">✂</button>
-            <button class="icon-btn" id="clearBtn" data-i18n-title="chat.clear.title" title="Clear current chat">🗑</button>
             <span class="spacer"></span>
             <span class="hint" id="statusHint"></span>
-            <button class="send-btn" id="sendBtn" data-i18n-title="send.title" title="Send">➤</button>
+            <button type="button" class="send-btn" id="sendBtn" data-i18n-title="send.title" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3.2 20.8V13.2L15.1 12 3.2 10.8V3.2L22 12Z"/></svg></button>
           </div>
         </div>
       </div>
@@ -756,9 +781,12 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <div class="run-toolbar">
         <button type="button" class="btn ghost" id="runBackBtn" title="Back to Code session">← Code</button>
         <span class="run-title" id="runTitle">Micro-app</span>
+        <button type="button" class="btn ghost" id="runRotateBtn" data-i18n-title="run.rotate.title" title="Rotate micro-app 90°">⟳ 90°</button>
         <button type="button" class="btn ghost" id="runReloadBtn" title="Reload">↻</button>
       </div>
-      <iframe id="runFrame" class="run-frame" allow="camera *; microphone *; geolocation *; accelerometer *; gyroscope *; magnetometer *; fullscreen *; display-capture *; autoplay *; clipboard-read *; clipboard-write *"></iframe>
+      <div class="run-stage" id="runStage">
+        <iframe id="runFrame" class="run-frame" allow="camera *; microphone *; geolocation *; accelerometer *; gyroscope *; magnetometer *; fullscreen *; display-capture *; autoplay *; clipboard-read *; clipboard-write *"></iframe>
+      </div>
       <div class="run-controls">
         <button type="button" class="btn primary" id="runSaveBtn">💾 Save</button>
         <button type="button" class="btn ghost" id="runLoadBtn">📂 Load</button>
@@ -1169,7 +1197,8 @@ const DEFAULT_STATE = {
     scenarioCompressChars:4000,
     scenarioMemoryMaxChars:800,
     imageDetail:"standard",
-    attachmentKeepRecent:1
+    attachmentKeepRecent:1,
+    replyLength:"normal"   // short | normal | detailed
   },
   lastModel:"",           // legacy
   lastModelGeneral:"",
@@ -1268,6 +1297,25 @@ const I18N = {
     "chat.action.rename":"Rename",
     "chat.action.delete":"Delete",
     "chat.clear.title":"Clear current chat",
+    "reply.length.title":"Reply length",
+    "reply.length.short":"Reply length · concise (tap to cycle)",
+    "reply.length.normal":"Reply length · normal (tap to cycle)",
+    "reply.length.detailed":"Reply length · detailed (tap to cycle)",
+    "reply.length.changed":"Reply length: {0}",
+    "reply.length.short.label":"Concise",
+    "reply.length.normal.label":"Balanced",
+    "reply.length.detailed.label":"Detailed",
+    "attach.photo.ok":"Photo attached",
+    "attach.photo.empty":"Camera returned no image. Try the paperclip if the shot is already in the gallery.",
+    "attach.camera.cancel":"Cancel",
+    "attach.camera.snap":"Snap",
+    "attach.camera.flip":"Flip",
+    "attach.camera.fail":"Live camera failed. Falling back to system camera.",
+    "attach.camera.timeout":"Camera closed to save memory — tap 📷 again.",
+    "attach.camera.pickRecent":"Photo did not attach automatically. Pick the shot you just took.",
+    "run.rotate.title":"Rotate micro-app 90°",
+    "run.rotate.on":"Rotated 90° — tap to reset",
+    "run.rotate.off":"Rotate micro-app 90°",
     "mode.general":"General",
     "mode.plan":"Plan",
     "mode.code":"Code",
@@ -1314,7 +1362,8 @@ const I18N = {
     "composer.input.placeholder.code":"Long-press empty Send to run the latest HTML.",
     "composer.input.placeholder.general":"Chat mode — ask anything. No Plan/Code pipeline. Attach files or turn on 🔍 for live web.",
     "effort.off":"Thinking: OFF",
-    "attach.image.title":"Upload image",
+    "attach.image.title":"Take photo",
+    "attach.camera.title":"Take photo",
     "attach.file.title":"Upload file (PDF/Word/TXT/code)",
     "search.toggle.title":"Web search (Kimi $web_search / Tavily)",
     "search.toggle.on":"Search · on",
@@ -1492,7 +1541,7 @@ const I18N = {
     "welcome.tip.1":"⚙ **Setup tour**\n\n1. Click **⚙ Settings** at the bottom-left\n2. Pick any provider — OpenAI / Claude / Gemini / Ollama\n3. Paste your Base URL + API Key\n4. Click **🔄 Fetch model list** and tick the models\n5. Save — pick a model from the top dropdown and you're ready 🎉",
     "welcome.tip.2":"🔒 **Your data stays with you**\n\n- All keys and chats live in `localStorage` on this device\n- Nothing is uploaded to any server — except the AI API you choose\n- Use **⬇ Export / ⬆ Import** for local backups\n- ⚠️ Don't use this on shared computers — exported JSON contains plaintext keys",
     "welcome.tip.3":"💰 **No API key? Try local Ollama (free)**\n\n1. Install Ollama from **ollama.com**\n2. Launch with CORS open: `OLLAMA_ORIGINS=* ollama serve`\n3. Pull a model: `ollama pull llama3.2`\n4. In **Settings**, fill Base URL `http://localhost:11434`\n5. Pick the model up top and chat away 🦙",
-    "welcome.tip.4":"✨ **Things you can do here**\n\n- 🖼 Paste or drag images directly into the input\n- 📎 Drop PDFs, Word docs, or code files — auto-parsed as context\n- 🧠 See the model's thinking (Claude / Gemini / R1 / Ollama)\n- 🔄 Regenerate any reply with a different model\n- ✏ Edit & resend any of your past messages",
+    "welcome.tip.4":"✨ **Things you can do here**\n\n- 📷 Take a photo and ask about it, or paste/drag images\n- 📎 Drop PDFs, Word docs, or code files — auto-parsed as context\n- 🧠 See the model's thinking (Claude / Gemini / R1 / Ollama)\n- 🔄 Regenerate any reply with a different model\n- ✏ Edit & resend any of your past messages",
     "welcome.tip.5":"🌐 **Supported providers**\n\n- **OpenAI compatible** — OpenAI, DeepSeek, Moonshot, SiliconFlow, OpenRouter, vLLM…\n- **Anthropic Claude** — all browser-direct models\n- **Google Gemini** — anything on AI Studio\n- **Local** — Ollama, llama.cpp, LM Studio\n\n💡 Switch models per message from the top-bar dropdown — no need to commit."
   },
   zh: {
@@ -1584,6 +1633,25 @@ const I18N = {
     "chat.action.rename":"重命名",
     "chat.action.delete":"删除",
     "chat.clear.title":"清空当前对话",
+    "reply.length.title":"回复长度",
+    "reply.length.short":"回复长度 · 简短（点按切换）",
+    "reply.length.normal":"回复长度 · 正常（点按切换）",
+    "reply.length.detailed":"回复长度 · 详细（点按切换）",
+    "reply.length.changed":"回复长度：{0}",
+    "reply.length.short.label":"简短",
+    "reply.length.normal.label":"适中",
+    "reply.length.detailed.label":"详细",
+    "attach.photo.ok":"已附上照片",
+    "attach.photo.empty":"相机没有带回图片。若照片已在相册，用回形针选。",
+    "attach.camera.cancel":"取消",
+    "attach.camera.snap":"拍照",
+    "attach.camera.flip":"翻转",
+    "attach.camera.fail":"实时摄像头失败，改用系统相机。",
+    "attach.camera.timeout":"相机已关闭以免卡死 — 再点 📷。",
+    "attach.camera.pickRecent":"系统没有把照片交回来。请选刚才那张。",
+    "run.rotate.title":"将微应用旋转 90°",
+    "run.rotate.on":"已旋转 90° — 再点恢复",
+    "run.rotate.off":"将微应用旋转 90°",
     "mode.general":"闲聊",
     "mode.plan":"规划",
     "mode.code":"代码",
@@ -1630,7 +1698,8 @@ const I18N = {
     "composer.input.placeholder.code":"长按空发送 → 运行最新 HTML。",
     "composer.input.placeholder.general":"对话模式：随便问。不走规划/代码流水线。可附件，开 🔍 可联网。",
     "effort.off":"思考：关",
-    "attach.image.title":"上传图片",
+    "attach.image.title":"拍照",
+    "attach.camera.title":"拍照",
     "attach.file.title":"上传文件 (PDF/Word/TXT/代码)",
     "search.toggle.title":"联网搜索（Kimi $web_search / Tavily）",
     "search.toggle.on":"搜索 · 开",
@@ -1808,7 +1877,7 @@ const I18N = {
     "welcome.tip.1":"⚙ **配置指南**\n\n1. 点左下角 **⚙ 设置**\n2. 任选一个供应商 —— OpenAI / Claude / Gemini / Ollama\n3. 填入 Base URL 和 API Key\n4. 点 **🔄 获取模型列表**，勾选你要用的\n5. 保存 —— 在顶部下拉里选个模型，可以开聊 🎉",
     "welcome.tip.2":"🔒 **数据完全是你的**\n\n- 所有 Key 和聊天记录都存在当前浏览器的 `localStorage`\n- 除了你选的 AI 服务，不会发往任何服务器\n- 通过 **⬇ 导出 / ⬆ 导入** 可以本地备份\n- ⚠️ 公共电脑别用 —— 导出的 JSON 是明文 Key",
     "welcome.tip.3":"💰 **没有 API Key？试试本地 Ollama（免费）**\n\n1. 在 **ollama.com** 安装 Ollama\n2. 带 CORS 启动：`OLLAMA_ORIGINS=* ollama serve`\n3. 拉一个模型：`ollama pull llama3.2`\n4. 在 **设置** 里填 Base URL `http://localhost:11434`\n5. 顶部选模型，开聊 🦙",
-    "welcome.tip.4":"✨ **这里能做什么**\n\n- 🖼 直接粘贴或拖拽图片进输入框\n- 📎 拖入 PDF / Word / 代码文件，自动解析为上下文\n- 🧠 查看模型的思考过程（Claude / Gemini / R1 / Ollama）\n- 🔄 用不同模型重新生成任意回复\n- ✏ 编辑并重发你的任意历史消息",
+    "welcome.tip.4":"✨ **这里能做什么**\n\n- 📷 拍照提问，或粘贴/拖拽图片进输入框\n- 📎 拖入 PDF / Word / 代码文件，自动解析为上下文\n- 🧠 查看模型的思考过程（Claude / Gemini / R1 / Ollama）\n- 🔄 用不同模型重新生成任意回复\n- ✏ 编辑并重发你的任意历史消息",
     "welcome.tip.5":"🌐 **支持的供应商**\n\n- **OpenAI 兼容** —— OpenAI、DeepSeek、Moonshot、硅基流动、OpenRouter、vLLM…\n- **Anthropic Claude** —— 所有支持浏览器直连的模型\n- **Google Gemini** —— AI Studio 上的所有模型\n- **本地** —— Ollama、llama.cpp、LM Studio\n\n💡 顶部下拉里逐条消息切换模型 —— 不用一开始就锁定。"
   }
 };
@@ -1837,6 +1906,7 @@ function setLang(lang){
   applyI18n();
   populateModelSelect();
   updateThinkingToggle();
+  if(typeof updateLengthBtn === "function") updateLengthBtn();
   renderChatList();
   renderMessages();
   updateTopBar();
@@ -2065,11 +2135,15 @@ function syncComposerUI(){
   if(!btn) return;
   const s = activeStreams.get(state.activeChatId);
   if(s){
-    btn.classList.add("stop-btn"); btn.innerHTML = "■"; btn.title = t("stop.title");
+    btn.classList.add("stop-btn");
+    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>';
+    btn.title = t("stop.title");
     btn.onclick = ()=>abortStream(state.activeChatId);
     if(hint) hint.innerHTML = `<span class="status-pulse">${escapeHtml(s.phase || t("status.connecting"))}</span>`;
   }else{
-    btn.classList.remove("stop-btn"); btn.innerHTML = "➤"; btn.title = t("send.title");
+    btn.classList.remove("stop-btn");
+    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3.2 20.8V13.2L15.1 12 3.2 10.8V3.2L22 12Z"/></svg>';
+    btn.title = t("send.title");
     btn.onclick = sendMessage;
     if(hint) hint.textContent = "";
   }
@@ -2892,16 +2966,32 @@ function defaultSummarizePrompt(){
     || (typeof t === "function" ? t("plan.handoff.prompt") : "")
     || 'Summarize into code-ready specs. Implementation prompt must begin with "Would you kindly".';
 }
+function replyLengthKey(){
+  const v = (state.general && state.general.replyLength) || "normal";
+  return (v === "short" || v === "detailed") ? v : "normal";
+}
+function replyLengthInstruction(mode){
+  const v = replyLengthKey();
+  if(v === "normal") return "";
+  const codeNote = (mode === "code")
+    ? ' If assembling a full HTML document after the user said "Would you kindly", ignore reply-length and output the complete app.'
+    : "";
+  if(v === "short"){
+    return "\n\nREPLY LENGTH: concise. Default to a few sentences or a short bullet list. No preamble, no recap." + codeNote;
+  }
+  return "\n\nREPLY LENGTH: detailed. Cover steps, edge cases, and examples. Do not pad." + codeNote;
+}
 function effectiveSystemPrompt(chat){
   if(chat && chat.kind === "scenario"){
-    return buildScenarioSystemPrompt(chat.scenario||{}, chat.contextSummary||"");
+    return buildScenarioSystemPrompt(chat.scenario||{}, chat.contextSummary||"") + replyLengthInstruction("general");
   }
   // Prefer chat.mode so a background stream in the other mode stays correct.
   const mode = chat && chat.mode ? normalizeChatMode(chat.mode)
     : (typeof appMode !== "undefined" ? currentModeKey() : "plan");
-  if(mode === "code") return defaultCodeSystemPrompt();
-  if(mode === "general") return defaultGeneralSystemPrompt();
-  return defaultPlanSystemPrompt();
+  const base = mode === "code" ? defaultCodeSystemPrompt()
+    : mode === "general" ? defaultGeneralSystemPrompt()
+    : defaultPlanSystemPrompt();
+  return base + replyLengthInstruction(mode);
 }
 
 function buildScenarioSystemPrompt(scenario, summary){
@@ -3442,20 +3532,19 @@ function getAllModels(){
   const cfg = state.config;
   const list = [];
   if(isProviderUsable("openai")){
-    const openaiLabel = openaiVendorLabel(cfg.openai.base);
-    parseModelLines(cfg.openai.models).forEach(m=>list.push({id:`openai::${m}`, provider:"openai", model:m, label:`${openaiLabel} · ${m}`}));
+    parseModelLines(cfg.openai.models).forEach(m=>list.push({id:`openai::${m}`, provider:"openai", model:m, label:m}));
   }
   if(isProviderUsable("kimi")){
-    parseModelLines((cfg.kimi||{}).models).forEach(m=>list.push({id:`kimi::${m}`, provider:"kimi", model:m, label:`Kimi · ${m}`}));
+    parseModelLines((cfg.kimi||{}).models).forEach(m=>list.push({id:`kimi::${m}`, provider:"kimi", model:m, label:m}));
   }
   if(isProviderUsable("claude")){
-    parseModelLines(cfg.claude.models).forEach(m=>list.push({id:`claude::${m}`, provider:"claude", model:m, label:`Claude · ${m}`}));
+    parseModelLines(cfg.claude.models).forEach(m=>list.push({id:`claude::${m}`, provider:"claude", model:m, label:m}));
   }
   if(isProviderUsable("gemini")){
-    parseModelLines(cfg.gemini.models).forEach(m=>list.push({id:`gemini::${m}`, provider:"gemini", model:m, label:`Gemini · ${m}`}));
+    parseModelLines(cfg.gemini.models).forEach(m=>list.push({id:`gemini::${m}`, provider:"gemini", model:m, label:m}));
   }
   if(isProviderUsable("ollama")){
-    parseModelLines(cfg.ollama.models).forEach(m=>list.push({id:`ollama::${m}`, provider:"ollama", model:m, label:`${t("vendor.local")} · ${m}`}));
+    parseModelLines(cfg.ollama.models).forEach(m=>list.push({id:`ollama::${m}`, provider:"ollama", model:m, label:m}));
   }
   return list;
 }
@@ -4031,14 +4120,31 @@ async function compressImage(file, preset){
   }finally{ URL.revokeObjectURL(url); }
 }
 
-async function handleFiles(files){
+function looksLikeImageFile(file){
+  if(!file) return false;
+  const typ = (file.type || "").toLowerCase();
+  if(typ.startsWith("image/")) return true;
+  return /\.(jpe?g|png|gif|webp|bmp|heic|heif|avif|jfif)$/i.test(file.name || "");
+}
+async function handleFiles(files, opts){
+  const forceImage = !!(opts && opts.forceImage);
   const preset = imagePreset();
-  for(const file of files){
-    if(file.type.startsWith("image/")){
+  const list = Array.from(files || []).filter(Boolean);
+  if(!list.length) return;
+  for(const file of list){
+    if(forceImage || looksLikeImageFile(file)){
       let dataUrl;
       try{ dataUrl = await compressImage(file, preset); }
-      catch{ dataUrl = await fileToDataUrl(file); }
-      pendingAttachments.push({kind:"image", name:file.name, mime:"image/jpeg", dataUrl, detail:preset.detail});
+      catch(e){
+        try{ dataUrl = await fileToDataUrl(file); }
+        catch(err){ console.warn("[attach image]", e, err); continue; }
+      }
+      if(!dataUrl || dataUrl.length < 32) continue;
+      let imgName = file.name || "";
+      if(!imgName || /^image\.\w+$/i.test(imgName) || imgName === "image"){
+        imgName = "photo_" + Date.now() + ".jpg";
+      }
+      pendingAttachments.push({kind:"image", name:imgName, mime:"image/jpeg", dataUrl, detail:preset.detail});
     }else{
       let text = "";
       try{
@@ -4056,6 +4162,7 @@ async function handleFiles(files){
   }
   renderAttachStrip();
 }
+
 function fileToDataUrl(file){
   return new Promise((res,rej)=>{
     const r = new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file);
@@ -4778,6 +4885,34 @@ function injectMicroAppPlatform(html){
   return boot + html;
 }
 
+function layoutRunRotation(){
+  const stage = document.getElementById("runStage");
+  if(!stage) return;
+  if(!stage.classList.contains("rot90")){
+    stage.style.removeProperty("--rot-w");
+    stage.style.removeProperty("--rot-h");
+    return;
+  }
+  const w = stage.clientWidth;
+  const h = stage.clientHeight;
+  // After 90°, iframe CSS width maps to on-screen height and vice versa.
+  stage.style.setProperty("--rot-w", h + "px");
+  stage.style.setProperty("--rot-h", w + "px");
+}
+function setRunRotated(on){
+  const stage = document.getElementById("runStage");
+  const btn = document.getElementById("runRotateBtn");
+  if(stage) stage.classList.toggle("rot90", !!on);
+  if(btn){
+    btn.classList.toggle("on", !!on);
+    btn.title = t(on ? "run.rotate.on" : "run.rotate.off");
+  }
+  layoutRunRotation();
+}
+function toggleRunRotation(){
+  const stage = document.getElementById("runStage");
+  setRunRotated(!(stage && stage.classList.contains("rot90")));
+}
 function enterRunSession(html, name){
   if(!html || !html.trim()){
     alert(t("run.noHtml"));
@@ -4791,13 +4926,16 @@ function enterRunSession(html, name){
   const frame = document.getElementById("runFrame");
   const title = document.getElementById("runTitle");
   if(title) title.textContent = currentRunName;
+  setRunRotated(false);
   if(frame){
     // Live document — real Chromium capabilities (video, camera via allow=, scripts, etc.)
     frame.srcdoc = currentRunHtml;
   }
   refreshRunAppSelect();
+  requestAnimationFrame(layoutRunRotation);
 }
 function leaveRunSession(){
+  setRunRotated(false);
   codeSubMode = "session";
   applyModeUI();
   setTimeout(()=>document.getElementById("input")?.focus(), 0);
@@ -5935,6 +6073,22 @@ function updateEffortSelect(){
   const v = reasoningEffortForMode(currentModeKey());
   el.value = (v === "low" || v === "high" || v === "max") ? v : "high";
 }
+function updateLengthBtn(){
+  const el = document.getElementById("lengthSelect");
+  if(!el) return;
+  const v = replyLengthKey();
+  if(el.value !== v) el.value = v;
+}
+function setReplyLength(next){
+  next = (next === "short" || next === "detailed") ? next : "normal";
+  const cur = replyLengthKey();
+  if(cur === next){ updateLengthBtn(); return; }
+  const liveChat = (typeof currentChat === "function") ? currentChat() : null;
+  if(liveChat) bumpCacheEpoch(liveChat);
+  state.general.replyLength = next;
+  saveState();
+  updateLengthBtn();
+}
 /* -------- 模型列表拉取 + 复选框选择器 -------- */
 async function fetchProviderModels(provider){
   const baseEl = document.getElementById(`cfg_${provider}_base`);
@@ -6724,6 +6878,8 @@ function init(){
     const frame = document.getElementById("runFrame");
     if(frame && currentRunHtml) frame.srcdoc = currentRunHtml;
   });
+  document.getElementById("runRotateBtn")?.addEventListener("click", toggleRunRotation);
+  window.addEventListener("resize", ()=>{ if(codeSubMode === "run") layoutRunRotation(); }, {passive:true});
   document.getElementById("runSaveBtn")?.addEventListener("click", runSaveCurrent);
   document.getElementById("runLoadBtn")?.addEventListener("click", runLoadSelected);
   document.getElementById("runDeleteBtn")?.addEventListener("click", runDeleteSelected);
@@ -6858,10 +7014,9 @@ async function handoffPlanToCode(){
   document.getElementById("exportBtn").onclick = exportData;
   document.getElementById("importBtn").onclick = ()=>document.getElementById("importFileInput").click();
   document.getElementById("importFileInput").onchange = (e)=>{ const f = e.target.files[0]; if(f) importData(f); e.target.value=""; };
-  document.getElementById("clearBtn").onclick = ()=>{
-    const c = currentChat(); if(!c) return;
-    if(confirm(t("confirm.clearChat"))){ c.messages=[]; saveState(); renderMessages(); }
-  };
+  document.getElementById("lengthSelect")?.addEventListener("change", (e)=>{
+    setReplyLength(e.target.value);
+  });
   document.getElementById("clearCtxBtn").onclick = ()=>clearContext();
   document.getElementById("menuBtn").onclick = openMobileSidebar;
   document.getElementById("mobileMask").onclick = closeMobileSidebar;
@@ -6949,20 +7104,41 @@ async function handoffPlanToCode(){
     }catch(err){ console.warn("[filePicker]", err); }
   }
   document.getElementById("sendBtn").onclick = sendMessage;
-  document.getElementById("attachImageBtn").onclick = (e)=>{
-    e.preventDefault(); e.stopPropagation();
-    openFilePicker("image/*");
-  };
+  document.getElementById("sendBtn").addEventListener("selectstart", (e)=>e.preventDefault());
   document.getElementById("attachFileBtn").onclick = (e)=>{
     e.preventDefault(); e.stopPropagation();
     openFilePicker("");
   };
+  async function ingestFromInput(el, opts){
+    if(!el || !el.files || !el.files.length) return false;
+    const n = pendingAttachments.length;
+    try{ await handleFiles(el.files, opts); }
+    catch(err){ console.warn("[ingestFiles]", err); }
+    try{ el.value = ""; }catch{}
+    return pendingAttachments.length > n;
+  }
   document.getElementById("fileInput").onchange = async (e)=>{
-    try{
-      await handleFiles(e.target.files);
-    }catch(err){ console.warn("[handleFiles]", err); }
-    e.target.value = "";
+    await ingestFromInput(e.target, {});
   };
+  const camEl = document.getElementById("cameraInput");
+  let camBusy = false;
+  const onCameraFiles = async ()=>{
+    if(camBusy || !camEl || !camEl.files || !camEl.files.length) return;
+    camBusy = true;
+    try{
+      const ok = await ingestFromInput(camEl, { forceImage:true });
+      if(ok) flashStatus(t("attach.photo.ok"), 1400);
+      else flashStatus(t("attach.photo.empty"), 2200);
+    }finally{ camBusy = false; }
+  };
+  if(camEl){
+    camEl.addEventListener("change", onCameraFiles);
+    camEl.addEventListener("input", onCameraFiles);
+  }
+  const peekCamera = ()=>{ if(camEl && camEl.files && camEl.files.length) onCameraFiles(); };
+  window.addEventListener("focus", peekCamera);
+  document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState === "visible") peekCamera(); });
+  window.addEventListener("pageshow", peekCamera);
 
   document.getElementById("modelSelect").addEventListener("change",(e)=>{
     const c = currentChat();
@@ -7027,7 +7203,7 @@ async function handoffPlanToCode(){
   });
 
   // Ensure send/stop wiring is correct after all listeners are attached
-  try{ syncComposerUI(); updateEffortSelect(); updateComposerPlaceholder(); }catch(e){ console.warn(e); }
+  try{ syncComposerUI(); updateEffortSelect(); updateLengthBtn(); updateComposerPlaceholder(); }catch(e){ console.warn(e); }
 
   // Page is fully wired up — snap the top progress bar to 100% and fade it out
   finishPageLoader();

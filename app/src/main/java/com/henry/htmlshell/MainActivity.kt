@@ -2,7 +2,10 @@ package com.henry.htmlshell
 
 import android.Manifest
 import android.app.DownloadManager
+import android.content.ClipData
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -25,11 +28,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModelProvider
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
 import com.henry.htmlshell.databinding.ActivityMainBinding
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.URLDecoder
 
 class MainActivity : ComponentActivity() {
@@ -47,37 +52,53 @@ class MainActivity : ComponentActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var filePathCallback: ValueCallback<Array<Uri>>? = null
-    private var pendingPhotoUri: Uri? = null
+    // Pending file-chooser state survives the Camera activity and activity recreation.
+    private val chooserState: FileChooserStateViewModel by lazy {
+        ViewModelProvider(this)[FileChooserStateViewModel::class.java]
+    }
 
     private val openDocumentsLauncher =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            filePathCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
-            filePathCallback = null
+            val cb = chooserState.pendingCallback
+            chooserState.pendingCallback = null
+            cb?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
         }
 
     private val captureLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val uris = mutableListOf<Uri>()
+            val data = result.data
             if (result.resultCode == RESULT_OK) {
-                result.data?.data?.let { uris.add(it) }
-                result.data?.clipData?.let { clip ->
+                data?.data?.let { uris.add(it) }
+                data?.clipData?.let { clip ->
                     for (i in 0 until clip.itemCount) {
                         clip.getItemAt(i).uri?.let { uris.add(it) }
                     }
                 }
                 if (uris.isEmpty()) {
-                    val f = pendingPhotoUri?.path?.let { File(it) }
-                    if (f != null && f.exists() && f.length() > 0L) pendingPhotoUri?.let { uris.add(it) }
+                    val file = chooserState.pendingPhotoFile
+                    if (file != null && file.exists() && file.length() > 0L) {
+                        chooserState.pendingPhotoUri?.let { uris.add(it) }
+                    } else if (file != null) {
+                        // Some OEM cameras (MIUI) return a thumbnail in extras and skip the file.
+                        val thumb = data?.extras?.get("data") as? Bitmap
+                        if (thumb != null && writeBitmapToFile(thumb, file)) {
+                            chooserState.pendingPhotoUri?.let { uris.add(it) }
+                        }
+                    }
                 }
             }
-            pendingPhotoUri = null
-            filePathCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
-            filePathCallback = null
+            val cb = chooserState.pendingCallback
+            chooserState.pendingCallback = null
+            chooserState.pendingPhotoUri = null
+            chooserState.pendingPhotoFile = null
+            cb?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Force portrait before any UI is created — config changes cannot flip it.
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         setupWebView()
@@ -157,8 +178,8 @@ class MainActivity : ComponentActivity() {
                 fileChooserParams: WebChromeClient.FileChooserParams
             ): Boolean {
                 // cancel any still-open request before accepting a new one
-                this@MainActivity.filePathCallback?.onReceiveValue(null)
-                this@MainActivity.filePathCallback = filePathCallback
+                chooserState.pendingCallback?.onReceiveValue(null)
+                chooserState.pendingCallback = filePathCallback
 
                 val acceptTypes =
                     fileChooserParams.acceptTypes?.filter { it.isNotBlank() } ?: emptyList()
@@ -191,15 +212,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchCaptureChooser(acceptTypes: List<String>) {
+        // JPEG in app cache, wrapped as a content:// URI — never file://.
         val cameraDir = File(cacheDir, "camera")
         if (!cameraDir.exists()) cameraDir.mkdirs()
-        val photoFile = File.createTempFile("capture_", ".jpg", cameraDir)
+        val photoFile = File(cameraDir, "capture_${System.currentTimeMillis()}.jpg")
         val photoUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", photoFile)
-        pendingPhotoUri = photoUri
+        chooserState.pendingPhotoUri = photoUri
+        chooserState.pendingPhotoFile = photoFile
 
         val cameraIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
             putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            // MIUI and some OEMs only honor the grant when the URI is also in ClipData.
+            clipData = ClipData.newRawUri("capture", photoUri)
         }
         val galleryIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = acceptTypes.firstOrNull { it.startsWith("image/") } ?: "image/*"
@@ -209,6 +234,19 @@ class MainActivity : ComponentActivity() {
             putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(cameraIntent))
         }
         captureLauncher.launch(chooser)
+    }
+
+    /** MIUI-style fallback: camera returned only a thumbnail → persist it to the target file. */
+    private fun writeBitmapToFile(bitmap: Bitmap, file: File): Boolean {
+        return try {
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            }
+            file.length() > 0L
+        } catch (e: Exception) {
+            Log.w("HtmlShell", "bitmap save failed", e)
+            false
+        }
     }
 
     /* ---------------- downloads / save ---------------- */
