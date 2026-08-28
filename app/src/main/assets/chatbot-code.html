@@ -332,6 +332,8 @@ html[data-theme="dark"] .run-frame{background:#111}
 .msg .attachments .att{background:var(--bg-3);border-radius:6px;padding:4px 8px;font-size:12px;display:flex;align-items:center;gap:4px}
 .msg .attachments img{max-width:160px;max-height:160px;border-radius:6px;display:block}
 .msg .meta{font-size:11px;color:var(--fg-2);margin-top:6px}
+.cost-triple{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.cost-triple input{min-width:0;width:100%}
 .cursor-blink::after{content:"▊";color:var(--accent);animation:blink 1s infinite}
 @keyframes blink{50%{opacity:0}}
 
@@ -738,6 +740,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <option value="short" data-i18n="reply.length.short.label">Concise</option>
           <option value="normal" data-i18n="reply.length.normal.label">Balanced</option>
           <option value="detailed" data-i18n="reply.length.detailed.label">Detailed</option>
+          <option value="code" data-i18n="reply.length.code.label">Code</option>
         </select>
       </div>
       <div class="mode-switch" role="tablist" aria-label="View mode">
@@ -809,6 +812,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <div class="tabs">
         <div class="tab active" data-tab="providers" data-i18n="settings.tab.providers">Providers</div>
         <div class="tab" data-tab="general" data-i18n="settings.tab.general">General</div>
+        <div class="tab" data-tab="costs" data-i18n="settings.tab.costs">Costs</div>
         <div class="tab" data-tab="about" data-i18n="settings.tab.about">About</div>
       </div>
 
@@ -1013,6 +1017,75 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div class="form-row"><label><input id="cfg_show_thinking" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.showThinking.label">Enable and show model thinking</span></label><span class="hint" data-i18n-html="general.showThinking.hint">When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.</span></div>
       </div>
 
+      <div class="tab-panel" data-panel="costs" style="display:none">
+        <p class="hint" data-i18n="costs.intro">USD per 1M tokens. Estimates only — edit when the vendor changes list prices. Applied to Kimi / Moonshot and DeepSeek. Other providers show tokens only.</p>
+        <h4 data-i18n="costs.kimi.title">Kimi / Moonshot</h4>
+        <div class="form-row"><label data-i18n="costs.kimi.k3">Kimi K3 · miss / cache hit / output</label>
+          <div class="cost-triple">
+            <input id="cfg_cost_k3_miss" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_k3_hit" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_k3_out" type="number" min="0" step="0.001" inputmode="decimal" />
+          </div>
+        </div>
+        <div class="form-row"><label data-i18n="costs.kimi.k26">Kimi K2.6 · miss / cache hit / output</label>
+          <div class="cost-triple">
+            <input id="cfg_cost_k26_miss" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_k26_hit" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_k26_out" type="number" min="0" step="0.001" inputmode="decimal" />
+          </div>
+        </div>
+        <div class="form-row"><label data-i18n="costs.kimi.k27">Kimi K2.7 Code · miss / cache hit / output</label>
+          <div class="cost-triple">
+            <input id="cfg_cost_k27_miss" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_k27_hit" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_k27_out" type="number" min="0" step="0.001" inputmode="decimal" />
+          </div>
+        </div>
+        <div class="form-row"><label data-i18n="costs.kimi.other">Kimi other (K2.5…) · miss / cache hit / output</label>
+          <div class="cost-triple">
+            <input id="cfg_cost_kother_miss" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_kother_hit" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_kother_out" type="number" min="0" step="0.001" inputmode="decimal" />
+          </div>
+        </div>
+        <h4 data-i18n="costs.ds.title">DeepSeek</h4>
+        <div class="form-row"><label data-i18n="costs.ds.tz">Account time zone (peak clock)</label>
+          <input id="cfg_cost_ds_tz" placeholder="Asia/Hong_Kong" />
+          <span class="hint" data-i18n="costs.ds.tz.hint">IANA name. Peak windows below are in this zone. Official DeepSeek peaks are UTC 01–04 and 06–10 on weekdays = 09–12 and 14–18 HKT.</span>
+        </div>
+        <div class="form-row"><label><input id="cfg_cost_ds_weekdays" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="costs.ds.weekdays">Peak only Monday–Friday (weekends off-peak)</span></label></div>
+        <div class="form-row"><label data-i18n="costs.ds.peak1">Peak window 1 (HH:MM-HH:MM)</label><input id="cfg_cost_ds_peak1" placeholder="09:00-12:00" /></div>
+        <div class="form-row"><label data-i18n="costs.ds.peak2">Peak window 2 (HH:MM-HH:MM)</label><input id="cfg_cost_ds_peak2" placeholder="14:00-18:00" /></div>
+        <div class="form-row"><label data-i18n="costs.ds.flash.off">V4 Flash · off-peak miss / hit / output</label>
+          <div class="cost-triple">
+            <input id="cfg_cost_dsf_off_miss" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_dsf_off_hit" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_dsf_off_out" type="number" min="0" step="0.001" inputmode="decimal" />
+          </div>
+        </div>
+        <div class="form-row"><label data-i18n="costs.ds.flash.peak">V4 Flash · peak miss / hit / output</label>
+          <div class="cost-triple">
+            <input id="cfg_cost_dsf_pk_miss" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_dsf_pk_hit" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_dsf_pk_out" type="number" min="0" step="0.001" inputmode="decimal" />
+          </div>
+        </div>
+        <div class="form-row"><label data-i18n="costs.ds.pro.off">V4 Pro · off-peak miss / hit / output</label>
+          <div class="cost-triple">
+            <input id="cfg_cost_dsp_off_miss" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_dsp_off_hit" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_dsp_off_out" type="number" min="0" step="0.001" inputmode="decimal" />
+          </div>
+        </div>
+        <div class="form-row"><label data-i18n="costs.ds.pro.peak">V4 Pro · peak miss / hit / output</label>
+          <div class="cost-triple">
+            <input id="cfg_cost_dsp_pk_miss" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_dsp_pk_hit" type="number" min="0" step="0.001" inputmode="decimal" />
+            <input id="cfg_cost_dsp_pk_out" type="number" min="0" step="0.001" inputmode="decimal" />
+          </div>
+        </div>
+      </div>
+
       <div class="tab-panel" data-panel="about" style="display:none">
         <p style="font-size:13px;line-height:1.7;color:var(--fg-2)" data-i18n-html="about.body">
           <b style="color:var(--fg)">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br>
@@ -1198,12 +1271,13 @@ const DEFAULT_STATE = {
     scenarioMemoryMaxChars:800,
     imageDetail:"standard",
     attachmentKeepRecent:1,
-    replyLength:"normal"   // short | normal | detailed
+    replyLength:"normal"   // short | normal | detailed | code
   },
   lastModel:"",           // legacy
   lastModelGeneral:"",
   lastModelPlan:"",
-  lastModelCode:""
+  lastModelCode:"",
+  costs: null
 };
 
 /* ------------------------- i18n ------------------------- */
@@ -1305,6 +1379,7 @@ const I18N = {
     "reply.length.short.label":"Concise",
     "reply.length.normal.label":"Balanced",
     "reply.length.detailed.label":"Detailed",
+    "reply.length.code.label":"Code",
     "attach.photo.ok":"Photo attached",
     "attach.photo.empty":"Camera returned no image. Try the paperclip if the shot is already in the gallery.",
     "attach.camera.cancel":"Cancel",
@@ -1376,7 +1451,24 @@ const I18N = {
     "settings.title":"Settings",
     "settings.tab.providers":"Providers",
     "settings.tab.general":"General",
+    "settings.tab.costs":"Costs",
     "settings.tab.about":"About",
+    "costs.intro":"USD per 1M tokens. Estimates only — edit when the vendor changes list prices. Applied to Kimi / Moonshot and DeepSeek. Other providers show tokens only.",
+    "costs.kimi.title":"Kimi / Moonshot",
+    "costs.kimi.k3":"Kimi K3 · miss / cache hit / output",
+    "costs.kimi.k26":"Kimi K2.6 · miss / cache hit / output",
+    "costs.kimi.k27":"Kimi K2.7 Code · miss / cache hit / output",
+    "costs.kimi.other":"Kimi other (K2.5…) · miss / cache hit / output",
+    "costs.ds.title":"DeepSeek",
+    "costs.ds.tz":"Account time zone (peak clock)",
+    "costs.ds.tz.hint":"IANA name. Peak windows below are in this zone. Official DeepSeek peaks are UTC 01–04 and 06–10 on weekdays = 09–12 and 14–18 in Hong Kong.",
+    "costs.ds.weekdays":"Peak only Monday–Friday (weekends off-peak)",
+    "costs.ds.peak1":"Peak window 1 (HH:MM-HH:MM)",
+    "costs.ds.peak2":"Peak window 2 (HH:MM-HH:MM)",
+    "costs.ds.flash.off":"V4 Flash · off-peak miss / hit / output",
+    "costs.ds.flash.peak":"V4 Flash · peak miss / hit / output",
+    "costs.ds.pro.off":"V4 Pro · off-peak miss / hit / output",
+    "costs.ds.pro.peak":"V4 Pro · peak miss / hit / output",
     "settings.providers.alert":"⚠️ All API keys are saved only in your browser's localStorage — do not use on public computers. Some providers (e.g., Anthropic, OpenAI) require direct browser access; the corresponding headers are added automatically. For local models (Ollama), set <code>OLLAMA_ORIGINS=*</code> before launch to allow cross-origin requests.",
     "providers.openai.title":"🟢 OpenAI compatible (incl. DeepSeek / SiliconFlow / OpenRouter / LM Studio / vLLM)",
     "providers.kimi.title":"🌙 Kimi / Moonshot",
@@ -1641,6 +1733,7 @@ const I18N = {
     "reply.length.short.label":"简短",
     "reply.length.normal.label":"适中",
     "reply.length.detailed.label":"详细",
+    "reply.length.code.label":"代码",
     "attach.photo.ok":"已附上照片",
     "attach.photo.empty":"相机没有带回图片。若照片已在相册，用回形针选。",
     "attach.camera.cancel":"取消",
@@ -1712,7 +1805,24 @@ const I18N = {
     "settings.title":"设置",
     "settings.tab.providers":"模型供应商",
     "settings.tab.general":"通用",
+    "settings.tab.costs":"费用",
     "settings.tab.about":"说明",
+    "costs.intro":"单位：美元 / 百万 tokens。仅为估算，价目变了就在这里改。只用于 Kimi / Moonshot 和 DeepSeek；其他供应商只显示 token。",
+    "costs.kimi.title":"Kimi / 月之暗面",
+    "costs.kimi.k3":"Kimi K3 · 未命中 / 缓存命中 / 输出",
+    "costs.kimi.k26":"Kimi K2.6 · 未命中 / 缓存命中 / 输出",
+    "costs.kimi.k27":"Kimi K2.7 Code · 未命中 / 缓存命中 / 输出",
+    "costs.kimi.other":"Kimi 其他（K2.5…）· 未命中 / 缓存命中 / 输出",
+    "costs.ds.title":"DeepSeek",
+    "costs.ds.tz":"账户时区（峰谷时钟）",
+    "costs.ds.tz.hint":"IANA 时区名。下面的峰时按此时区解读。官方峰时为 UTC 周一至周五 01–04 与 06–10，即香港 09–12 与 14–18。",
+    "costs.ds.weekdays":"仅周一至周五算峰时（周末一律谷时）",
+    "costs.ds.peak1":"峰时段 1（HH:MM-HH:MM）",
+    "costs.ds.peak2":"峰时段 2（HH:MM-HH:MM）",
+    "costs.ds.flash.off":"V4 Flash · 谷时 未命中 / 命中 / 输出",
+    "costs.ds.flash.peak":"V4 Flash · 峰时 未命中 / 命中 / 输出",
+    "costs.ds.pro.off":"V4 Pro · 谷时 未命中 / 命中 / 输出",
+    "costs.ds.pro.peak":"V4 Pro · 峰时 未命中 / 命中 / 输出",
     "settings.providers.alert":"⚠️ 所有 API Key 仅保存在你浏览器本地的 localStorage，请勿在公共电脑上使用。某些供应商（如 Anthropic、OpenAI）需要在浏览器端直接访问 API，下方已自动添加相应 header。本地模型（Ollama）需要在启动时设置 <code>OLLAMA_ORIGINS=*</code> 以允许跨域。",
     "providers.openai.title":"🟢 OpenAI 兼容（含 DeepSeek / 硅基流动 / OpenRouter / LM Studio / vLLM 等）",
     "providers.kimi.title":"🌙 Kimi / Moonshot",
@@ -2966,20 +3076,37 @@ function defaultSummarizePrompt(){
     || (typeof t === "function" ? t("plan.handoff.prompt") : "")
     || 'Summarize into code-ready specs. Implementation prompt must begin with "Would you kindly".';
 }
-function replyLengthKey(){
-  const v = (state.general && state.general.replyLength) || "normal";
-  return (v === "short" || v === "detailed") ? v : "normal";
+function normalizeReplyLength(v){
+  if(v === "short" || v === "detailed" || v === "code" || v === "normal") return v;
+  return "normal";
+}
+function lastReplyLengthForMode(mode){
+  mode = mode || currentModeKey();
+  const g = state.general || {};
+  const legacy = normalizeReplyLength(g.replyLength);
+  if(mode === "code") return normalizeReplyLength(state.lastReplyLengthCode || "code");
+  if(mode === "general") return normalizeReplyLength(state.lastReplyLengthGeneral || legacy);
+  return normalizeReplyLength(state.lastReplyLengthPlan || legacy);
+}
+function setLastReplyLengthForMode(v, mode){
+  mode = mode || currentModeKey();
+  v = normalizeReplyLength(v);
+  if(mode === "code") state.lastReplyLengthCode = v;
+  else if(mode === "general") state.lastReplyLengthGeneral = v;
+  else state.lastReplyLengthPlan = v;
+  if(state.general) state.general.replyLength = v; // legacy mirror of last write only
+}
+function replyLengthKey(mode){
+  return lastReplyLengthForMode(mode || currentModeKey());
 }
 function replyLengthInstruction(mode){
-  const v = replyLengthKey();
-  if(v === "normal") return "";
-  const codeNote = (mode === "code")
-    ? ' If assembling a full HTML document after the user said "Would you kindly", ignore reply-length and output the complete app.'
-    : "";
+  const v = replyLengthKey(mode);
+  // "normal" and "code" add nothing — code means leave the mode system prompt alone.
+  if(v === "normal" || v === "code") return "";
   if(v === "short"){
-    return "\n\nREPLY LENGTH: concise. Default to a few sentences or a short bullet list. No preamble, no recap." + codeNote;
+    return "\n\nREPLY LENGTH: concise. Default to a few sentences or a short bullet list. No preamble, no recap.";
   }
-  return "\n\nREPLY LENGTH: detailed. Cover steps, edge cases, and examples. Do not pad." + codeNote;
+  return "\n\nREPLY LENGTH: detailed. Cover steps, edge cases, and examples. Do not pad.";
 }
 function effectiveSystemPrompt(chat){
   if(chat && chat.kind === "scenario"){
@@ -3923,7 +4050,7 @@ function renderMessageEl(m, idx){
       <div class="thinking-slot"></div>
       ${html}
       <div class="attachments"></div>
-      ${m.meta?`<div class="meta">${escapeHtml(m.meta)}</div>`:""}
+      ${(m.usage||m.meta)?`<div class="meta">${escapeHtml(m.usage?usageMetaFor(currentChat(), m, idx):m.meta)}</div>`:""}
       <div class="msg-actions"></div>
     </div>`;
   // render existing thinking (历史消息)
@@ -4392,6 +4519,7 @@ function isRetryableLLM(err){
 
 async function streamResponse(chat, aiMsg, modelId){
   const [provider, model] = modelId.split("::");
+  aiMsg.modelId = modelId;
   const cfg = state.config[provider];
   const chatId = chat.id;
   // 本次请求是否携带了图片（用于在 400 时提示"该模型/服务可能不支持视觉"）
@@ -4537,16 +4665,8 @@ async function streamResponse(chat, aiMsg, modelId){
   const onUsage = (u)=>{
     if(!u) return;
     aiMsg.usage = u;
-    const pin = chat && chat.cachePin;
-    const bits = [];
-    if(pin) bits.push("think " + (pin.think === "off" ? "off" : "on"));
-    if(typeof kimiFamily === "function" && chat && chat.model){
-      const fam = kimiFamily(chat.model);
-      if(fam === "k26") bits.push("k26 keep");
-      else if(fam === "k27code") bits.push("k27 keep");
-      else if(fam === "k3") bits.push("k3");
-    }
-    aiMsg.meta = formatUsageMeta(u, bits.join(" · "));
+    const idx = chat.messages ? chat.messages.indexOf(aiMsg) : -1;
+    aiMsg.meta = usageMetaFor(chat, aiMsg, idx >= 0 ? idx : undefined);
   };
   // 解析器发现"孤儿 </think>"时回调：把已经当正文流出去的内容改判为思考。
   const onOrphanThink = ()=>{
@@ -4782,6 +4902,7 @@ function setAppMode(mode){
   updateNewChatBtnLabel();
   populateModelSelect();
   updateEffortSelect();
+  updateLengthBtn();
   const sel = document.getElementById("modelSelect");
   if(sel) sel.value = currentChat()?.model || lastModelForMode(currentModeKey()) || "";
   syncComposerUI();
@@ -5387,6 +5508,151 @@ function formatUsageMeta(u, extra){
   }
   if(extra) bits.push(extra);
   return bits.join(" · ");
+}
+
+/* USD / 1M tokens. Official-ish Aug 2026 list prices. Edit in Settings → Costs. */
+const DEFAULT_COSTS = {
+  k3:     { miss:3,    hit:0.30,  out:15 },
+  k26:    { miss:0.95, hit:0.16,  out:4 },
+  k27:    { miss:0.95, hit:0.19,  out:4 },
+  kother: { miss:0.60, hit:0.10,  out:3 },
+  dsTz: "Asia/Hong_Kong",
+  dsWeekdaysOnly: true,
+  dsPeak1: "09:00-12:00",
+  dsPeak2: "14:00-18:00",
+  dsfOff: { miss:0.22, hit:0.007, out:0.66 },
+  dsfPk:  { miss:0.44, hit:0.014, out:1.32 },
+  dspOff: { miss:0.66, hit:0.022, out:1.98 },
+  dspPk:  { miss:1.32, hit:0.044, out:3.96 }
+};
+function numRate(v, fallback){
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+function trioFrom(src, fb){
+  src = src || {};
+  fb = fb || { miss:0, hit:0, out:0 };
+  return { miss:numRate(src.miss, fb.miss), hit:numRate(src.hit, fb.hit), out:numRate(src.out, fb.out) };
+}
+function getCosts(){
+  const c = state.costs || {};
+  return {
+    k3: trioFrom(c.k3, DEFAULT_COSTS.k3),
+    k26: trioFrom(c.k26, DEFAULT_COSTS.k26),
+    k27: trioFrom(c.k27, DEFAULT_COSTS.k27),
+    kother: trioFrom(c.kother, DEFAULT_COSTS.kother),
+    dsTz: (c.dsTz || DEFAULT_COSTS.dsTz).trim() || DEFAULT_COSTS.dsTz,
+    dsWeekdaysOnly: c.dsWeekdaysOnly !== false,
+    dsPeak1: c.dsPeak1 || DEFAULT_COSTS.dsPeak1,
+    dsPeak2: c.dsPeak2 || DEFAULT_COSTS.dsPeak2,
+    dsfOff: trioFrom(c.dsfOff, DEFAULT_COSTS.dsfOff),
+    dsfPk: trioFrom(c.dsfPk, DEFAULT_COSTS.dsfPk),
+    dspOff: trioFrom(c.dspOff, DEFAULT_COSTS.dspOff),
+    dspPk: trioFrom(c.dspPk, DEFAULT_COSTS.dspPk)
+  };
+}
+function usageHit(u){ return (u && u.cached != null) ? Math.max(0, u.cached) : 0; }
+function usageOut(u){ return (u && u.completion != null) ? Math.max(0, u.completion) : 0; }
+function usageMiss(u){
+  if(!u) return 0;
+  if(u.miss != null && Number.isFinite(u.miss)) return Math.max(0, u.miss);
+  const p = (u.prompt != null) ? u.prompt : 0;
+  return Math.max(0, p - usageHit(u));
+}
+function parseWindowMins(s){
+  const m = String(s||"").match(/(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/);
+  if(!m) return null;
+  return { a: (+m[1])*60 + (+m[2]), b: (+m[3])*60 + (+m[4]) };
+}
+function inWindow(mins, win){
+  if(!win) return false;
+  if(win.a === win.b) return false;
+  if(win.a < win.b) return mins >= win.a && mins < win.b;
+  return mins >= win.a || mins < win.b;
+}
+function clockInTz(ts, tz){
+  const d = new Date(ts || Date.now());
+  try{
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz, weekday:"short", hour:"2-digit", minute:"2-digit", hourCycle:"h23"
+    }).formatToParts(d);
+    const get = t => (parts.find(p=>p.type===t)||{}).value;
+    const wd = (get("weekday")||"").slice(0,3);
+    const hour = Number(get("hour"));
+    const minute = Number(get("minute"));
+    return { wd, mins: hour*60 + minute };
+  }catch{
+    const utc = d.getTime() + d.getTimezoneOffset()*60000;
+    const hk = new Date(utc + 8*3600000);
+    const day = hk.getUTCDay();
+    const names = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+    return { wd: names[day], mins: hk.getUTCHours()*60 + hk.getUTCMinutes() };
+  }
+}
+function isDeepSeekPeak(ts){
+  const c = getCosts();
+  const clk = clockInTz(ts, c.dsTz);
+  if(c.dsWeekdaysOnly && (clk.wd === "Sat" || clk.wd === "Sun")) return false;
+  return inWindow(clk.mins, parseWindowMins(c.dsPeak1)) || inWindow(clk.mins, parseWindowMins(c.dsPeak2));
+}
+function costProviderKind(modelId){
+  const raw = String(modelId||"");
+  const [prov, model] = raw.includes("::") ? raw.split("::") : ["", raw];
+  const cfg = (state.config && state.config[prov]) || {};
+  const base = cfg.base || "";
+  if(prov === "kimi" || isMoonshotEndpoint(base) || /kimi|moonshot/i.test(model||"")) return { kind:"kimi", model, prov };
+  if(isDeepSeekEndpoint(base) || /deepseek/i.test(model||"") || /deepseek/i.test(base)) return { kind:"ds", model, prov };
+  return { kind:"", model, prov };
+}
+function ratesForCall(modelId, ts){
+  const { kind, model } = costProviderKind(modelId);
+  const c = getCosts();
+  if(kind === "kimi"){
+    const fam = kimiFamily(model);
+    if(fam === "k3") return c.k3;
+    if(fam === "k27code") return c.k27;
+    if(fam === "k26") return c.k26;
+    return c.kother;
+  }
+  if(kind === "ds"){
+    const pro = /v4[-_.]?pro|\bpro\b/i.test(model||"");
+    const peak = isDeepSeekPeak(ts);
+    if(pro) return peak ? c.dspPk : c.dspOff;
+    return peak ? c.dsfPk : c.dsfOff;
+  }
+  return null;
+}
+function estimateUsageUsd(u, modelId, ts){
+  const rates = ratesForCall(modelId, ts);
+  if(!rates || !u) return null;
+  const usd = (usageMiss(u)*rates.miss + usageHit(u)*rates.hit + usageOut(u)*rates.out) / 1e6;
+  return usd;
+}
+function fmtUsd(n){
+  if(n == null || !Number.isFinite(n)) return "";
+  if(n <= 0) return "$0.000";
+  if(n < 0.001) return "<$0.001";
+  return "$" + n.toFixed(3);
+}
+function sessionCostUsd(chat, uptoIdx){
+  if(!chat || !chat.messages) return null;
+  let sum = 0, any = false;
+  const end = (uptoIdx == null) ? chat.messages.length : Math.min(uptoIdx+1, chat.messages.length);
+  for(let i=0;i<end;i++){
+    const m = chat.messages[i];
+    if(!m || m.role !== "assistant" || !m.usage) continue;
+    const mid = m.modelId || chat.model;
+    const usd = estimateUsageUsd(m.usage, mid, m.time);
+    if(usd == null) continue;
+    any = true;
+    sum += usd;
+  }
+  return any ? sum : null;
+}
+function usageMetaFor(chat, msg, msgIdx){
+  if(!msg || !msg.usage) return msg && msg.meta || "";
+  const sess = sessionCostUsd(chat, msgIdx);
+  return formatUsageMeta(msg.usage, sess != null ? fmtUsd(sess) : "");
 }
 function appendLiveStampToLatestUser(messages, stamp){
   for(let i = messages.length - 1; i >= 0; i--){
@@ -6002,6 +6268,27 @@ function openSettings(){
   document.getElementById("cfg_show_thinking").checked = !!state.general.showThinking;
   document.getElementById("cfg_user_name").value = state.general.userName || "";
   document.getElementById("cfg_ai_name").value = state.general.aiName || "";
+  const costs = getCosts();
+  const fillTrio = (prefix, trio)=>{
+    const a = document.getElementById(prefix+"_miss");
+    const b = document.getElementById(prefix+"_hit");
+    const c = document.getElementById(prefix+"_out");
+    if(a) a.value = trio.miss;
+    if(b) b.value = trio.hit;
+    if(c) c.value = trio.out;
+  };
+  fillTrio("cfg_cost_k3", costs.k3);
+  fillTrio("cfg_cost_k26", costs.k26);
+  fillTrio("cfg_cost_k27", costs.k27);
+  fillTrio("cfg_cost_kother", costs.kother);
+  const tzEl = document.getElementById("cfg_cost_ds_tz"); if(tzEl) tzEl.value = costs.dsTz;
+  const wdEl = document.getElementById("cfg_cost_ds_weekdays"); if(wdEl) wdEl.checked = !!costs.dsWeekdaysOnly;
+  const p1 = document.getElementById("cfg_cost_ds_peak1"); if(p1) p1.value = costs.dsPeak1;
+  const p2 = document.getElementById("cfg_cost_ds_peak2"); if(p2) p2.value = costs.dsPeak2;
+  fillTrio("cfg_cost_dsf_off", costs.dsfOff);
+  fillTrio("cfg_cost_dsf_pk", costs.dsfPk);
+  fillTrio("cfg_cost_dsp_off", costs.dspOff);
+  fillTrio("cfg_cost_dsp_pk", costs.dspPk);
 }
 function closeSettings(){ document.getElementById("settingsModal").classList.add("hide"); }
 function saveSettings(){
@@ -6048,6 +6335,25 @@ function saveSettings(){
   state.general.showThinking = document.getElementById("cfg_show_thinking").checked;
   state.general.userName = document.getElementById("cfg_user_name").value.trim() || t("userName.default");
   state.general.aiName = document.getElementById("cfg_ai_name").value.trim() || t("aiName.default");
+  const readTrio = (prefix, fb)=>({
+    miss: numRate(document.getElementById(prefix+"_miss") && document.getElementById(prefix+"_miss").value, fb.miss),
+    hit: numRate(document.getElementById(prefix+"_hit") && document.getElementById(prefix+"_hit").value, fb.hit),
+    out: numRate(document.getElementById(prefix+"_out") && document.getElementById(prefix+"_out").value, fb.out)
+  });
+  state.costs = {
+    k3: readTrio("cfg_cost_k3", DEFAULT_COSTS.k3),
+    k26: readTrio("cfg_cost_k26", DEFAULT_COSTS.k26),
+    k27: readTrio("cfg_cost_k27", DEFAULT_COSTS.k27),
+    kother: readTrio("cfg_cost_kother", DEFAULT_COSTS.kother),
+    dsTz: (document.getElementById("cfg_cost_ds_tz") && document.getElementById("cfg_cost_ds_tz").value.trim()) || DEFAULT_COSTS.dsTz,
+    dsWeekdaysOnly: !!(document.getElementById("cfg_cost_ds_weekdays") && document.getElementById("cfg_cost_ds_weekdays").checked),
+    dsPeak1: (document.getElementById("cfg_cost_ds_peak1") && document.getElementById("cfg_cost_ds_peak1").value.trim()) || DEFAULT_COSTS.dsPeak1,
+    dsPeak2: (document.getElementById("cfg_cost_ds_peak2") && document.getElementById("cfg_cost_ds_peak2").value.trim()) || DEFAULT_COSTS.dsPeak2,
+    dsfOff: readTrio("cfg_cost_dsf_off", DEFAULT_COSTS.dsfOff),
+    dsfPk: readTrio("cfg_cost_dsf_pk", DEFAULT_COSTS.dsfPk),
+    dspOff: readTrio("cfg_cost_dsp_off", DEFAULT_COSTS.dspOff),
+    dspPk: readTrio("cfg_cost_dsp_pk", DEFAULT_COSTS.dspPk)
+  };
   saveState(); populateModelSelect(); updateThinkingToggle(); updateSearchToggle(); updateEffortSelect(); renderMessages(); closeSettings();
 }
 
@@ -6076,16 +6382,17 @@ function updateEffortSelect(){
 function updateLengthBtn(){
   const el = document.getElementById("lengthSelect");
   if(!el) return;
-  const v = replyLengthKey();
+  const v = replyLengthKey(currentModeKey());
   if(el.value !== v) el.value = v;
 }
 function setReplyLength(next){
-  next = (next === "short" || next === "detailed") ? next : "normal";
-  const cur = replyLengthKey();
+  next = normalizeReplyLength(next);
+  const mode = currentModeKey();
+  const cur = replyLengthKey(mode);
   if(cur === next){ updateLengthBtn(); return; }
   const liveChat = (typeof currentChat === "function") ? currentChat() : null;
-  if(liveChat) bumpCacheEpoch(liveChat);
-  state.general.replyLength = next;
+  if(liveChat && normalizeChatMode(liveChat.mode) === mode) bumpCacheEpoch(liveChat);
+  setLastReplyLengthForMode(next, mode);
   saveState();
   updateLengthBtn();
 }
@@ -6951,6 +7258,9 @@ async function handoffPlanToCode(){
   renderMessages();
   updateTopBar();
   updateNewChatBtnLabel();
+  populateModelSelect();
+  updateEffortSelect();
+  updateLengthBtn();
   const modelSel = document.getElementById("modelSelect");
   if(modelSel) modelSel.value = codeModel;
   const ta = document.getElementById("input");
