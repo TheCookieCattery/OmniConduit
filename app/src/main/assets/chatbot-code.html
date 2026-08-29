@@ -1248,9 +1248,9 @@ const DEFAULT_STATE = {
   general: {
     systemPrompt:"You are a helpful assistant. Answer in the user's language.", // legacy; migrated → planSystemPrompt
     generalSystemPrompt:"You are a helpful assistant for a single private user. Answer in the user's language. Be direct and practical. Context: the user develops HTML micro-apps for Xiaomi 14 / Android 16 (no root) inside a customized Chromium WebView, but General mode is free-form chat — not restricted to coding.",
-    planSystemPrompt:"You are a product/planning assistant for HTML micro-apps.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHOST AI PLATFORM (Run iframe injects window.MicroApp):\n- MicroApp.ai.models() → [{id, provider, model, label}] configured on the host. No API keys.\n- MicroApp.ai.complete({model, system, messages, prompt, images, temperature}) → Promise<{text, thinking, model}>.\n- messages use OpenAI shape. Images: data URL in image_url, or pass images:['data:image/jpeg;base64,...'] plus prompt.\n- NEVER tell the coder to fetch a vendor URL, read parent.state, or ask the user for an API key. Keys stay on the host.\n- Classify Host AI as none | text | vision. Vision if the app must see a photo/camera frame (e.g. cat identifier). Text if it only needs language. none if local UI/math/camera-preview is enough.\n- DeepSeek vision model id: openai::deepseek-v4-flash-vision-exp (plain deepseek-v4-flash cannot see images).\n\nHelp the user clarify what they want to build. Ask focused questions about goals, must-have features, UI/UX, permissions, offline/online needs, Host AI need, and edge cases. Prefer short, concrete replies. Answer in the user's language. Do NOT write full HTML yet — stay in planning and requirements until they finalize.\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.",
-    codeSystemPrompt:"You are coding HTML micro-apps for a single private user.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHTML ASSEMBLY RULE (strict): Output a complete self-contained HTML document inside a single ```html code fence ONLY when the user message contains the exact phrase \"Would you kindly\". Without that phrase: answer, debug, explain, or propose patches in prose — do NOT emit a full HTML app document.\n\nWhen assembling: prefer vanilla JS/CSS, mobile-first touch UI, no external build step, one file unless asked otherwise. Match the user's language for UI strings.\n\nHOST AI (required when the spec says the app needs a model):\n- Call window.MicroApp.ai. Never fetch api.deepseek.com / api.openai.com / Moonshot / Gemini yourself.\n- Never read parent.state, never embed API keys, never show a \"paste your key\" field.\n- List models: const models = MicroApp.ai.models(); use m.id in a <select> so the user can pick (e.g. openai::deepseek-v4-flash-vision-exp for seeing photos).\n- Complete:\n    const r = await MicroApp.ai.complete({\n      model: selectedId,\n      system: \"Short task instruction\",\n      prompt: \"Is there a cat in this photo? Reply YES or NO and one short reason.\",\n      images: [jpegDataUrl],\n      temperature: 0.2\n    });\n    // r.text is the answer\n- Camera: navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}), draw <video> to <canvas>, canvas.toDataURL('image/jpeg',0.7). Shrink longest side to ~768px. One still per tap — do not stream frames to the API.\n- If MicroApp.ai is missing, show a clear error: run this page inside Chatbot Code Run mode.\n- If the spec's Host AI is none, do not call MicroApp.ai.\n\nFILE SAVES (any file type the app writes: images, JSON, CSV, audio, zip, text, etc.):\n- Always choose a descriptive filename with the correct extension and a timestamp or counter (never rely on browser defaults; they often become export.jpg / export.bin).\n- Preferred when available in Run mode: await MicroApp.saveFile(filename, blobOrDataUrl). Example: await MicroApp.saveFile('capture_' + Date.now() + '.jpg', blob).\n- Fallback: create an <a download> with a real filename and a blob: or data: URL.\n- Keep naming generic to the feature (photo_, data_, note_, recording_, map_, ...), not tied to one sample app.\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.\nWhen the spec needs stored files, assembled HTML must call MicroApp.listFiles/readFile/saveFile — never invent a backend path.",
-    summarizePrompt:"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: name the MicroApp.ai.complete call shape, recommended model id if known (DeepSeek vision = openai::deepseek-v4-flash-vision-exp), and that keys stay on the host. Include a model <select> fed by MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\nRules: no vendor fetch, no parent.state, no user-supplied API keys.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
+    planSystemPrompt:"You are a product/planning assistant for HTML micro-apps.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHOST AI PLATFORM (Run iframe injects window.MicroApp):\n- MicroApp.ai.models() → [{id, provider, model, label}] configured on the host. No API keys.\n- MicroApp.ai.complete({model, system, messages, prompt, images, temperature}) → Promise<{text, thinking, model}>.\n- messages use OpenAI shape. Images: data URL in image_url, or pass images:['data:image/jpeg;base64,...'] plus prompt.\n- NEVER tell the coder to fetch a vendor URL, read parent.state, or ask the user for an API key. Keys stay on the host.\n- Classify Host AI as none | text | vision. Vision if the app must see a photo/camera frame (e.g. cat identifier). Text if it only needs language. none if local UI/math/camera-preview is enough.\n- DeepSeek vision model id: openai::deepseek-v4-flash-vision-exp (plain deepseek-v4-flash cannot see images).\n\nHelp the user clarify what they want to build. Ask focused questions about goals, must-have features, UI/UX, permissions, offline/online needs, Host AI need, and edge cases. Prefer short, concrete replies. Answer in the user's language. Do NOT write full HTML yet — stay in planning and requirements until they finalize.\n\nFILE LIBRARY (Run iframe; host writes under Download/htmlshell/):\n- Saved app files live in Download/htmlshell/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/htmlshell/Drafts/.\n- Chat-uploaded photos go to Download/htmlshell/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.",
+    codeSystemPrompt:"You are coding HTML micro-apps for a single private user.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHTML ASSEMBLY RULE (strict): Output a complete self-contained HTML document inside a single ```html code fence ONLY when the user message contains the exact phrase \"Would you kindly\". Without that phrase: answer, debug, explain, or propose patches in prose — do NOT emit a full HTML app document.\n\nWhen assembling: prefer vanilla JS/CSS, mobile-first touch UI, no external build step, one file unless asked otherwise. Match the user's language for UI strings.\n\nHOST AI (required when the spec says the app needs a model):\n- Call window.MicroApp.ai. Never fetch api.deepseek.com / api.openai.com / Moonshot / Gemini yourself.\n- Never read parent.state, never embed API keys, never show a \"paste your key\" field.\n- List models: const models = MicroApp.ai.models(); use m.id in a <select> so the user can pick (e.g. openai::deepseek-v4-flash-vision-exp for seeing photos).\n- Complete:\n    const r = await MicroApp.ai.complete({\n      model: selectedId,\n      system: \"Short task instruction\",\n      prompt: \"Is there a cat in this photo? Reply YES or NO and one short reason.\",\n      images: [jpegDataUrl],\n      temperature: 0.2\n    });\n    // r.text is the answer\n- Camera: navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}), draw <video> to <canvas>, canvas.toDataURL('image/jpeg',0.7). Shrink longest side to ~768px. One still per tap — do not stream frames to the API.\n- If MicroApp.ai is missing, show a clear error: run this page inside Chatbot Code Run mode.\n- If the spec's Host AI is none, do not call MicroApp.ai.\n\nFILE SAVES (any file type the app writes: images, JSON, CSV, audio, zip, text, etc.):\n- Always choose a descriptive filename with the correct extension and a timestamp or counter (never rely on browser defaults; they often become export.jpg / export.bin).\n- Preferred when available in Run mode: await MicroApp.saveFile(filename, blobOrDataUrl). Example: await MicroApp.saveFile('capture_' + Date.now() + '.jpg', blob).\n- Fallback: create an <a download> with a real filename and a blob: or data: URL.\n- Keep naming generic to the feature (photo_, data_, note_, recording_, map_, ...), not tied to one sample app.\n\nFILE LIBRARY (Run iframe; host writes under Download/htmlshell/):\n- Saved app files live in Download/htmlshell/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/htmlshell/Drafts/.\n- Chat-uploaded photos go to Download/htmlshell/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\nWhen the spec needs stored files, assembled HTML must call MicroApp.listFiles/readFile/saveFile — never invent a backend path.",
+    summarizePrompt:"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: name the MicroApp.ai.complete call shape, recommended model id if known (DeepSeek vision = openai::deepseek-v4-flash-vision-exp), and that keys stay on the host. Include a model <select> fed by MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\nRules: no vendor fetch, no parent.state, no user-supplied API keys.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.\n\nFILE LIBRARY (Run iframe; host writes under Download/htmlshell/):\n- Saved app files live in Download/htmlshell/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/htmlshell/Drafts/.\n- Chat-uploaded photos go to Download/htmlshell/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
     temperature:0.7,
     maxTokens:"",
     // 采样参数：留空 = 该字段完全不发送（本地小模型缺 top_k/min_p/presence_penalty 极易复读）
@@ -1417,7 +1417,7 @@ const I18N = {
     "run.confirmDelete":"Delete this saved micro-app?",
     "code.system.hint":"You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, etc. work). Always output a complete self-contained HTML document inside a single ```html code fence when the user asks for an app or page.",
 
-    "plan.handoff.prompt":"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: require MicroApp.ai.complete (never vendor fetch / parent.state / user API keys). Vision photos use JPEG data URLs. DeepSeek vision model id: openai::deepseek-v4-flash-vision-exp. Include a model <select> from MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
+    "plan.handoff.prompt":"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: require MicroApp.ai.complete (never vendor fetch / parent.state / user API keys). Vision photos use JPEG data URLs. DeepSeek vision model id: openai::deepseek-v4-flash-vision-exp. Include a model <select> from MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.\n\nFILE LIBRARY (Run iframe; host writes under Download/htmlshell/):\n- Saved app files live in Download/htmlshell/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/htmlshell/Drafts/.\n- Chat-uploaded photos go to Download/htmlshell/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
     "plan.handoff.needChat":"Discuss your app idea in Plan mode first (at least one user message), then long-press Send to finalize specs.",
     "plan.handoff.ready":"Specs copied to Code mode — edit if needed, then press Send to generate the app.",
     "plan.handoff.running":"Finalizing specs with Code model…",
@@ -1777,7 +1777,7 @@ const I18N = {
     "run.confirmDelete":"删除这个已保存的微应用？",
     "code.system.hint":"你在编写可在真实 Chromium WebView 中运行的 HTML 微应用（摄像头、传感器、视频等可用）。当用户要应用或页面时，请始终用单个 ```html 代码围栏输出完整自包含 HTML 文档。",
 
-    "plan.handoff.prompt":"请把本次对话总结成一份可直接交给编程模型的 HTML 微应用规格说明。\n\n只输出以下章节（不要前言、不要元评论）：\n\n## 目标\n一段话说明要做什么。\n\n## 功能\n必须实现的功能列表。\n\n## UI / 交互\n布局、交互、移动端注意点。\n\n## Host AI\n填写 none | text | vision 之一。\n若为 text 或 vision：必须用 MicroApp.ai.complete，禁止自己 fetch 厂商、禁止读 parent.state、禁止向用户要 API key。看图用 JPEG data URL。DeepSeek 视觉模型 id：openai::deepseek-v4-flash-vision-exp。用 MicroApp.ai.models() 做模型下拉框。\n\n## 约束\n运行环境：小米 14、Android 16、无 root；定制 Chromium WebView（HtmlShell），Chrome 浏览器级限制已放开，Android OS / Chromium 核心限制仍在。权限、离线/在线、性能等。\n\n## 实现提示词\n一段可直接发送给编程模型的完整提示词，必须以精确短语 \"Would you kindly\" 开头，以便编程模型输出单个 ```html 围栏内的完整 HTML 文档。要具体、完整。若 Host AI 不是 none，提示词必须要求使用 MicroApp.ai.complete 和模型选择器。\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
+    "plan.handoff.prompt":"请把本次对话总结成一份可直接交给编程模型的 HTML 微应用规格说明。\n\n只输出以下章节（不要前言、不要元评论）：\n\n## 目标\n一段话说明要做什么。\n\n## 功能\n必须实现的功能列表。\n\n## UI / 交互\n布局、交互、移动端注意点。\n\n## Host AI\n填写 none | text | vision 之一。\n若为 text 或 vision：必须用 MicroApp.ai.complete，禁止自己 fetch 厂商、禁止读 parent.state、禁止向用户要 API key。看图用 JPEG data URL。DeepSeek 视觉模型 id：openai::deepseek-v4-flash-vision-exp。用 MicroApp.ai.models() 做模型下拉框。\n\n## 约束\n运行环境：小米 14、Android 16、无 root；定制 Chromium WebView（HtmlShell），Chrome 浏览器级限制已放开，Android OS / Chromium 核心限制仍在。权限、离线/在线、性能等。\n\n## 实现提示词\n一段可直接发送给编程模型的完整提示词，必须以精确短语 \"Would you kindly\" 开头，以便编程模型输出单个 ```html 围栏内的完整 HTML 文档。要具体、完整。若 Host AI 不是 none，提示词必须要求使用 MicroApp.ai.complete 和模型选择器。\n\nFILE LIBRARY (Run iframe; host writes under Download/htmlshell/):\n- Saved app files live in Download/htmlshell/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/htmlshell/Drafts/.\n- Chat-uploaded photos go to Download/htmlshell/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
     "plan.handoff.needChat":"请先在「规划」模式里讨论你的应用想法（至少一条用户消息），再长按发送以生成规格。",
     "plan.handoff.ready":"规格已复制到「代码」模式 — 可先编辑，再按发送生成应用。",
     "plan.handoff.running":"正在用代码模式模型整理规格…",
@@ -2832,6 +2832,65 @@ function sanitizeFilename(name, ext){
   if(ext && !base.toLowerCase().endsWith("."+ext.toLowerCase())) return base + "." + ext;
   return base;
 }
+const HS_FOLDER_DRAFTS = "Drafts";
+const HS_FOLDER_MEDIA = "media";
+const HS_RESERVED_FOLDERS = new Set([String(HS_FOLDER_DRAFTS).toLowerCase(), String(HS_FOLDER_MEDIA).toLowerCase()]);
+function parseBridgeResult(r){
+  if(r === true || r === "ok") return { ok:true };
+  if(r && typeof r === "object") return r;
+  if(typeof r === "string"){
+    const t = r.trim();
+    if(t.charAt(0) === "{"){
+      try{ return JSON.parse(t); }catch(e){}
+    }
+    if(t.length > 1 && t !== "false") return { ok:true, path:t };
+  }
+  return { ok:false, raw:r };
+}
+function sanitizeFolderName(name){
+  let s = String(name||"").replace(/[\\/]+/g,"_").replace(/\.\./g,"_").replace(/[^\w\-\u4e00-\u9fff .]+/g," ").replace(/\s+/g," ").trim();
+  s = s.replace(/_\d{8}-\d{6}$/,"").replace(/\.html?$/i,"").replace(/\s*\.code$/i,"").trim();
+  if(s.length > 64) s = s.slice(0,64).trim();
+  if(!s) return HS_FOLDER_DRAFTS;
+  if(HS_RESERVED_FOLDERS.has(s.toLowerCase())) s = s + "-app";
+  return s;
+}
+function isPlaceholderAppName(name){
+  const n = String(name||"").trim();
+  if(!n) return true;
+  return /^(micro-app|microapp|export|app|drafts)$/i.test(n);
+}
+function isSavedMicroAppName(name){
+  const n = String(name||"").trim();
+  if(isPlaceholderAppName(n)) return false;
+  try{
+    const list = (typeof loadMicroApps === "function") ? loadMicroApps() : [];
+    return Array.isArray(list) && list.some(a => a && a.name === n);
+  }catch(e){ return false; }
+}
+function folderForSavedAppName(name){
+  const n = String(name||"").trim();
+  if(isSavedMicroAppName(n)) return sanitizeFolderName(n);
+  return HS_FOLDER_DRAFTS;
+}
+function currentRunStorageFolder(){
+  return folderForSavedAppName(currentRunName);
+}
+function htmlShellCallSave(name, b64, mime, folder){
+  const b = (window.HtmlShell && typeof HtmlShell.saveFile === "function") ? HtmlShell
+    : (window.Android && typeof Android.saveFile === "function") ? Android
+    : null;
+  if(!b) return null;
+  const mimeType = mime || "application/octet-stream";
+  const folderArg = folder ? String(folder) : "";
+  let raw;
+  try{
+    raw = folderArg ? b.saveFile(name, b64, mimeType, folderArg) : b.saveFile(name, b64, mimeType);
+  }catch(e){
+    raw = b.saveFile(name, b64, mimeType);
+  }
+  return parseBridgeResult(raw);
+}
 function dataUrlToBlobLocal(u){
   const m = /^data:([^;]+);base64,(.+)$/i.exec(u||"");
   if(!m) return null;
@@ -2869,6 +2928,18 @@ async function persistChatImage(att){
   const name = base.indexOf("Media_") === 0 ? base : ("Media_" + base);
   att.name = name;
   att.fileRef = name;
+  att.folder = HS_FOLDER_MEDIA;
+  try{
+    const blob = dataUrlToBlobLocal(att.dataUrl);
+    if(blob && typeof blobToBase64 === "function"){
+      const b64 = await blobToBase64(blob);
+      const r = htmlShellCallSave(name, b64, blob.type || "image/jpeg", HS_FOLDER_MEDIA);
+      if(r && r.ok){
+        att.savedPath = r.path || "";
+        att.savedFolder = HS_FOLDER_MEDIA;
+      }
+    }
+  }catch(e){ console.warn("[persistChatImage] disk write skipped", e); }
   return att;
 }
 async function downloadChatImage(att){
@@ -2898,20 +2969,14 @@ async function downloadChatImage(att){
   }catch(e){ console.warn("[downloadChatImage]", e); }
 }
 
-async function triggerDownload(blob, filename){
+async function triggerDownload(blob, filename, folder){
   const name = sanitizeFilename(filename || "download.bin");
-  // 1) Native HtmlShell / Android bridge — can write under app files/htmlshell/
+  const dest = folder || HS_FOLDER_DRAFTS;
+  // 1) Native HtmlShell / Android bridge — asks host to write Download/htmlshell/<folder>/
   try{
-    if(window.HtmlShell && typeof window.HtmlShell.saveFile === "function"){
-      const b64 = await blobToBase64(blob);
-      const r = window.HtmlShell.saveFile(name, b64, blob.type || "application/octet-stream");
-      if(r === true || r === "ok" || (r && r.ok)) return { ok:true, via:"bridge", path: r && r.path };
-    }
-    if(window.Android && typeof window.Android.saveFile === "function"){
-      const b64 = await blobToBase64(blob);
-      const r = window.Android.saveFile(name, b64, blob.type || "application/octet-stream");
-      if(r === true || r === "ok" || (r && r.ok)) return { ok:true, via:"bridge" };
-    }
+    const b64 = await blobToBase64(blob);
+    const r = htmlShellCallSave(name, b64, blob.type || "application/octet-stream", dest);
+    if(r && r.ok) return { ok:true, via:"bridge", path: r.path, folder: dest, publicPath: r.publicPath };
   }catch(e){ console.warn("[download] bridge failed", e); }
 
   // 2) Web Share with file (some Android Chrome / WebViews)
@@ -3593,23 +3658,30 @@ function microAppBridgeFor(method){
   }catch(e){}
   return null;
 }
-function microAppListFiles(){
+function microAppListFiles(folder){
   const b = microAppBridgeFor("listFiles");
   if(!b) throw new Error("MicroApp.listFiles: host bridge missing or outdated — use <input type=file>");
   let raw;
-  try{ raw = b.listFiles(); }catch(e){ throw new Error("MicroApp.listFiles: "+(e && e.message || "bridge failed")); }
+  try{
+    raw = (folder && b.listFiles.length >= 1) ? b.listFiles(String(folder)) : b.listFiles();
+  }catch(e){ raw = b.listFiles(); }
   try{
     const arr = (typeof raw === "string") ? JSON.parse(raw) : raw;
-    return Array.isArray(arr) ? arr : [];
+    if(!Array.isArray(arr)) return [];
+    if(!folder) return arr;
+    const want = String(folder);
+    return arr.filter(x => !x || x.folder == null || x.folder === want || x.folder === "");
   }catch(e){ throw new Error("MicroApp.listFiles: bad host response"); }
 }
-function microAppReadFile(name){
+function microAppReadFile(name, folder){
   const b = microAppBridgeFor("readFile");
   if(!b) throw new Error("MicroApp.readFile: host bridge missing or outdated — use <input type=file>");
   const nm = String(name == null ? "" : name);
   let j = null;
   try{
-    const raw = b.readFile(nm);
+    let raw;
+    try{ raw = folder ? b.readFile(nm, String(folder)) : b.readFile(nm); }
+    catch(e){ raw = b.readFile(nm); }
     j = (typeof raw === "string") ? JSON.parse(raw) : raw;
   }catch(e){ throw new Error("MicroApp.readFile: bad host response"); }
   if(!j || j.ok !== true || !j.base64){
@@ -5267,9 +5339,14 @@ function normalizeRunHtml(html){
   }
   return injectMicroAppPlatform(h);
 }
+function stripMicroAppPlatform(html){
+  return String(html||"").replace(/<script[^>]*data-microapp-platform\s*=\s*["']1["'][^>]*>[\s\S]*?<\/script>/gi, "");
+}
 function injectMicroAppPlatform(html){
-  if(!html || /data-microapp-platform\s*=\s*["']1["']/.test(html)) return html;
-  const app = JSON.stringify((typeof currentRunName !== "undefined" && currentRunName) ? String(currentRunName).slice(0,64) : "micro-app");
+  if(!html) return html;
+  html = stripMicroAppPlatform(html);
+  const folder = currentRunStorageFolder();
+  const app = JSON.stringify(folder);
   const boot =
     '<script data-microapp-platform="1">(function(){' +
     'if(window.MicroApp&&window.MicroApp.__platform)return;' +
@@ -5297,15 +5374,15 @@ function injectMicroAppPlatform(html){
     'window.MicroApp={__platform:true,appName:appName,stamp:stamp,sanitizeFilename:sanitize,' +
     'ai:{models:function(){try{if(parent&&typeof parent.microAppAiModels==="function")return parent.microAppAiModels(); }catch(e){}return[];},' +
     'complete:function(o){try{if(!parent||typeof parent.microAppAiComplete!=="function")return Promise.reject(new Error("MicroApp.ai: run inside Chatbot Code"));return Promise.resolve(parent.microAppAiComplete(o||{}));}catch(e){return Promise.reject(e);}}},' +
-    'listFiles:function(){try{if(!parent||typeof parent.microAppListFiles!=="function")return Promise.reject(new Error("MicroApp.listFiles: run inside Chatbot Code"));return Promise.resolve(parent.microAppListFiles());}catch(e){return Promise.reject(e);}},' +
-    'readFile:function(name){try{if(!parent||typeof parent.microAppReadFile!=="function")return Promise.reject(new Error("MicroApp.readFile: run inside Chatbot Code"));return Promise.resolve(parent.microAppReadFile(name));}catch(e){return Promise.reject(e);}},' +
+    'listFiles:function(){try{if(!parent||typeof parent.microAppListFiles!=="function")return Promise.reject(new Error("MicroApp.listFiles: run inside Chatbot Code"));return Promise.resolve(parent.microAppListFiles(appName));}catch(e){return Promise.reject(e);}},' +
+    'readFile:function(name){try{if(!parent||typeof parent.microAppReadFile!=="function")return Promise.reject(new Error("MicroApp.readFile: run inside Chatbot Code"));return Promise.resolve(parent.microAppReadFile(name,appName));}catch(e){return Promise.reject(e);}},' +
     'saveFile:async function(filename,data){var name=sanitize(filename||("file_"+stamp()+".bin"));var blob=null;' +
     'if(typeof Blob!=="undefined"&&data instanceof Blob)blob=data;' +
     'else if(typeof data==="string"&&data.indexOf("data:")===0)blob=dataUrlToBlob(data);' +
     'else if(typeof data==="string")blob=new Blob([data],{type:"text/plain;charset=utf-8"});' +
     'else if(data&&data.buffer)blob=new Blob([data]);' +
     'else throw new Error("MicroApp.saveFile: unsupported data");' +
-    'var b=bridge();if(b){var b64=await toBase64(blob);var r=b.saveFile(name,b64,blob.type||"application/octet-stream");' +
+    'var b=bridge();if(b){var b64=await toBase64(blob);var r;try{r=b.saveFile(name,b64,blob.type||"application/octet-stream",appName);}catch(e){r=b.saveFile(name,b64,blob.type||"application/octet-stream");}' +
     'if(r===true||r==="ok"||(r&&r.ok))return r;' +
     'if(typeof r==="string"&&r.charAt(0)==="{"){try{var j=JSON.parse(r);if(j&&j.ok)return j;}catch(e){}}' +
     'if(typeof r==="string"&&r.length>1)return r;}' +
@@ -5349,8 +5426,8 @@ function enterRunSession(html, name){
     alert(t("run.noHtml"));
     return;
   }
+  currentRunName = name || currentRunName || "";
   currentRunHtml = normalizeRunHtml(html);
-  currentRunName = name || currentRunName || t("run.title.default");
   codeSubMode = "run";
   appMode = "code";
   applyModeUI();
@@ -5398,11 +5475,20 @@ function runSaveCurrent(){
   if(!currentRunHtml){ alert(t("run.noHtml")); return; }
   const name = prompt(t("run.enterName"), suggestedRunSaveName());
   if(!name || !name.trim()) return;
-  upsertMicroApp(name.trim(), currentRunHtml);
-  currentRunName = name.trim();
+  const savedName = name.trim();
+  currentRunName = savedName;
+  currentRunHtml = normalizeRunHtml(stripMicroAppPlatform(currentRunHtml));
+  upsertMicroApp(savedName, currentRunHtml);
   const title = document.getElementById("runTitle");
   if(title) title.textContent = currentRunName;
   refreshRunAppSelect();
+  const frame = document.getElementById("runFrame");
+  if(frame && codeSubMode === "run") frame.srcdoc = currentRunHtml;
+  try{
+    const fname = sanitizeFilename(savedName + "_" + exportStamp(), "html");
+    const blob = new Blob([currentRunHtml], {type:"text/html;charset=utf-8"});
+    triggerDownload(blob, fname, sanitizeFolderName(savedName));
+  }catch(e){ console.warn("[runSaveCurrent] disk copy skipped", e); }
   const btn = document.getElementById("runSaveBtn");
   if(btn){ const o=btn.textContent; btn.textContent=t("run.saved"); setTimeout(()=>btn.textContent=o, 1200); }
 }
@@ -5438,7 +5524,8 @@ async function runExportCurrent(){
   base = base.replace(/\.html?$/i,"");
   const fname = sanitizeFilename(base + "_" + exportStamp(), "html");
   const blob = new Blob([currentRunHtml], {type:"text/html;charset=utf-8"});
-  const result = await triggerDownload(blob, fname);
+  const folder = folderForSavedAppName(base);
+  const result = await triggerDownload(blob, fname, folder);
   if(!result || !result.ok){
     alert(t("run.export.failed"));
     return;

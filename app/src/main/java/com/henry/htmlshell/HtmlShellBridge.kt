@@ -5,39 +5,61 @@ import android.util.Base64
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.widget.Toast
-import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * Exposed to the WebView as window.HtmlShell.
  * Primary save path for in-page exports of ANY MIME type (html/json/csv/image/audio/zip...).
+ *
+ * All file operations live in public Downloads (Download/htmlshell/...) — the folder
+ * the user browses in Files — backed by MediaStore on API 29+. Layout:
+ *   media/                       chat photos (lowercase)
+ *   Drafts/                      unsaved / unnamed work (capital D)
+ *   <Microapp name>/             saved micro-app files
+ *
+ * The 3-arg saveFile() (no folder) routes to Drafts; the 4-arg form honors the
+ * sanitized folder. Names are always single segments. A one-shot migration pulls
+ * legacy Android/data/.../files/htmlshell files into Download/htmlshell.
  */
 class HtmlShellBridge(private val context: Context) {
 
     /**
      * JS API: window.HtmlShell.saveFile(name, base64, mime) -> String
-     *
-     * @param name   full file name with extension, e.g. "note_20260823-120000.json"
-     * @param base64 base64-encoded file bytes
-     * @param mime   MIME type (inferred from the name extension when empty)
-     * @return JSON: {"ok":true,"path":"...","publicPath":"..."} or {"ok":false,"error":"..."}
-     *
-     * Runs on a WebView background thread — file IO is safe here; UI is posted to main.
+     * Backward-compatible 3-arg form: no folder -> Download/htmlshell/Drafts/.
      */
     @JavascriptInterface
     fun saveFile(name: String?, base64: String?, mime: String?): String {
+        return saveFileImpl(name, base64, mime, null)
+    }
+
+    /**
+     * JS API: window.HtmlShell.saveFile(name, base64, mime, folder) -> String
+     * folder is sanitized to a single segment (blank -> Drafts); "media" and "Drafts"
+     * are real system folders and are honored as-is.
+     * Returns {"ok":true,"path":"...","publicPath":"...","folder":"..."}.
+     */
+    @JavascriptInterface
+    fun saveFile(name: String?, base64: String?, mime: String?, folder: String?): String {
+        return saveFileImpl(name, base64, mime, folder)
+    }
+
+    private fun saveFileImpl(name: String?, base64: String?, mime: String?, folder: String?): String {
         return try {
             if (name.isNullOrBlank()) return fail("empty filename")
             if (base64.isNullOrBlank()) return fail("empty content")
+            HtmlShellSaver.migrateIfNeeded(context)
             val bytes = Base64.decode(base64, Base64.DEFAULT)
-            val mimeType = mime?.takeIf { it.isNotBlank() } ?: guessMime(name)
-            val result = HtmlShellSaver.save(context, bytes, name, mimeType)
-            val privatePath = result.privateFile.absolutePath
+            val mimeType = mime?.takeIf { it.isNotBlank() } ?: HtmlShellSaver.guessMime(name)
+            val result = HtmlShellSaver.save(context, bytes, name, mimeType, folder)
+            val path = result.privateFile.absolutePath
             val publicPath = result.publicPath
-            Log.i(TAG, "saved private=$privatePath public=$publicPath (${bytes.size} bytes)")
-            postToast("Saved: ${publicPath ?: privatePath}")
-            val json = JSONObject().put("ok", true).put("path", privatePath)
+            Log.i(TAG, "saved folder=${result.folder} path=$path public=$publicPath (${bytes.size} bytes)")
+            postToast("Saved: ${publicPath ?: path}")
+            val json = JSONObject()
+                .put("ok", true)
+                .put("path", path)
+                .put("folder", result.folder)
             publicPath?.let { json.put("publicPath", it) }
             json.toString()
         } catch (e: Exception) {
@@ -48,33 +70,16 @@ class HtmlShellBridge(private val context: Context) {
 
     /**
      * JS API: window.HtmlShell.listFiles() -> String (JSON array)
-     *
-     * Metadata only, no file bodies: [{name, mime, size, mtime}].
-     * Walks the same htmlshell folder saveFile writes to, including its
-     * one-level <appSlug>/ subdirectories. Duplicate basenames keep the most
-     * recently modified file. Each entry is a single path segment.
+     * Every file under Download/htmlshell (root + one-level folders); NO basename
+     * dedupe. Each entry: {name, folder, mime, size, mtime} (folder "" = legacy rows
+     * without a subfolder).
      */
     @JavascriptInterface
     fun listFiles(): String {
         return try {
-            val root = context.getExternalFilesDir("htmlshell")
+            HtmlShellSaver.migrateIfNeeded(context)
             val arr = JSONArray()
-            if (root != null && root.exists()) {
-                val dirs = listOf(root) + (root.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList())
-                val seen = HashSet<String>()
-                for (dir in dirs) {
-                    val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
-                    for (f in files) {
-                        val nm = f.name
-                        if (nm.isBlank() || !seen.add(nm)) continue
-                        arr.put(JSONObject()
-                            .put("name", nm)
-                            .put("mime", guessMime(nm))
-                            .put("size", f.length())
-                            .put("mtime", f.lastModified()))
-                    }
-                }
-            }
+            for (e in HtmlShellSaver.list(context, null)) addEntry(arr, e)
             arr.toString()
         } catch (e: Exception) {
             Log.w(TAG, "listFiles failed", e)
@@ -83,34 +88,102 @@ class HtmlShellBridge(private val context: Context) {
     }
 
     /**
+     * JS API: window.HtmlShell.listFiles(folder) -> String (JSON array)
+     * One folder only. Blank or null folder -> Drafts.
+     */
+    @JavascriptInterface
+    fun listFiles(folder: String?): String {
+        return try {
+            HtmlShellSaver.migrateIfNeeded(context)
+            val arr = JSONArray()
+            for (e in HtmlShellSaver.list(context, HtmlShellSaver.sanitizeFolder(folder))) addEntry(arr, e)
+            arr.toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "listFiles(folder) failed", e)
+            JSONArray().toString()
+        }
+    }
+
+    /**
      * JS API: window.HtmlShell.readFile(name) -> String (JSON object)
-     *
-     * {ok:true, name, mime, size, base64} or {ok:false, error}.
-     * Rejects empty names, path separators, "..", control chars; refuses to
-     * read files over MAX_READ_BYTES instead of truncating them.
+     * Newest match across all of Download/htmlshell; result includes its folder:
+     * {ok, name, folder, mime, size, base64}.
      */
     @JavascriptInterface
     fun readFile(name: String?): String {
         return try {
+            HtmlShellSaver.migrateIfNeeded(context)
             val clean = validateFileName(name)
             if (clean == null) return fail("invalid filename: single path segment only (no / \\ .. or control chars)")
-            val root = context.getExternalFilesDir("htmlshell")
-            val hit = findFile(root, clean)
+            val hit = HtmlShellSaver.find(context, clean, null)
             if (hit == null) return fail("not found: $clean")
-            val size = hit.length()
-            if (size > MAX_READ_BYTES) return fail("file too large: $size bytes exceeds $MAX_READ_BYTES")
-            val bytes = hit.readBytes()
-            JSONObject()
-                .put("ok", true)
-                .put("name", clean)
-                .put("mime", guessMime(clean))
-                .put("size", size)
-                .put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                .toString()
+            readResult(context, hit, clean)
         } catch (e: Exception) {
             Log.w(TAG, "readFile failed", e)
             fail(e.message ?: "read failed")
         }
+    }
+
+    /**
+     * JS API: window.HtmlShell.readFile(name, folder) -> String (JSON object)
+     * Exact folder + name. Blank folder -> Drafts.
+     */
+    @JavascriptInterface
+    fun readFile(name: String?, folder: String?): String {
+        return try {
+            HtmlShellSaver.migrateIfNeeded(context)
+            val clean = validateFileName(name)
+            if (clean == null) return fail("invalid filename: single path segment only (no / \\ .. or control chars)")
+            val hit = HtmlShellSaver.find(context, clean, HtmlShellSaver.sanitizeFolder(folder))
+            if (hit == null) return fail("not found: $clean")
+            readResult(context, hit, clean)
+        } catch (e: Exception) {
+            Log.w(TAG, "readFile(folder) failed", e)
+            fail(e.message ?: "read failed")
+        }
+    }
+
+    /**
+     * JS API: window.HtmlShell.deleteFile(name, folder) -> String (JSON object)
+     * Deletes one MediaStore row in one folder (blank folder -> Drafts).
+     * Returns {ok:true, name, folder} or {ok:false, error}.
+     */
+    @JavascriptInterface
+    fun deleteFile(name: String?, folder: String?): String {
+        return try {
+            HtmlShellSaver.migrateIfNeeded(context)
+            val clean = validateFileName(name)
+            if (clean == null) return fail("invalid filename: single path segment only (no / \\ .. or control chars)")
+            val f = HtmlShellSaver.sanitizeFolder(folder)
+            if (!HtmlShellSaver.delete(context, clean, f)) return fail("not found: $clean")
+            JSONObject().put("ok", true).put("name", clean).put("folder", f).toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "deleteFile failed", e)
+            fail(e.message ?: "delete failed")
+        }
+    }
+
+    private fun addEntry(arr: JSONArray, e: HtmlShellSaver.StoredFile) {
+        arr.put(JSONObject()
+            .put("name", e.name)
+            .put("folder", e.folder)
+            .put("mime", e.mime)
+            .put("size", e.size)
+            .put("mtime", e.mtime))
+    }
+
+    private fun readResult(context: Context, hit: HtmlShellSaver.StoredFile, clean: String): String {
+        if (hit.size > MAX_READ_BYTES) return fail("file too large: ${hit.size} bytes exceeds $MAX_READ_BYTES")
+        val bytes = HtmlShellSaver.readBytes(context, hit) ?: return fail("read failed: $clean")
+        if (bytes.size > MAX_READ_BYTES) return fail("file too large: ${bytes.size} bytes exceeds $MAX_READ_BYTES")
+        return JSONObject()
+            .put("ok", true)
+            .put("name", clean)
+            .put("folder", hit.folder)
+            .put("mime", hit.mime.ifEmpty { HtmlShellSaver.guessMime(clean) })
+            .put("size", bytes.size)
+            .put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .toString()
     }
 
     /** Single path segment, no traversal, no control chars; null when invalid. */
@@ -121,45 +194,6 @@ class HtmlShellBridge(private val context: Context) {
         if (n.length > 255) return null
         if (n.contains("..") || n.any { it == '/' || it == '\\' || it < ' ' }) return null
         return n
-    }
-
-    /** Direct child of the htmlshell folder first, then one level down (<appSlug>/<name>). */
-    private fun findFile(root: File?, name: String): File? {
-        if (root == null || !root.exists()) return null
-        val direct = File(root, name)
-        if (direct.isFile) return direct
-        var best: File? = null
-        for (d in root.listFiles()?.filter { it.isDirectory } ?: emptyList()) {
-            val f = File(d, name)
-            if (f.isFile && (best == null || f.lastModified() > best.lastModified())) best = f
-        }
-        return best
-    }
-
-    /** Best-effort MIME from the file extension when the page passes none. */
-    private fun guessMime(name: String): String {
-        return when (name.substringAfterLast('.', "").lowercase()) {
-            "html", "htm" -> "text/html"
-            "json" -> "application/json"
-            "csv" -> "text/csv"
-            "txt" -> "text/plain"
-            "md" -> "text/markdown"
-            "xml" -> "application/xml"
-            "yaml", "yml" -> "application/x-yaml"
-            "jpg", "jpeg" -> "image/jpeg"
-            "png" -> "image/png"
-            "webp" -> "image/webp"
-            "gif" -> "image/gif"
-            "svg" -> "image/svg+xml"
-            "pdf" -> "application/pdf"
-            "zip" -> "application/zip"
-            "mp3" -> "audio/mpeg"
-            "wav" -> "audio/wav"
-            "m4a" -> "audio/mp4"
-            "mp4" -> "video/mp4"
-            "webm" -> "video/webm"
-            else -> "application/octet-stream"
-        }
     }
 
     private fun fail(msg: String): String =

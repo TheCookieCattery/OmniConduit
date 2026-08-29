@@ -1,8 +1,11 @@
 package com.henry.htmlshell
 
 import android.annotation.SuppressLint
+import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -15,24 +18,365 @@ import java.util.Locale
 /**
  * Shared file writer for the HtmlShell bridge AND the DownloadListener fallback.
  * Never hardcodes export.* names — page names are honored; fallbacks are MIME + timestamp.
+ *
+ * STORAGE CONTRACT — the library IS public Downloads, not app-private storage.
+ * One level only, under Download/htmlshell (what the user browses in Files):
+ *   Download/htmlshell/media/                  chat photos (lowercase "media")
+ *   Download/htmlshell/Drafts/                 unsaved / unnamed work (capital "Drafts")
+ *   Download/htmlshell/<Microapp name>/        saved micro-app files
+ *
+ * Android 10+ (API 29+): everything goes through MediaStore.Downloads
+ * (RELATIVE_PATH = "Download/htmlshell/<folder>/"). No dual-write, no extra
+ * public-copy helper — Download IS the store.
+ * Android 9 and below (API < 29): scoped storage does not exist and we
+ * deliberately do not request WRITE_EXTERNAL_STORAGE, so save/list/read/delete
+ * fall back to the app-private getExternalFilesDir("htmlshell") store — the
+ * only permission-free option on those devices. This is a fallback, not a
+ * second write: one store is used per device, never both.
+ *
+ * A one-shot migration copies legacy Android/data/.../files/htmlshell files
+ * into Download/htmlshell (old lowercase "drafts" -> "Drafts", root files ->
+ * "Drafts", app-slug folders kept as-is) and leaves the old copies in place.
  */
 object HtmlShellSaver {
 
-    data class Result(val privateFile: File, val publicPath: String?)
+    const val DRAFTS_FOLDER = "Drafts"
+    const val MEDIA_FOLDER = "media"
+
+    /** MediaStore RELATIVE_PATH prefix, e.g. "Download/htmlshell/". */
+    private val RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/htmlshell/"
+
+    /** Metadata of one stored file; uri is null on the pre-Q legacy fallback. */
+    data class StoredFile(
+        val name: String,
+        val folder: String,
+        val mime: String,
+        val size: Long,
+        val mtime: Long,
+        val uri: Uri?
+    )
+
+    data class Result(val privateFile: File, val publicPath: String?, val folder: String)
 
     /**
-     * Write bytes under app external files (files/htmlshell/<appSlug>/<name>)
-     * plus a user-visible MediaStore copy in Download/htmlshell/<name> (API 29+).
+     * Write bytes into the current store. folder is sanitized; blank -> Drafts.
+     * On API 29+ an existing row with the same folder+name is overwritten in
+     * place (no "file (1).html").
      */
-    fun save(context: Context, bytes: ByteArray, name: String, mime: String): Result {
+    fun save(context: Context, bytes: ByteArray, name: String, mime: String, folder: String? = null): Result {
         val safeName = sanitizeName(name)
-        val dir = File(context.getExternalFilesDir("htmlshell"), appSlug(safeName))
-        if (!dir.exists()) dir.mkdirs()
-        val privateFile = File(dir, safeName)
-        privateFile.writeBytes(bytes)
-        val publicPath = writePublicCopy(context, bytes, safeName, mime)
-        return Result(privateFile, publicPath)
+        val folderName = sanitizeFolder(folder)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            saveToDownloads(context, bytes, safeName, mime, folderName)
+        } else {
+            saveLegacy(context, bytes, safeName, mime, folderName)
+        }
     }
+
+    /** List files: folder == null -> everything under Download/htmlshell (folder "" for
+     *  legacy rows without a subfolder); folder != null -> only that exact folder. */
+    fun list(context: Context, folder: String?): List<StoredFile> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            listFromDownloads(context, folder)
+        } else {
+            listLegacy(context, folder)
+        }
+    }
+
+    /** Newest row matching name (folder == null -> across all of htmlshell, else exact folder). */
+    fun find(context: Context, name: String, folder: String?): StoredFile? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            findFromDownloads(context, name, folder)
+        } else {
+            findLegacy(context, name, folder)
+        }
+    }
+
+    fun readBytes(context: Context, stored: StoredFile): ByteArray? {
+        val uri = stored.uri
+        if (uri != null) {
+            return try {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            } catch (e: Exception) {
+                Log.w(TAG, "read failed", e)
+                null
+            }
+        }
+        // pre-Q legacy fallback: uri is null, path is derived from folder+name
+        return try {
+            val root = context.getExternalFilesDir("htmlshell") ?: return null
+            File(File(root, stored.folder), stored.name).readBytes()
+        } catch (e: Exception) {
+            Log.w(TAG, "legacy read failed", e)
+            null
+        }
+    }
+
+    /** Delete one file in one folder. Returns false when no row/file matched. */
+    fun delete(context: Context, name: String, folder: String): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            deleteFromDownloads(context, name, folder)
+        } else {
+            deleteLegacy(context, name, folder)
+        }
+    }
+
+    /** One-shot migration of legacy Android/data/.../files/htmlshell into Download/htmlshell.
+     *  Old copies are kept. Returns the number of files copied (0 when already done). */
+    fun migrateIfNeeded(context: Context): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        val prefs = context.getSharedPreferences(MIGRATION_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(MIGRATION_DONE_KEY, false)) return 0
+        var copied = 0
+        try {
+            val oldRoot = context.getExternalFilesDir("htmlshell")
+            if (oldRoot != null && oldRoot.exists()) {
+                val dirs = listOf(oldRoot) +
+                    (oldRoot.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList())
+                for (d in dirs) {
+                    val folder = when {
+                        d == oldRoot -> DRAFTS_FOLDER
+                        d.name.equals("drafts", ignoreCase = true) -> DRAFTS_FOLDER
+                        else -> d.name
+                    }
+                    for (f in d.listFiles()?.filter { it.isFile } ?: emptyList()) {
+                        try {
+                            save(context, f.readBytes(), f.name, guessMime(f.name), folder)
+                            copied++
+                        } catch (e: Exception) {
+                            Log.w(TAG, "migration copy failed: ${f.absolutePath}", e)
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "migration failed", e)
+        }
+        prefs.edit().putBoolean(MIGRATION_DONE_KEY, true).apply()
+        Log.i(TAG, "htmlshell migration: copied $copied file(s) into Download/htmlshell")
+        return copied
+    }
+
+    // ---------------- API 29+ : MediaStore.Downloads is the store ----------------
+
+    @SuppressLint("ObsoleteSdkInt", "DEPRECATION")
+    private fun saveToDownloads(
+        context: Context,
+        bytes: ByteArray,
+        name: String,
+        mime: String,
+        folder: String
+    ): Result {
+        val resolver = context.contentResolver
+        val relPath = RELATIVE_BASE + folder + "/"
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mime.ifEmpty { "application/octet-stream" })
+            put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        // Overwrite an existing row with the same folder+name instead of creating "name (1)".
+        val existing = findRow(resolver, relPath, name)
+        val uri = if (existing != null) {
+            resolver.update(existing, values, null, null)
+            existing
+        } else {
+            resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw java.io.IOException("MediaStore insert failed")
+        }
+        try {
+            resolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                ?: throw java.io.IOException("MediaStore open failed")
+        } finally {
+            val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+        }
+        val publicPath = publicFilePath(folder, name)
+        return Result(File(publicPath), publicPath, folder)
+    }
+
+    /** Display path, e.g. /storage/emulated/0/Download/htmlshell/<folder>/<name>. */
+    @SuppressLint("ObsoleteSdkInt", "DEPRECATION")
+    private fun publicFilePath(folder: String, name: String): String =
+        File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "htmlshell/$folder/$name"
+        ).absolutePath
+
+    private fun findRow(resolver: ContentResolver, relPath: String, name: String): Uri? {
+        val projection = arrayOf(MediaStore.Downloads._ID)
+        val sel = "${MediaStore.Downloads.RELATIVE_PATH} = ? AND ${MediaStore.Downloads.DISPLAY_NAME} = ?"
+        resolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, sel,
+            arrayOf(relPath, name), null
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                return ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0))
+            }
+        }
+        return null
+    }
+
+    @SuppressLint("ObsoleteSdkInt")
+    private fun listFromDownloads(context: Context, folder: String?): List<StoredFile> {
+        val out = ArrayList<StoredFile>()
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.DISPLAY_NAME,
+            MediaStore.Downloads.RELATIVE_PATH,
+            MediaStore.Downloads.MIME_TYPE,
+            MediaStore.Downloads.SIZE,
+            MediaStore.Downloads.DATE_MODIFIED
+        )
+        val sel = if (folder != null) {
+            "${MediaStore.Downloads.RELATIVE_PATH} = ?"
+        } else {
+            "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
+        }
+        val args = if (folder != null) arrayOf(RELATIVE_BASE + folder + "/")
+        else arrayOf(RELATIVE_BASE + "%")
+        context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, sel, args, null
+        )?.use { c ->
+            val iId = c.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+            val iName = c.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+            val iRel = c.getColumnIndexOrThrow(MediaStore.Downloads.RELATIVE_PATH)
+            val iMime = c.getColumnIndexOrThrow(MediaStore.Downloads.MIME_TYPE)
+            val iSize = c.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
+            val iMod = c.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED)
+            while (c.moveToNext()) {
+                val rel = c.getString(iRel) ?: continue
+                val name = c.getString(iName) ?: continue
+                if (name.isBlank()) continue
+                val sub = subfolderOf(rel) ?: continue
+                if (sub.contains('/')) continue // never nested
+                val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(iId))
+                out.add(
+                    StoredFile(
+                        name, sub, c.getString(iMime) ?: guessMime(name),
+                        c.getLong(iSize), c.getLong(iMod) * 1000L, uri
+                    )
+                )
+            }
+        }
+        out.sortWith(compareBy<StoredFile> { it.folder }.thenByDescending { it.mtime })
+        return out
+    }
+
+    /** "Download/htmlshell/" -> "" ; "Download/htmlshell/Drafts/" -> "Drafts". Null when not under htmlshell. */
+    private fun subfolderOf(relPath: String): String? {
+        if (!relPath.startsWith(RELATIVE_BASE)) return null
+        var rest = relPath.substring(RELATIVE_BASE.length)
+        if (rest.endsWith("/")) rest = rest.dropLast(1)
+        return rest
+    }
+
+    @SuppressLint("ObsoleteSdkInt")
+    private fun findFromDownloads(context: Context, name: String, folder: String?): StoredFile? {
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.DISPLAY_NAME,
+            MediaStore.Downloads.RELATIVE_PATH,
+            MediaStore.Downloads.MIME_TYPE,
+            MediaStore.Downloads.SIZE,
+            MediaStore.Downloads.DATE_MODIFIED
+        )
+        val sel = if (folder != null) {
+            "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} = ?"
+        } else {
+            "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
+        }
+        val args = if (folder != null) arrayOf(name, RELATIVE_BASE + folder + "/")
+        else arrayOf(name, RELATIVE_BASE + "%")
+        val order = "${MediaStore.Downloads.DATE_MODIFIED} DESC, ${MediaStore.Downloads._ID} DESC"
+        context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, sel, args, order
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                val rel = c.getString(c.getColumnIndexOrThrow(MediaStore.Downloads.RELATIVE_PATH)) ?: return null
+                val sub = subfolderOf(rel) ?: return null
+                val nm = c.getString(c.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)) ?: name
+                val uri = ContentUris.withAppendedId(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    c.getLong(c.getColumnIndexOrThrow(MediaStore.Downloads._ID))
+                )
+                return StoredFile(
+                    nm, sub,
+                    c.getString(c.getColumnIndexOrThrow(MediaStore.Downloads.MIME_TYPE)) ?: guessMime(nm),
+                    c.getLong(c.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)),
+                    c.getLong(c.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED)) * 1000L,
+                    uri
+                )
+            }
+        }
+        return null
+    }
+
+    @SuppressLint("ObsoleteSdkInt")
+    private fun deleteFromDownloads(context: Context, name: String, folder: String): Boolean {
+        val sel = "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} = ?"
+        val rows = context.contentResolver.delete(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, sel,
+            arrayOf(name, RELATIVE_BASE + folder + "/")
+        )
+        return rows > 0
+    }
+
+    // ---------------- API < 29 : legacy app-private fallback ----------------
+
+    @SuppressLint("ObsoleteSdkInt")
+    private fun legacyRoot(context: Context): File? = context.getExternalFilesDir("htmlshell")
+
+    private fun saveLegacy(
+        context: Context,
+        bytes: ByteArray,
+        name: String,
+        mime: String,
+        folder: String
+    ): Result {
+        val root = legacyRoot(context)
+        val dir = File(root, folder)
+        if (!dir.exists()) dir.mkdirs()
+        val f = File(dir, name)
+        f.writeBytes(bytes)
+        return Result(f, null, folder)
+    }
+
+    private fun listLegacy(context: Context, folder: String?): List<StoredFile> {
+        val root = legacyRoot(context) ?: return emptyList()
+        if (!root.exists()) return emptyList()
+        val out = ArrayList<StoredFile>()
+        if (folder != null) {
+            collectLegacyDir(out, File(root, folder), folder)
+        } else {
+            collectLegacyDir(out, root, "")
+            for (d in root.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
+                collectLegacyDir(out, d, d.name)
+            }
+        }
+        out.sortWith(compareBy<StoredFile> { it.folder }.thenByDescending { it.mtime })
+        return out
+    }
+
+    private fun collectLegacyDir(out: MutableList<StoredFile>, dir: File, folder: String) {
+        for (f in dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()) {
+            if (f.name.isBlank()) continue
+            out.add(StoredFile(f.name, folder, guessMime(f.name), f.length(), f.lastModified(), null))
+        }
+    }
+
+    private fun findLegacy(context: Context, name: String, folder: String?): StoredFile? {
+        val all = if (folder != null) listLegacy(context, folder) else listLegacy(context, null)
+        return all.filter { it.name == name }.maxByOrNull { it.mtime }
+    }
+
+    private fun deleteLegacy(context: Context, name: String, folder: String): Boolean {
+        val root = legacyRoot(context) ?: return false
+        val f = File(File(root, folder), name)
+        return f.isFile && f.delete()
+    }
+
+    // ---------------- names / MIME ----------------
 
     /** MIME + timestamp fallback name — never "export.jpg" / "export.html" / "export.bin". */
     fun fallbackName(mime: String?): String {
@@ -67,7 +411,7 @@ object HtmlShellSaver {
             m == "application/zip" -> "archive"
             else -> "file"
         }
-                return "${base}_$ts.$ext"
+        return "${base}_$ts.$ext"
     }
 
     /** Block path traversal and separators; keep one safe file name (extension preserved). */
@@ -80,44 +424,74 @@ object HtmlShellSaver {
         return n
     }
 
-    /** appSlug: filename minus extension and a trailing _yyyyMMdd-HHmmss stamp, sanitized. */
+    /**
+     * Single-segment folder name, sanitized exactly like a filename (no / \ .. or
+     * control chars), capped at 64 chars. CJK, spaces and hyphens are preserved.
+     * Blank/empty or "." -> Drafts. The system folders "media" (lowercase) and
+     * "Drafts" (capital D) pass through untouched; a legacy lowercase "drafts"
+     * is normalized to the canonical "Drafts".
+     */
+    fun sanitizeFolder(raw: String?): String {
+        var f = raw?.trim().orEmpty()
+        if (f.isBlank()) return DRAFTS_FOLDER
+        f = f.replace('\\', '_').replace('/', '_')
+        f = f.replace("..", "_")
+        f = f.replace(Regex("[\\x00-\\x1f]"), "")
+        if (f.isBlank() || f == ".") return DRAFTS_FOLDER
+        if (f.equals("drafts", ignoreCase = true)) return DRAFTS_FOLDER
+        if (f.length > MAX_FOLDER_LEN) f = f.take(MAX_FOLDER_LEN)
+        return f
+    }
+
+    /**
+     * App-slug folder name (app titles only): sanitizeFolder() plus the reserved-name
+     * guard — an app literally named "media" or "drafts" gets "-app" appended so it can
+     * never collide with the system folders. Blank input still maps to Drafts.
+     */
+    fun sanitizeAppSlugFolder(raw: String?): String {
+        if (raw.isNullOrBlank()) return DRAFTS_FOLDER
+        val f = sanitizeFolder(raw)
+        return if (f.lowercase() in RESERVED_FOLDERS) f + "-app" else f
+    }
+
+    /** Display slug only — filename minus extension and a trailing _yyyyMMdd-HHmmss stamp,
+     *  sanitized. NOT used as a save destination anymore; kept for display/naming purposes. */
     fun appSlug(name: String): String {
         val stem = name.substringBeforeLast('.').trim()
         val slug = stem.replace(TIMESTAMP_SUFFIX, "").trim('.').trim()
         return slug.ifBlank { "export" }
     }
 
-    @SuppressLint("ObsoleteSdkInt", "DEPRECATION")
-    private fun writePublicCopy(
-        context: Context,
-        bytes: ByteArray,
-        name: String,
-        mime: String
-    ): String? {
-        return try {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, mime.ifEmpty { "application/octet-stream" })
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/htmlshell")
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "htmlshell/$name"
-            ).absolutePath
-        } catch (e: Exception) {
-            Log.w(TAG, "public copy failed", e)
-            null
+    /** Best-effort MIME from the file extension. */
+    fun guessMime(name: String): String {
+        return when (name.substringAfterLast('.', "").lowercase()) {
+            "html", "htm" -> "text/html"
+            "json" -> "application/json"
+            "csv" -> "text/csv"
+            "txt" -> "text/plain"
+            "md" -> "text/markdown"
+            "xml" -> "application/xml"
+            "yaml", "yml" -> "application/x-yaml"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "svg" -> "image/svg+xml"
+            "pdf" -> "application/pdf"
+            "zip" -> "application/zip"
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "m4a" -> "audio/mp4"
+            "mp4" -> "video/mp4"
+            "webm" -> "video/webm"
+            else -> "application/octet-stream"
         }
     }
 
     private const val TAG = "HtmlShellSaver"
+    private const val MAX_FOLDER_LEN = 64
+    private const val MIGRATION_PREFS = "htmlshell_migration"
+    private const val MIGRATION_DONE_KEY = "downloaded_v2"
+    private val RESERVED_FOLDERS = setOf(MEDIA_FOLDER, "drafts")
     private val TIMESTAMP_SUFFIX = Regex("_\\d{8}-\\d{6}$")
 }
