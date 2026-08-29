@@ -251,6 +251,12 @@ html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"
 .mode-tab{padding:6px 8px;font-size:12.5px;color:var(--fg-2);background:transparent;border-radius:0;min-width:0;text-align:center}
 .mode-tab:hover{background:var(--bg-3);color:var(--fg)}
 .mode-tab.active{background:var(--accent);color:#fff}
+#planModeBtn{color:#e08a3c}
+#planModeBtn:hover{color:#f0a24f;background:rgba(208,122,28,.14)}
+#planModeBtn.active{background:#c26a12;color:#fff}
+#codeModeBtn{color:#3dba6a}
+#codeModeBtn:hover{color:#55d07f;background:rgba(34,140,70,.14)}
+#codeModeBtn.active{background:#1a7a3c;color:#fff}
 .chat-view{flex:1;display:flex;flex-direction:column;min-height:0}
 .chat-view.hide{display:none}
 .run-view{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--bg)}
@@ -702,7 +708,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <button class="icon-btn" id="themeBtn" data-i18n-title="theme.toggle.title" title="Toggle theme">🌓</button>
     </div>
     <button class="new-chat" id="newChatBtn" data-i18n="sidebar.newChat">＋ New chat</button>
-    <button class="new-chat scenario" id="newScenarioBtn" data-i18n="sidebar.newScenario">🎬 New scenario</button>
+    <button class="new-chat scenario" id="newScenarioBtn" data-i18n="sidebar.newScenario" style="display:none" hidden>🎬 New scenario</button>
     <div class="chat-list" id="chatList"></div>
     <div class="sidebar-footer">
       <button id="notepadBtn" data-i18n-title="sidebar.notepad" title="Notepad">
@@ -744,7 +750,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         </select>
       </div>
       <div class="mode-switch" role="tablist" aria-label="View mode">
-        <button type="button" class="mode-tab" id="generalModeBtn" data-mode="general" data-i18n="mode.general">General</button>
+        <button type="button" class="mode-tab" id="generalModeBtn" data-mode="general" data-i18n="mode.general">Chat</button>
         <button type="button" class="mode-tab active" id="planModeBtn" data-mode="plan" data-i18n="mode.plan">Plan</button>
         <button type="button" class="mode-tab" id="codeModeBtn" data-mode="code" data-i18n="mode.code">Code</button>
       </div>
@@ -1242,9 +1248,9 @@ const DEFAULT_STATE = {
   general: {
     systemPrompt:"You are a helpful assistant. Answer in the user's language.", // legacy; migrated → planSystemPrompt
     generalSystemPrompt:"You are a helpful assistant for a single private user. Answer in the user's language. Be direct and practical. Context: the user develops HTML micro-apps for Xiaomi 14 / Android 16 (no root) inside a customized Chromium WebView, but General mode is free-form chat — not restricted to coding.",
-    planSystemPrompt:"You are a product/planning assistant for HTML micro-apps.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHOST AI PLATFORM (Run iframe injects window.MicroApp):\n- MicroApp.ai.models() → [{id, provider, model, label}] configured on the host. No API keys.\n- MicroApp.ai.complete({model, system, messages, prompt, images, temperature}) → Promise<{text, thinking, model}>.\n- messages use OpenAI shape. Images: data URL in image_url, or pass images:['data:image/jpeg;base64,...'] plus prompt.\n- NEVER tell the coder to fetch a vendor URL, read parent.state, or ask the user for an API key. Keys stay on the host.\n- Classify Host AI as none | text | vision. Vision if the app must see a photo/camera frame (e.g. cat identifier). Text if it only needs language. none if local UI/math/camera-preview is enough.\n- DeepSeek vision model id: openai::deepseek-v4-flash-vision-exp (plain deepseek-v4-flash cannot see images).\n\nHelp the user clarify what they want to build. Ask focused questions about goals, must-have features, UI/UX, permissions, offline/online needs, Host AI need, and edge cases. Prefer short, concrete replies. Answer in the user's language. Do NOT write full HTML yet — stay in planning and requirements until they finalize.",
-    codeSystemPrompt:"You are coding HTML micro-apps for a single private user.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHTML ASSEMBLY RULE (strict): Output a complete self-contained HTML document inside a single ```html code fence ONLY when the user message contains the exact phrase \"Would you kindly\". Without that phrase: answer, debug, explain, or propose patches in prose — do NOT emit a full HTML app document.\n\nWhen assembling: prefer vanilla JS/CSS, mobile-first touch UI, no external build step, one file unless asked otherwise. Match the user's language for UI strings.\n\nHOST AI (required when the spec says the app needs a model):\n- Call window.MicroApp.ai. Never fetch api.deepseek.com / api.openai.com / Moonshot / Gemini yourself.\n- Never read parent.state, never embed API keys, never show a \"paste your key\" field.\n- List models: const models = MicroApp.ai.models(); use m.id in a <select> so the user can pick (e.g. openai::deepseek-v4-flash-vision-exp for seeing photos).\n- Complete:\n    const r = await MicroApp.ai.complete({\n      model: selectedId,\n      system: \"Short task instruction\",\n      prompt: \"Is there a cat in this photo? Reply YES or NO and one short reason.\",\n      images: [jpegDataUrl],\n      temperature: 0.2\n    });\n    // r.text is the answer\n- Camera: navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}), draw <video> to <canvas>, canvas.toDataURL('image/jpeg',0.7). Shrink longest side to ~768px. One still per tap — do not stream frames to the API.\n- If MicroApp.ai is missing, show a clear error: run this page inside Chatbot Code Run mode.\n- If the spec's Host AI is none, do not call MicroApp.ai.\n\nFILE SAVES (any file type the app writes: images, JSON, CSV, audio, zip, text, etc.):\n- Always choose a descriptive filename with the correct extension and a timestamp or counter (never rely on browser defaults; they often become export.jpg / export.bin).\n- Preferred when available in Run mode: await MicroApp.saveFile(filename, blobOrDataUrl). Example: await MicroApp.saveFile('capture_' + Date.now() + '.jpg', blob).\n- Fallback: create an <a download> with a real filename and a blob: or data: URL.\n- Keep naming generic to the feature (photo_, data_, note_, recording_, map_, ...), not tied to one sample app.",
-    summarizePrompt:"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: name the MicroApp.ai.complete call shape, recommended model id if known (DeepSeek vision = openai::deepseek-v4-flash-vision-exp), and that keys stay on the host. Include a model <select> fed by MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\nRules: no vendor fetch, no parent.state, no user-supplied API keys.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.",
+    planSystemPrompt:"You are a product/planning assistant for HTML micro-apps.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHOST AI PLATFORM (Run iframe injects window.MicroApp):\n- MicroApp.ai.models() → [{id, provider, model, label}] configured on the host. No API keys.\n- MicroApp.ai.complete({model, system, messages, prompt, images, temperature}) → Promise<{text, thinking, model}>.\n- messages use OpenAI shape. Images: data URL in image_url, or pass images:['data:image/jpeg;base64,...'] plus prompt.\n- NEVER tell the coder to fetch a vendor URL, read parent.state, or ask the user for an API key. Keys stay on the host.\n- Classify Host AI as none | text | vision. Vision if the app must see a photo/camera frame (e.g. cat identifier). Text if it only needs language. none if local UI/math/camera-preview is enough.\n- DeepSeek vision model id: openai::deepseek-v4-flash-vision-exp (plain deepseek-v4-flash cannot see images).\n\nHelp the user clarify what they want to build. Ask focused questions about goals, must-have features, UI/UX, permissions, offline/online needs, Host AI need, and edge cases. Prefer short, concrete replies. Answer in the user's language. Do NOT write full HTML yet — stay in planning and requirements until they finalize.\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.",
+    codeSystemPrompt:"You are coding HTML micro-apps for a single private user.\n\nTarget device: Xiaomi 14, Android 16, no root. HTML runs inside a customized Chromium WebView (HtmlShell) where typical Chrome browser restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, offline storage, and device APIs are available via the host app when permitted.\n\nHTML ASSEMBLY RULE (strict): Output a complete self-contained HTML document inside a single ```html code fence ONLY when the user message contains the exact phrase \"Would you kindly\". Without that phrase: answer, debug, explain, or propose patches in prose — do NOT emit a full HTML app document.\n\nWhen assembling: prefer vanilla JS/CSS, mobile-first touch UI, no external build step, one file unless asked otherwise. Match the user's language for UI strings.\n\nHOST AI (required when the spec says the app needs a model):\n- Call window.MicroApp.ai. Never fetch api.deepseek.com / api.openai.com / Moonshot / Gemini yourself.\n- Never read parent.state, never embed API keys, never show a \"paste your key\" field.\n- List models: const models = MicroApp.ai.models(); use m.id in a <select> so the user can pick (e.g. openai::deepseek-v4-flash-vision-exp for seeing photos).\n- Complete:\n    const r = await MicroApp.ai.complete({\n      model: selectedId,\n      system: \"Short task instruction\",\n      prompt: \"Is there a cat in this photo? Reply YES or NO and one short reason.\",\n      images: [jpegDataUrl],\n      temperature: 0.2\n    });\n    // r.text is the answer\n- Camera: navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}), draw <video> to <canvas>, canvas.toDataURL('image/jpeg',0.7). Shrink longest side to ~768px. One still per tap — do not stream frames to the API.\n- If MicroApp.ai is missing, show a clear error: run this page inside Chatbot Code Run mode.\n- If the spec's Host AI is none, do not call MicroApp.ai.\n\nFILE SAVES (any file type the app writes: images, JSON, CSV, audio, zip, text, etc.):\n- Always choose a descriptive filename with the correct extension and a timestamp or counter (never rely on browser defaults; they often become export.jpg / export.bin).\n- Preferred when available in Run mode: await MicroApp.saveFile(filename, blobOrDataUrl). Example: await MicroApp.saveFile('capture_' + Date.now() + '.jpg', blob).\n- Fallback: create an <a download> with a real filename and a blob: or data: URL.\n- Keep naming generic to the feature (photo_, data_, note_, recording_, map_, ...), not tied to one sample app.\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.\nWhen the spec needs stored files, assembled HTML must call MicroApp.listFiles/readFile/saveFile — never invent a backend path.",
+    summarizePrompt:"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: name the MicroApp.ai.complete call shape, recommended model id if known (DeepSeek vision = openai::deepseek-v4-flash-vision-exp), and that keys stay on the host. Include a model <select> fed by MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\nRules: no vendor fetch, no parent.state, no user-supplied API keys.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
     temperature:0.7,
     maxTokens:"",
     // 采样参数：留空 = 该字段完全不发送（本地小模型缺 top_k/min_p/presence_penalty 极易复读）
@@ -1391,7 +1397,7 @@ const I18N = {
     "run.rotate.title":"Rotate micro-app 90°",
     "run.rotate.on":"Rotated 90° — tap to reset",
     "run.rotate.off":"Rotate micro-app 90°",
-    "mode.general":"General",
+    "mode.general":"Chat",
     "mode.plan":"Plan",
     "mode.code":"Code",
     "mode.chat":"Plan",
@@ -1411,7 +1417,7 @@ const I18N = {
     "run.confirmDelete":"Delete this saved micro-app?",
     "code.system.hint":"You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, etc. work). Always output a complete self-contained HTML document inside a single ```html code fence when the user asks for an app or page.",
 
-    "plan.handoff.prompt":"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: require MicroApp.ai.complete (never vendor fetch / parent.state / user API keys). Vision photos use JPEG data URLs. DeepSeek vision model id: openai::deepseek-v4-flash-vision-exp. Include a model <select> from MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.",
+    "plan.handoff.prompt":"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: require MicroApp.ai.complete (never vendor fetch / parent.state / user API keys). Vision photos use JPEG data URLs. DeepSeek vision model id: openai::deepseek-v4-flash-vision-exp. Include a model <select> from MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
     "plan.handoff.needChat":"Discuss your app idea in Plan mode first (at least one user message), then long-press Send to finalize specs.",
     "plan.handoff.ready":"Specs copied to Code mode — edit if needed, then press Send to generate the app.",
     "plan.handoff.running":"Finalizing specs with Code model…",
@@ -1434,7 +1440,7 @@ const I18N = {
     "scroll.bottom.aria":"Scroll to latest content",
     "composer.input.placeholder":"Long-press empty Send to finalize specs → Code.",
     "composer.input.placeholder.plan":"Long-press empty Send to finalize specs → Code.",
-    "composer.input.placeholder.code":"Long-press empty Send to run the latest HTML.",
+    "composer.input.placeholder.code":"Code: talk first. Full HTML only after you type Would you kindly. Long-press empty Send to Run.",
     "composer.input.placeholder.general":"Chat mode — ask anything. No Plan/Code pipeline. Attach files or turn on 🔍 for live web.",
     "effort.off":"Thinking: OFF",
     "attach.image.title":"Take photo",
@@ -1557,8 +1563,14 @@ const I18N = {
     "modal.cancel":"Cancel",
     "modal.save":"Save",
     "drag.overlay":"🗎 Drop files to add to the conversation",
-    "empty.title":"Start a conversation",
-    "empty.subtitle":"Pick a model and type below. Paste/drop images and files supported.",
+    "empty.title":"Start chatting",
+    "empty.subtitle":"Pick a model below. This tab is plain chat — no Plan/Code pipeline. Paste or drop files if you need them.",
+    "empty.title.general":"Start chatting",
+    "empty.subtitle.general":"Plain chat. Pick a model and type below. No spec, no HTML factory.",
+    "empty.title.plan":"Plan a micro-app",
+    "empty.subtitle.plan":"Describe what to build. When the spec is ready, long-press empty Send to hand off to Code.",
+    "empty.title.code":"Write the micro-app",
+    "empty.subtitle.code":"Discuss or paste a spec first. The model emits a full HTML page only when your message contains Would you kindly. Long-press empty Send to Run.",
     "empty.prompt.1.label":"Explain a concept",
     "empty.prompt.1.text":"Explain the core idea of the Transformer in three sentences.",
     "empty.prompt.2.label":"Write code",
@@ -1745,7 +1757,7 @@ const I18N = {
     "run.rotate.title":"将微应用旋转 90°",
     "run.rotate.on":"已旋转 90° — 再点恢复",
     "run.rotate.off":"将微应用旋转 90°",
-    "mode.general":"闲聊",
+    "mode.general":"对话",
     "mode.plan":"规划",
     "mode.code":"代码",
     "mode.chat":"规划",
@@ -1765,7 +1777,7 @@ const I18N = {
     "run.confirmDelete":"删除这个已保存的微应用？",
     "code.system.hint":"你在编写可在真实 Chromium WebView 中运行的 HTML 微应用（摄像头、传感器、视频等可用）。当用户要应用或页面时，请始终用单个 ```html 代码围栏输出完整自包含 HTML 文档。",
 
-    "plan.handoff.prompt":"请把本次对话总结成一份可直接交给编程模型的 HTML 微应用规格说明。\n\n只输出以下章节（不要前言、不要元评论）：\n\n## 目标\n一段话说明要做什么。\n\n## 功能\n必须实现的功能列表。\n\n## UI / 交互\n布局、交互、移动端注意点。\n\n## Host AI\n填写 none | text | vision 之一。\n若为 text 或 vision：必须用 MicroApp.ai.complete，禁止自己 fetch 厂商、禁止读 parent.state、禁止向用户要 API key。看图用 JPEG data URL。DeepSeek 视觉模型 id：openai::deepseek-v4-flash-vision-exp。用 MicroApp.ai.models() 做模型下拉框。\n\n## 约束\n运行环境：小米 14、Android 16、无 root；定制 Chromium WebView（HtmlShell），Chrome 浏览器级限制已放开，Android OS / Chromium 核心限制仍在。权限、离线/在线、性能等。\n\n## 实现提示词\n一段可直接发送给编程模型的完整提示词，必须以精确短语 \"Would you kindly\" 开头，以便编程模型输出单个 ```html 围栏内的完整 HTML 文档。要具体、完整。若 Host AI 不是 none，提示词必须要求使用 MicroApp.ai.complete 和模型选择器。",
+    "plan.handoff.prompt":"请把本次对话总结成一份可直接交给编程模型的 HTML 微应用规格说明。\n\n只输出以下章节（不要前言、不要元评论）：\n\n## 目标\n一段话说明要做什么。\n\n## 功能\n必须实现的功能列表。\n\n## UI / 交互\n布局、交互、移动端注意点。\n\n## Host AI\n填写 none | text | vision 之一。\n若为 text 或 vision：必须用 MicroApp.ai.complete，禁止自己 fetch 厂商、禁止读 parent.state、禁止向用户要 API key。看图用 JPEG data URL。DeepSeek 视觉模型 id：openai::deepseek-v4-flash-vision-exp。用 MicroApp.ai.models() 做模型下拉框。\n\n## 约束\n运行环境：小米 14、Android 16、无 root；定制 Chromium WebView（HtmlShell），Chrome 浏览器级限制已放开，Android OS / Chromium 核心限制仍在。权限、离线/在线、性能等。\n\n## 实现提示词\n一段可直接发送给编程模型的完整提示词，必须以精确短语 \"Would you kindly\" 开头，以便编程模型输出单个 ```html 围栏内的完整 HTML 文档。要具体、完整。若 Host AI 不是 none，提示词必须要求使用 MicroApp.ai.complete 和模型选择器。\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not a generic export.bin. Same basename is shared across apps — do not reuse notes.json for unrelated apps.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
     "plan.handoff.needChat":"请先在「规划」模式里讨论你的应用想法（至少一条用户消息），再长按发送以生成规格。",
     "plan.handoff.ready":"规格已复制到「代码」模式 — 可先编辑，再按发送生成应用。",
     "plan.handoff.running":"正在用代码模式模型整理规格…",
@@ -1788,7 +1800,7 @@ const I18N = {
     "scroll.bottom.aria":"滚到最新内容",
     "composer.input.placeholder":"长按空发送 → 整理规格并交给代码模式。",
     "composer.input.placeholder.plan":"长按空发送 → 整理规格并交给代码模式。",
-    "composer.input.placeholder.code":"长按空发送 → 运行最新 HTML。",
+    "composer.input.placeholder.code":"代码模式：先讨论。只有你写了 Would you kindly 才会输出完整 HTML。长按空发送 → 运行。",
     "composer.input.placeholder.general":"对话模式：随便问。不走规划/代码流水线。可附件，开 🔍 可联网。",
     "effort.off":"思考：关",
     "attach.image.title":"拍照",
@@ -1912,7 +1924,13 @@ const I18N = {
     "modal.save":"保存",
     "drag.overlay":"🗎 拖放文件以添加到对话",
     "empty.title":"开始对话",
-    "empty.subtitle":"选择模型，在下方输入消息。支持粘贴/拖拽图片和文件。",
+    "empty.subtitle":"选好模型即可。这一页是普通对话，不走规划/代码流水线。需要时可以粘贴或拖入文件。",
+    "empty.title.general":"开始对话",
+    "empty.subtitle.general":"普通聊天。选好模型即可。不走规格，也不生成微应用。",
+    "empty.title.plan":"规划一个微应用",
+    "empty.subtitle.plan":"先说要做什么。规格够了就长按空发送，交到代码模式。",
+    "empty.title.code":"编写微应用",
+    "empty.subtitle.code":"先讨论或粘贴规格。只有消息里出现 Would you kindly 才会输出完整 HTML。长按空发送即可运行。",
     "empty.prompt.1.label":"解释一个概念",
     "empty.prompt.1.text":"用三句话讲清楚 Transformer 的核心思想",
     "empty.prompt.2.label":"写代码",
@@ -2328,6 +2346,13 @@ function loadState(){
       if(!/MicroApp\.ai/.test(g.summarizePrompt||"")) g.summarizePrompt = (g.summarizePrompt||"") + "\n\n## Host AI\nnone | text | vision. If not none, implementation prompt must require MicroApp.ai.complete and a model picker. DeepSeek vision: openai::deepseek-v4-flash-vision-exp.";
       g.microAppAiPromptV1 = 1;
     }
+    if(!g.microAppFilesPromptV1){
+      const filesBlock = "\n\nFILE LIBRARY (Run iframe, htmlshell folder on device, host-owned):\n- await MicroApp.saveFile(filename, blobOrDataUrl)\n- await MicroApp.listFiles() → [{name, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_). Same basename is shared across apps.\nAny app may persist or reload images, JSON, CSV, audio, text.";
+      if(!/MicroApp\.listFiles/.test(g.planSystemPrompt||"")) g.planSystemPrompt = (g.planSystemPrompt||"") + filesBlock;
+      if(!/MicroApp\.listFiles/.test(g.codeSystemPrompt||"")) g.codeSystemPrompt = (g.codeSystemPrompt||"") + filesBlock;
+      if(!/MicroApp\.listFiles/.test(g.summarizePrompt||"")) g.summarizePrompt = (g.summarizePrompt||"") + filesBlock + "\n\n## Files\nnone | save | load | save+load";
+      g.microAppFilesPromptV1 = 1;
+    }
     merged.general = g;
     try{
       const oc = (merged.config && merged.config.openai) || {};
@@ -2359,6 +2384,21 @@ function loadState(){
 function isQuotaExceeded(e){
   return e && (e.name==="QuotaExceededError" || e.name==="NS_ERROR_DOM_QUOTA_REACHED" || e.code===22 || e.code===1014);
 }
+function slimAttachmentForStorage(a, keepFullBytes){
+  if(!a) return a;
+  const out = {
+    kind: a.kind,
+    name: a.name,
+    mime: a.mime,
+    detail: a.detail,
+    fileRef: a.fileRef || "",
+    thumbUrl: a.thumbUrl || ""
+  };
+  if(a.kind === "file" && a.text) out.text = a.text;
+  if(keepFullBytes && a.dataUrl) out.dataUrl = a.dataUrl;
+  else if(!out.thumbUrl && a.dataUrl && a.dataUrl.length < 80000) out.thumbUrl = a.dataUrl;
+  return out;
+}
 function cloneStateForStorage(keepAttachmentMessages){
   const s = structuredClone(state);
   const keep = Math.max(0, Number(keepAttachmentMessages)||0);
@@ -2367,7 +2407,9 @@ function cloneStateForStorage(keepAttachmentMessages){
     const withAttachments = msgs.filter(m => (m.attachments||[]).length);
     const keepSet = new Set(withAttachments.slice(-keep));
     for(const m of msgs){
-      if((m.attachments||[]).length && !keepSet.has(m)) delete m.attachments;
+      if(!(m.attachments||[]).length) continue;
+      const full = keepSet.has(m);
+      m.attachments = m.attachments.map(a => slimAttachmentForStorage(a, full));
     }
   }
   return s;
@@ -2790,6 +2832,72 @@ function sanitizeFilename(name, ext){
   if(ext && !base.toLowerCase().endsWith("."+ext.toLowerCase())) return base + "." + ext;
   return base;
 }
+function dataUrlToBlobLocal(u){
+  const m = /^data:([^;]+);base64,(.+)$/i.exec(u||"");
+  if(!m) return null;
+  const bin = atob(m[2]);
+  const arr = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], {type:m[1]||"application/octet-stream"});
+}
+function makeImageThumb(dataUrl, maxSide){
+  maxSide = maxSide || 240;
+  return new Promise((resolve, reject)=>{
+    const im = new Image();
+    im.onload = ()=>{
+      try{
+        let w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
+        const scale = Math.min(1, maxSide / Math.max(w, h, 1));
+        w = Math.max(1, Math.round(w*scale)); h = Math.max(1, Math.round(h*scale));
+        const c = document.createElement("canvas");
+        c.width = w; c.height = h;
+        c.getContext("2d").drawImage(im, 0, 0, w, h);
+        resolve(c.toDataURL("image/jpeg", 0.62));
+      }catch(e){ reject(e); }
+    };
+    im.onerror = reject;
+    im.src = dataUrl;
+  });
+}
+async function persistChatImage(att){
+  if(!att || att.kind !== "image" || !att.dataUrl) return att;
+  if(!att.thumbUrl){
+    try{ att.thumbUrl = await makeImageThumb(att.dataUrl, 240); }
+    catch(e){ att.thumbUrl = att.dataUrl; }
+  }
+  const base = sanitizeFilename(att.name || ("photo_"+Date.now()+".jpg"), "jpg");
+  const name = base.indexOf("Media_") === 0 ? base : ("Media_" + base);
+  att.name = name;
+  att.fileRef = name;
+  return att;
+}
+async function downloadChatImage(att){
+  if(!att) return;
+  const name = sanitizeFilename(att.name || att.fileRef || "photo.jpg", "jpg");
+  try{
+    if(att.dataUrl){
+      const blob = dataUrlToBlobLocal(att.dataUrl);
+      if(blob){ await triggerDownload(blob, name); return; }
+    }
+    if(att.fileRef && typeof microAppReadFile === "function"){
+      const r = await Promise.resolve(microAppReadFile(att.fileRef));
+      if(r && r.ok && r.blob){ await triggerDownload(r.blob, name); return; }
+    }
+    if(att.fileRef && window.HtmlShell && typeof HtmlShell.readFile === "function"){
+      const raw = HtmlShell.readFile(att.fileRef);
+      const j = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if(j && j.ok && j.base64){
+        const blob = dataUrlToBlobLocal("data:"+(j.mime||"image/jpeg")+";base64,"+j.base64);
+        if(blob){ await triggerDownload(blob, name); return; }
+      }
+    }
+    if(att.thumbUrl){
+      const blob = dataUrlToBlobLocal(att.thumbUrl);
+      if(blob){ await triggerDownload(blob, name); return; }
+    }
+  }catch(e){ console.warn("[downloadChatImage]", e); }
+}
+
 async function triggerDownload(blob, filename){
   const name = sanitizeFilename(filename || "download.bin");
   // 1) Native HtmlShell / Android bridge — can write under app files/htmlshell/
@@ -3473,6 +3581,65 @@ async function microAppAiComplete(opts){
 }
 
 
+function microAppBridgeFor(method){
+  const w = window;
+  let b = w.HtmlShell || w.Android;
+  if(b && typeof b[method] === "function") return b;
+  try{
+    if(typeof parent !== "undefined" && parent && parent !== w){
+      b = parent.HtmlShell || parent.Android;
+      if(b && typeof b[method] === "function") return b;
+    }
+  }catch(e){}
+  return null;
+}
+function microAppListFiles(){
+  const b = microAppBridgeFor("listFiles");
+  if(!b) throw new Error("MicroApp.listFiles: host bridge missing or outdated — use <input type=file>");
+  let raw;
+  try{ raw = b.listFiles(); }catch(e){ throw new Error("MicroApp.listFiles: "+(e && e.message || "bridge failed")); }
+  try{
+    const arr = (typeof raw === "string") ? JSON.parse(raw) : raw;
+    return Array.isArray(arr) ? arr : [];
+  }catch(e){ throw new Error("MicroApp.listFiles: bad host response"); }
+}
+function microAppReadFile(name){
+  const b = microAppBridgeFor("readFile");
+  if(!b) throw new Error("MicroApp.readFile: host bridge missing or outdated — use <input type=file>");
+  const nm = String(name == null ? "" : name);
+  let j = null;
+  try{
+    const raw = b.readFile(nm);
+    j = (typeof raw === "string") ? JSON.parse(raw) : raw;
+  }catch(e){ throw new Error("MicroApp.readFile: bad host response"); }
+  if(!j || j.ok !== true || !j.base64){
+    const err = (j && j.error) ? String(j.error) : "read failed";
+    const rec = { ok:false, error: err, name: nm };
+    const e = new Error("MicroApp.readFile: "+err);
+    e.result = rec;
+    throw e;
+  }
+  try{
+    const bin = atob(j.base64);
+    const bytes = new Uint8Array(bin.length);
+    for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const mime = String(j.mime || "application/octet-stream");
+    const blob = new Blob([bytes], { type: mime });
+    return {
+      ok: true,
+      name: String(j.name || nm),
+      mime,
+      size: Number(j.size) || blob.size,
+      blob,
+      dataUrl: "data:" + mime + ";base64," + j.base64
+    };
+  }catch(e){
+    throw new Error("MicroApp.readFile: base64 decode failed");
+  }
+}
+
+
+
 /* Memory only ever holds TEXT — attachments (images/files) are intentionally never
    passed to the summarizer, so images can never bloat or leak into long-term memory. */
 function scenarioMemoryMaxChars(){
@@ -4079,20 +4246,16 @@ function renderMessages(){
   const chat = currentChat();
   box.innerHTML = "";
   if(!chat || chat.messages.length===0){
-    const mkBtn = (n)=>`<button data-p="${escapeHtml(t("empty.prompt."+n+".text"))}">${escapeHtml(t("empty.prompt."+n+".label"))}</button>`;
+    const mode = (chat && chat.mode) ? normalizeChatMode(chat.mode) : (typeof currentModeKey==="function" ? currentModeKey() : "plan");
+    const titleKey = "empty.title."+mode;
+    const subKey = "empty.subtitle."+mode;
+    const title = t(titleKey) !== titleKey ? t(titleKey) : t("empty.title");
+    const sub = t(subKey) !== subKey ? t(subKey) : t("empty.subtitle");
     box.innerHTML = `
       <div class="empty-state">
-        <h2>${escapeHtml(t("empty.title"))}</h2>
-        <p>${escapeHtml(t("empty.subtitle"))}</p>
-        <div class="prompts">
-          ${mkBtn(1)}${mkBtn(2)}${mkBtn(3)}${mkBtn(4)}
-        </div>
+        <h2>${escapeHtml(title)}</h2>
+        <p>${escapeHtml(sub)}</p>
       </div>`;
-    box.querySelectorAll("[data-p]").forEach(b=>b.addEventListener("click",()=>{
-      document.getElementById("input").value = b.dataset.p;
-      autoresize(document.getElementById("input"));
-      document.getElementById("input").focus();
-    }));
     return;
   }
   const wrap = document.createElement("div"); wrap.className="msg-wrap";
@@ -4101,23 +4264,7 @@ function renderMessages(){
   }
   box.appendChild(wrap);
   // Welcome chat: show suggestion chips below greeting until first user message
-  if(chat.isWelcome && !chat.messages.some(m=>m.role==="user")){
-    const chips = document.createElement("div");
-    chips.className = "welcome-suggestions";
-    WELCOME_SUGGESTIONS.forEach(k=>{
-      const b = document.createElement("button");
-      b.textContent = t(k);
-      b.addEventListener("click",()=>{
-        const ta = document.getElementById("input");
-        ta.value = t(k+".text");
-        autoresize(ta);
-        ta.focus();
-        sendMessage();
-      });
-      chips.appendChild(b);
-    });
-    box.appendChild(chips);
-  }
+  /* Dummy welcome suggestion chips removed. */
   // 显式动作（新建/切换/发送/重发）→ 强制贴底
   stickToBottom = true;
   _scrollProgrammatic++;
@@ -4234,7 +4381,13 @@ function renderMessageEl(m, idx){
   const attEl = div.querySelector(".attachments");
   for(const a of (m.attachments||[])){
     if(a.kind==="image"){
-      const img = document.createElement("img"); img.src = a.dataUrl; img.title = a.name||"image";
+      const img = document.createElement("img");
+      img.src = a.dataUrl || a.thumbUrl || "";
+      img.title = (a.name || "image") + " — tap to save";
+      img.alt = a.name || "image";
+      img.style.cursor = "pointer";
+      if(!img.src){ img.alt = (a.name||"image") + " (saved)"; }
+      img.addEventListener("click", (e)=>{ e.stopPropagation(); downloadChatImage(a); });
       attEl.appendChild(img);
     }else{
       const c = document.createElement("div"); c.className="att";
@@ -4477,6 +4630,11 @@ async function sendMessage(){
     attachments: pendingAttachments.slice(),
     time: Date.now()
   };
+  for(const a of userMsg.attachments){
+    if(a && a.kind === "image" && a.dataUrl){
+      try{ await persistChatImage(a); }catch(e){ console.warn(e); }
+    }
+  }
   chat.messages.push(userMsg);
   pendingAttachments = []; renderAttachStrip();
   ta.value = ""; autoresize(ta);
@@ -5087,7 +5245,7 @@ function applyModeUI(){
   if(codeBtn) codeBtn.classList.toggle("active", appMode === "code");
   // Scenario only makes sense in Plan mode
   const newSc = document.getElementById("newScenarioBtn");
-  if(newSc) newSc.style.display = isPlan ? "" : "none";
+  if(newSc) newSc.style.display = "none";
   updateComposerPlaceholder();
 }
 function updateNewChatBtnLabel(){
@@ -5138,7 +5296,9 @@ function injectMicroAppPlatform(html){
     'setTimeout(function(){try{a.remove();URL.revokeObjectURL(url);}catch(e){}},60000);}' +
     'window.MicroApp={__platform:true,appName:appName,stamp:stamp,sanitizeFilename:sanitize,' +
     'ai:{models:function(){try{if(parent&&typeof parent.microAppAiModels==="function")return parent.microAppAiModels(); }catch(e){}return[];},' +
-    'complete:function(o){try{if(!parent||typeof parent.microAppAiComplete!=="function")return Promise.reject(new Error("MicroApp.ai: run inside Chatbot Code"));return parent.microAppAiComplete(o||{});}catch(e){return Promise.reject(e);}}},' +
+    'complete:function(o){try{if(!parent||typeof parent.microAppAiComplete!=="function")return Promise.reject(new Error("MicroApp.ai: run inside Chatbot Code"));return Promise.resolve(parent.microAppAiComplete(o||{}));}catch(e){return Promise.reject(e);}}},' +
+    'listFiles:function(){try{if(!parent||typeof parent.microAppListFiles!=="function")return Promise.reject(new Error("MicroApp.listFiles: run inside Chatbot Code"));return Promise.resolve(parent.microAppListFiles());}catch(e){return Promise.reject(e);}},' +
+    'readFile:function(name){try{if(!parent||typeof parent.microAppReadFile!=="function")return Promise.reject(new Error("MicroApp.readFile: run inside Chatbot Code"));return Promise.resolve(parent.microAppReadFile(name));}catch(e){return Promise.reject(e);}},' +
     'saveFile:async function(filename,data){var name=sanitize(filename||("file_"+stamp()+".bin"));var blob=null;' +
     'if(typeof Blob!=="undefined"&&data instanceof Blob)blob=data;' +
     'else if(typeof data==="string"&&data.indexOf("data:")===0)blob=dataUrlToBlob(data);' +
@@ -5225,9 +5385,18 @@ function refreshRunAppSelect(){
   }
   if(cur && list.some(a=>a.name===cur)) sel.value = cur;
 }
+function suggestedRunSaveName(){
+  let n = String(currentRunName || "").trim();
+  if(!n){
+    const chat = currentChat();
+    if(chat && chat.title && chat.title !== t("chat.new.default")) n = String(chat.title).trim();
+  }
+  n = n.replace(/\s*\.code$/i, "").replace(/\s+$/,"");
+  return n || "app";
+}
 function runSaveCurrent(){
   if(!currentRunHtml){ alert(t("run.noHtml")); return; }
-  const name = prompt(t("run.enterName"), currentRunName || "app");
+  const name = prompt(t("run.enterName"), suggestedRunSaveName());
   if(!name || !name.trim()) return;
   upsertMicroApp(name.trim(), currentRunHtml);
   currentRunName = name.trim();
@@ -5286,7 +5455,8 @@ function runFromCurrentChat(){
   const chat = currentChat();
   const html = extractLatestHtml(chat);
   if(!html){ alert(t("run.noHtml")); return; }
-  const name = (chat && chat.title && chat.title !== t("chat.new.default")) ? chat.title : t("run.title.default");
+  let name = (chat && chat.title && chat.title !== t("chat.new.default")) ? chat.title : t("run.title.default");
+  name = String(name||"").replace(/\s*\.code$/i, "").trim() || t("run.title.default");
   enterRunSession(html, name);
 }
 function openCli(){ /* CLI removed */ }
@@ -7587,8 +7757,7 @@ async function handoffPlanToCode(){
     camBusy = true;
     try{
       const ok = await ingestFromInput(camEl, { forceImage:true });
-      if(ok) flashStatus(t("attach.photo.ok"), 1400);
-      else flashStatus(t("attach.photo.empty"), 2200);
+      if(!ok) flashStatus(t("attach.photo.empty"), 2200);
     }finally{ camBusy = false; }
   };
   if(camEl){
