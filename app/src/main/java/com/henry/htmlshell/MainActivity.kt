@@ -31,7 +31,10 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
+import com.henry.htmlshell.ASSET_HOST
 import com.henry.htmlshell.databinding.ActivityMainBinding
+import com.henry.htmlshell.isAllowedHttps
+import com.henry.htmlshell.isAssetUrl
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
