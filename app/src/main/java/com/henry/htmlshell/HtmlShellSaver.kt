@@ -20,13 +20,13 @@ import java.util.Locale
  * Never hardcodes export.* names — page names are honored; fallbacks are MIME + timestamp.
  *
  * STORAGE CONTRACT — the library IS public Downloads, not app-private storage.
- * One level only, under Download/htmlshell (what the user browses in Files):
- *   Download/htmlshell/media/                  chat photos (lowercase "media")
- *   Download/htmlshell/Drafts/                 unsaved / unnamed work (capital "Drafts")
- *   Download/htmlshell/<Microapp name>/        saved micro-app files
+ * One level only, under Download/OmniConduit (what the user browses in Files):
+ *   Download/OmniConduit/media/                  chat photos (lowercase "media")
+ *   Download/OmniConduit/Drafts/                 unsaved / unnamed work (capital "Drafts")
+ *   Download/OmniConduit/<Microapp name>/        saved micro-app files
  *
  * Android 10+ (API 29+): everything goes through MediaStore.Downloads
- * (RELATIVE_PATH = "Download/htmlshell/<folder>/"). No dual-write, no extra
+ * (RELATIVE_PATH = "Download/OmniConduit/<folder>/"). No dual-write, no extra
  * public-copy helper — Download IS the store.
  * Android 9 and below (API < 29): scoped storage does not exist and we
  * deliberately do not request WRITE_EXTERNAL_STORAGE, so save/list/read/delete
@@ -35,7 +35,7 @@ import java.util.Locale
  * second write: one store is used per device, never both.
  *
  * A one-shot migration copies legacy Android/data/.../files/htmlshell files
- * into Download/htmlshell (old lowercase "drafts" -> "Drafts", root files ->
+ * into Download/OmniConduit (old lowercase "drafts" -> "Drafts", root files ->
  * "Drafts", app-slug folders kept as-is) and leaves the old copies in place.
  */
 object HtmlShellSaver {
@@ -43,8 +43,8 @@ object HtmlShellSaver {
     const val DRAFTS_FOLDER = "Drafts"
     const val MEDIA_FOLDER = "media"
 
-    /** MediaStore RELATIVE_PATH prefix, e.g. "Download/htmlshell/". */
-    private val RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/htmlshell/"
+    /** MediaStore RELATIVE_PATH prefix, e.g. "Download/OmniConduit/". */
+    private val RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/OmniConduit/"
 
     /** Metadata of one stored file; uri is null on the pre-Q legacy fallback. */
     data class StoredFile(
@@ -73,7 +73,7 @@ object HtmlShellSaver {
         }
     }
 
-    /** List files: folder == null -> everything under Download/htmlshell (folder "" for
+    /** List files: folder == null -> everything under Download/OmniConduit (folder "" for
      *  legacy rows without a subfolder); folder != null -> only that exact folder. */
     fun list(context: Context, folder: String?): List<StoredFile> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -83,7 +83,7 @@ object HtmlShellSaver {
         }
     }
 
-    /** Newest row matching name (folder == null -> across all of htmlshell, else exact folder). */
+    /** Newest row matching name (folder == null -> across all of OmniConduit, else exact folder). */
     fun find(context: Context, name: String, folder: String?): StoredFile? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             findFromDownloads(context, name, folder)
@@ -121,7 +121,7 @@ object HtmlShellSaver {
         }
     }
 
-    /** One-shot migration of legacy Android/data/.../files/htmlshell into Download/htmlshell.
+    /** One-shot migration of legacy Android/data/.../files/htmlshell into Download/OmniConduit.
      *  Old copies are kept. Returns the number of files copied (0 when already done). */
     fun migrateIfNeeded(context: Context): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
@@ -153,7 +153,7 @@ object HtmlShellSaver {
             Log.w(TAG, "migration failed", e)
         }
         prefs.edit().putBoolean(MIGRATION_DONE_KEY, true).apply()
-        Log.i(TAG, "htmlshell migration: copied $copied file(s) into Download/htmlshell")
+        Log.i(TAG, "htmlshell migration: copied $copied file(s) into Download/OmniConduit")
         return copied
     }
 
@@ -195,12 +195,12 @@ object HtmlShellSaver {
         return Result(File(publicPath), publicPath, folder)
     }
 
-    /** Display path, e.g. /storage/emulated/0/Download/htmlshell/<folder>/<name>. */
+    /** Display path, e.g. /storage/emulated/0/Download/OmniConduit/<folder>/<name>. */
     @SuppressLint("ObsoleteSdkInt", "DEPRECATION")
     private fun publicFilePath(folder: String, name: String): String =
         File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "htmlshell/$folder/$name"
+            "OmniConduit/$folder/$name"
         ).absolutePath
 
     private fun findRow(resolver: ContentResolver, relPath: String, name: String): Uri? {
@@ -263,7 +263,7 @@ object HtmlShellSaver {
         return out
     }
 
-    /** "Download/htmlshell/" -> "" ; "Download/htmlshell/Drafts/" -> "Drafts". Null when not under htmlshell. */
+    /** "Download/OmniConduit/" -> "" ; "Download/OmniConduit/Drafts/" -> "Drafts". Null when not under OmniConduit. */
     private fun subfolderOf(relPath: String): String? {
         if (!relPath.startsWith(RELATIVE_BASE)) return null
         var rest = relPath.substring(RELATIVE_BASE.length)

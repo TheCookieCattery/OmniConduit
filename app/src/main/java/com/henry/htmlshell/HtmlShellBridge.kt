@@ -12,7 +12,7 @@ import org.json.JSONObject
  * Exposed to the WebView as window.HtmlShell.
  * Primary save path for in-page exports of ANY MIME type (html/json/csv/image/audio/zip...).
  *
- * All file operations live in public Downloads (Download/htmlshell/...) — the folder
+ * All file operations live in public Downloads (Download/OmniConduit/...) — the folder
  * the user browses in Files — backed by MediaStore on API 29+. Layout:
  *   media/                       chat photos (lowercase)
  *   Drafts/                      unsaved / unnamed work (capital D)
@@ -20,13 +20,13 @@ import org.json.JSONObject
  *
  * The 3-arg saveFile() (no folder) routes to Drafts; the 4-arg form honors the
  * sanitized folder. Names are always single segments. A one-shot migration pulls
- * legacy Android/data/.../files/htmlshell files into Download/htmlshell.
+ * legacy Android/data/.../files/htmlshell files into Download/OmniConduit.
  */
 class HtmlShellBridge(private val context: Context) {
 
     /**
      * JS API: window.HtmlShell.saveFile(name, base64, mime) -> String
-     * Backward-compatible 3-arg form: no folder -> Download/htmlshell/Drafts/.
+     * Backward-compatible 3-arg form: no folder -> Download/OmniConduit/Drafts/.
      */
     @JavascriptInterface
     fun saveFile(name: String?, base64: String?, mime: String?): String {
@@ -70,7 +70,7 @@ class HtmlShellBridge(private val context: Context) {
 
     /**
      * JS API: window.HtmlShell.listFiles() -> String (JSON array)
-     * Every file under Download/htmlshell (root + one-level folders); NO basename
+     * Every file under Download/OmniConduit (root + one-level folders); NO basename
      * dedupe. Each entry: {name, folder, mime, size, mtime} (folder "" = legacy rows
      * without a subfolder).
      */
@@ -106,7 +106,7 @@ class HtmlShellBridge(private val context: Context) {
 
     /**
      * JS API: window.HtmlShell.readFile(name) -> String (JSON object)
-     * Newest match across all of Download/htmlshell; result includes its folder:
+     * Newest match across all of Download/OmniConduit; result includes its folder:
      * {ok, name, folder, mime, size, base64}.
      */
     @JavascriptInterface
