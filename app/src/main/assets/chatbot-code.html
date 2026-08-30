@@ -1037,6 +1037,16 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div class="form-row"><label><input id="cfg_web_search" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.webSearch.label">Enable web search</span></label>
           <span class="hint" data-i18n="general.webSearch.hint">Moonshot/Kimi uses builtin $web_search. Other OpenAI-compatible endpoints use Tavily if a key is set below. Toggle also available on the composer 🔍 button.</span>
         </div>
+        <div class="form-row"><label data-i18n="general.harnessMode.label">Code harness</label>
+          <select id="cfg_harness_mode">
+            <option value="auto" data-i18n="general.harnessMode.auto">Auto — off on first send / Would you kindly, on after</option>
+            <option value="manual" data-i18n="general.harnessMode.manual">Manual — only the ⚙ button</option>
+          </select>
+          <span class="hint" data-i18n="general.harnessMode.hint">Auto: first Code prompt and any message containing “Would you kindly” stay off (handoff/assemble). Later debug turns turn ⚙ on. Manual: ⚙ is the only switch.</span>
+        </div>
+        <div class="form-row"><label><input id="cfg_stream_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.streamDebug.label">Show stream debug HUD</span></label>
+          <span class="hint" data-i18n="general.streamDebug.hint">Green overlay, upper right, while a reply streams (chars / paint ms). Off by default.</span>
+        </div>
         <div class="form-row"><label data-i18n="general.tavilyKey.label">Tavily API key (fallback search)</label><input id="cfg_tavily_key" type="password" autocomplete="off" placeholder="tvly-..." /><span class="hint" data-i18n="general.tavilyKey.hint">Only used when web search is on and the current endpoint is not Moonshot. Browser CORS may block Tavily from file://.</span></div>
         <div class="form-row"><label data-i18n="general.numCtx.label">Local context window (Ollama num_ctx)</label><input id="cfg_num_ctx" type="number" min="0" step="1024" inputmode="numeric" data-i18n-placeholder="general.numCtx.placeholder" placeholder="Leave empty to use the server default (often 4096)" /><span class="hint" data-i18n="general.numCtx.hint">Ollama silently drops whatever does not fit its context window, and the first thing to go is the system prompt / scenario memory - with no error at all. Set this to the window your model actually supports (8192 / 32768 ...).</span></div>
         <div class="row-2">
@@ -1142,6 +1152,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl+N for new chat.<br><br>
           <b>Project</b>: <a href="https://github.com/lfbear/chatbox-lite" target="_blank" rel="noopener noreferrer">github.com/lfbear/chatbox-lite</a><br>
           <b>Author</b>: <a href="https://github.com/lfbear" target="_blank" rel="noopener noreferrer">lfbear (小飞熊)</a><br><br>
+          <b>This fork · HtmlShell / CodeForge</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br>
           <i style="color:var(--fg-2)">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>
         </p>
       </div>
@@ -1208,11 +1219,11 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <span class="search-mode" id="searchModeLabel">Search</span>
     </div>
     <div class="search-top-row">
-      <input type="search" id="searchKeyword" autocomplete="off" autocapitalize="none" placeholder="Keyword in this mode…" />
+      <input type="search" id="searchKeyword" autocomplete="off" autocapitalize="none" placeholder="Find words in this mode…" />
       <button type="button" class="btn ghost" id="searchOpenBtn" disabled>Open chat</button>
     </div>
     <div class="search-top-row">
-      <input type="text" id="searchIntent" autocomplete="off" placeholder="Intent: what you actually meant…" />
+      <input type="search" id="searchIntent" autocomplete="off" autocapitalize="none" placeholder="Describe what you meant…" />
       <button type="button" class="btn ghost" id="searchIntentGo">Analyze</button>
     </div>
   </div>
@@ -1327,6 +1338,9 @@ const DEFAULT_STATE = {
     reasoningEffortPlan:"", // "" | low | high | max — Plan mode
     reasoningEffortCode:"", // "" | low | high | max — Code mode
     webSearch:false,        // Kimi $web_search or Tavily tool loop
+    codeHarness:false,      // Code mode: run_code tool loop (isolated from webSearch)
+    codeHarnessMode:"auto", // auto | manual
+    streamDebug:false,      // green stream HUD, Settings toggle
     tavilyKey:"",
     numCtx:"",              // Ollama num_ctx，留空 = 用服务端默认（常见 4096）
     keepAlive:"30m",        // Ollama keep_alive，避免每轮冷加载撞上连接看门狗
@@ -1363,8 +1377,8 @@ const I18N = {
     "reload.title":"Reload app",
     "search.chats.title":"Search chats",
     "search.back":"Back",
-    "search.placeholder":"Keyword in this mode…",
-    "search.intent.placeholder":"Intent search (later)",
+    "search.placeholder":"Find words in this mode's chats",
+    "search.intent.placeholder":"Describe what you meant — reranks keyword hits",
     "search.empty":"Type a keyword.",
     "search.none":"No chats in this mode match.",
     "search.select":"Select a title.",
@@ -1527,6 +1541,16 @@ const I18N = {
     "search.toggle.title":"Web search (Kimi $web_search / Tavily)",
     "search.toggle.on":"Search · on",
     "search.toggle.off":"Search · off",
+    "harness.toggle.title":"Code harness (run_code / files / preview / console)",
+    "harness.toggle.on":"Harness · on",
+    "harness.toggle.off":"Harness · off",
+    "harness.mode.auto":"Harness · auto",
+    "general.harnessMode.label":"Code harness",
+    "general.harnessMode.auto":"Auto — off on first send / Would you kindly, on after",
+    "general.harnessMode.manual":"Manual — only the ⚙ button",
+    "general.harnessMode.hint":"Auto: first Code prompt and any “Would you kindly” stay off. Later turns on. Manual: ⚙ only.",
+    "general.streamDebug.label":"Show stream debug HUD",
+    "general.streamDebug.hint":"Green overlay, upper right, while a reply streams. Off by default.",
     "send.title":"Send",
     "stop.title":"Stop",
     "status.connecting":"Connecting…",
@@ -1593,7 +1617,7 @@ const I18N = {
     "general.searchModel.same":"Same as title / chat model",
     "general.searchEffort.label":"Search intent thinking",
     "general.searchEffort.hint":"low is the default. off skips thinking tokens.",
-    "search.intent.placeholder":"Intent: what you actually meant…",
+    "search.intent.placeholder":"Describe what you meant — reranks keyword hits",
     "search.analyze":"Analyze",
     "search.analyzing":"Analyzing…",
 
@@ -1646,7 +1670,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.",
     "general.showThinking.label":"Enable and show model thinking",
     "general.showThinking.hint":"When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>This fork · HtmlShell / CodeForge</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
     "modal.cancel":"Cancel",
     "modal.save":"Save",
     "drag.overlay":"🗎 Drop files to add to the conversation",
@@ -1742,8 +1766,8 @@ const I18N = {
     "reload.title":"重新加载应用",
     "search.chats.title":"搜索对话",
     "search.back":"返回",
-    "search.placeholder":"在当前模式中搜索关键词…",
-    "search.intent.placeholder":"意图搜索（稍后）",
+    "search.placeholder":"在当前模式的对话里搜字词",
+    "search.intent.placeholder":"用一句话描述你想找什么，会重排关键词结果",
     "search.empty":"输入关键词。",
     "search.none":"当前模式没有匹配的对话。",
     "search.select":"点选一个标题。",
@@ -1906,6 +1930,16 @@ const I18N = {
     "search.toggle.title":"联网搜索（Kimi $web_search / Tavily）",
     "search.toggle.on":"搜索 · 开",
     "search.toggle.off":"搜索 · 关",
+    "harness.toggle.title":"代码线束（run_code / 文件 / 预览 / 控制台）",
+    "harness.toggle.on":"线束 · 开",
+    "harness.toggle.off":"线束 · 关",
+    "harness.mode.auto":"线束 · 自动",
+    "general.harnessMode.label":"代码线束",
+    "general.harnessMode.auto":"自动 — 首条 / Would you kindly 关闭，之后打开",
+    "general.harnessMode.manual":"手动 — 只看 ⚙",
+    "general.harnessMode.hint":"自动：Code 第一条和带 Would you kindly 的发送保持关闭；之后打开。手动：只由 ⚙ 控制。",
+    "general.streamDebug.label":"显示流式调试浮层",
+    "general.streamDebug.hint":"回复生成时右上角绿色浮层。默认关。",
     "send.title":"发送",
     "stop.title":"停止",
     "status.connecting":"连接中…",
@@ -1972,7 +2006,7 @@ const I18N = {
     "general.searchModel.same":"与标题/对话模型相同",
     "general.searchEffort.label":"搜索意图思考强度",
     "general.searchEffort.hint":"默认 low。off 最省。",
-    "search.intent.placeholder":"意图：你实际想找什么…",
+    "search.intent.placeholder":"用一句话描述你想找什么，会重排关键词结果",
     "search.analyze":"分析",
     "search.analyzing":"分析中…",
 
@@ -2025,7 +2059,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"对压缩出的长期记忆本身设置硬上限——每次压缩后都会强制截断到这个长度，记忆不会无限增长。记忆只存文字，绝不包含附件内容。",
     "general.showThinking.label":"启用并显示模型思考过程",
     "general.showThinking.hint":"关闭后：折叠面板不显示；对 Gemini 2.5 会请求 <code>thinkingBudget:0</code> 节省 token；DeepSeek-R1 的 <code>&lt;think&gt;</code> 段落仍会被剥离不外露。",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>本分叉 · HtmlShell / CodeForge</b>：Henry（Henry_cattery）— Android WebView 壳、Plan → Code 微应用工坊、宿主文件库（<code>HtmlShell</code> / <code>MicroApp</code>），以及 Code 模式线束（用 <code>run_code</code> 读写 Drafts 真文件）。给自己手机用的手作工坊，不是通用产品。<br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
     "modal.cancel":"取消",
     "modal.save":"保存",
     "drag.overlay":"🗎 拖放文件以添加到对话",
@@ -2207,7 +2241,7 @@ document.addEventListener("visibilitychange", ()=>{
 const STREAM_UI_MIN_MS = 120;
 const HEAVY_RENDER_CHARS = 60000;
 const STREAM_TAIL_CHARS = 12000; // live DOM only keeps this many trailing chars (full text still in memory / final render)
-const STREAM_DEBUG = true; // tiny on-screen HUD during streams; set false to hide
+function streamDebugOn(){ return !!(state && state.general && state.general.streamDebug); }
 
 function streamUiInterval(chars){
   // Adaptive throttle: longer replies → fewer DOM touches
@@ -2262,7 +2296,7 @@ function paintStreamContent(contentEl, text){
   return performance.now() - t0;
 }
 function updateStreamDebugHud(info){
-  if(!STREAM_DEBUG) return;
+  if(!streamDebugOn()) return;
   let el = document.getElementById("streamDebugHud");
   if(!el){
     el = document.createElement("div");
@@ -2299,7 +2333,7 @@ function scheduleFinalRender(contentEl, content, opts){
         contentEl.appendChild(note);
       }
       const t3 = performance.now();
-      if(STREAM_DEBUG){
+      if(streamDebugOn()){
         updateStreamDebugHud({
           chars: (content||"").length,
           uiMs: t3 - t0,
@@ -3414,7 +3448,10 @@ function effectiveSystemPrompt(chat){
   const base = mode === "code" ? defaultCodeSystemPrompt()
     : mode === "general" ? defaultGeneralSystemPrompt()
     : defaultPlanSystemPrompt();
-  return base + replyLengthInstruction(mode);
+  const harness = (mode === "code" && typeof codeHarnessOn === "function" && codeHarnessOn())
+    ? harnessSystemAppendix()
+    : "";
+  return base + replyLengthInstruction(mode) + harness;
 }
 
 function buildScenarioSystemPrompt(scenario, summary){
@@ -3816,6 +3853,283 @@ function microAppReadFile(name, folder){
   }
 }
 
+
+
+function harnessSystemAppendix(){
+  return `
+
+CODE HARNESS (on): the only tool you may call is run_code. Do not emit web_search or invent other tool names.
+run_code({ code, description }) — code is the BODY of an async function. Top-level await and return work.
+Inside the program call await tools.name(args). Tools:
+- listFiles({ folder? })
+- readFile({ name, folder? }) → { ok, name, mime, text?, dataUrl?, error? }  (text decoded UTF-8 when mime is text/json/html/js/csv/svg)
+- writeFile({ name, content, folder?, mime? })  snapshots previous bytes then saves
+- runPreview({ html?, show? })  html omitted → latest html fence in this chat. Assigns srcdoc first, waits for load, then opens Run view (show:false keeps you on chat). After preview, call consoleTail and domText.
+- consoleTail({ n? })  last n iframe console / onerror lines (default 40)
+- domText({ max? })  Run iframe body innerText
+- rollback({ name? })  restore last writeFile snapshot
+done ≠ looks done: after writeFile+runPreview, call consoleTail and domText. If console has errors or body is empty, fix and preview again. Stop when console is clean or you returned a real error. Max a few run_code calls. Identical code three times means change approach or stop.`;
+}
+const RUN_CODE_TOOL = {
+  type:"function",
+  function:{
+    name:"run_code",
+    description:"Run an async JS program against host tools (files, preview, console). Only tool callable in Code harness. Call tools as await tools.name(args) inside code.",
+    parameters:{
+      type:"object",
+      properties:{
+        code:{ type:"string", description:"Body of an async function. Top-level await/return work." },
+        description:{ type:"string", description:"Short summary of what the program does." }
+      },
+      required:["code","description"]
+    }
+  }
+};
+function pickCodeHarnessTools(cfg, chat){
+  const mode = chat && chat.mode ? (typeof normalizeChatMode==="function" ? normalizeChatMode(chat.mode) : chat.mode) : (typeof currentModeKey==="function" ? currentModeKey() : "");
+  if(mode !== "code") return null;
+  if(typeof codeHarnessOn !== "function" || !codeHarnessOn()) return null;
+  return { kind:"harness", tools:[RUN_CODE_TOOL] };
+}
+
+window.__runConsole = window.__runConsole || [];
+window.__runHarnessSnapshots = window.__runHarnessSnapshots || [];
+window.__runCodeSeen = window.__runCodeSeen || [];
+
+function harnessPushConsole(level, args){
+  const line = "[" + level + "] " + args.map(a=>{
+    if(a==null) return String(a);
+    if(typeof a === "string") return a;
+    try{ return JSON.stringify(a); }catch(e){ return String(a); }
+  }).join(" ");
+  const buf = window.__runConsole;
+  buf.push({ t: Date.now(), level: String(level||"log"), line: String(line).slice(0, 2000) });
+  if(buf.length > 200) buf.splice(0, buf.length - 200);
+}
+function harnessConsoleTail(n){
+  const buf = window.__runConsole || [];
+  const take = Math.max(1, Math.min(Number(n)||40, 200));
+  return buf.slice(-take);
+}
+function harnessDomText(max){
+  const frame = document.getElementById("runFrame");
+  let text = "";
+  try{
+    const doc = frame && frame.contentDocument;
+    text = doc && doc.body ? String(doc.body.innerText||"") : "";
+  }catch(e){
+    return { ok:false, error: String(e && e.message || e) };
+  }
+  const cap = Math.max(80, Math.min(Number(max)||4000, 16000));
+  return { ok:true, chars: text.length, text: text.slice(0, cap), truncated: text.length > cap };
+}
+function harnessDecodeRead(rec){
+  if(!rec || rec.ok !== true) return rec;
+  const mime = String(rec.mime||"");
+  const textish = /^(text\/|application\/(json|javascript|xml)|image\/svg)/i.test(mime) || /\.(html?|js|css|json|txt|csv|md|svg)$/i.test(rec.name||"");
+  let text = null;
+  if(textish && rec.dataUrl){
+    try{
+      const i = String(rec.dataUrl).indexOf(",");
+      const b64 = i>=0 ? rec.dataUrl.slice(i+1) : "";
+      text = decodeURIComponent(escape(atob(b64)));
+    }catch(e){
+      try{ text = atob(String(rec.dataUrl).split(",")[1]||""); }catch(e2){ text = null; }
+    }
+  }
+  return {
+    ok:true,
+    name: rec.name,
+    mime: rec.mime,
+    size: rec.size,
+    text: text,
+    dataUrl: (rec.dataUrl && String(rec.dataUrl).length < 120000) ? rec.dataUrl : undefined
+  };
+}
+async function harnessWriteFile(args){
+  args = args || {};
+  const name = String(args.name||"").replace(/[\/\\]+/g,"").trim();
+  if(!name) return { ok:false, error:"name required" };
+  const folder = args.folder ? String(args.folder) : (typeof currentRunStorageFolder==="function" ? currentRunStorageFolder() : "Drafts");
+  let prev = null;
+  try{ prev = microAppReadFile(name, folder); }catch(e){ prev = e && e.result ? e.result : null; }
+  if(prev && prev.ok && prev.dataUrl){
+    const snaps = window.__runHarnessSnapshots;
+    snaps.push({ name, folder, dataUrl: prev.dataUrl, mime: prev.mime, at: Date.now() });
+    if(snaps.length > 8) snaps.shift();
+  }
+  const content = args.content == null ? "" : args.content;
+  const mime = args.mime || (typeof content === "string" ? "text/plain;charset=utf-8" : "application/octet-stream");
+  let blob;
+  if(typeof Blob !== "undefined" && content instanceof Blob) blob = content;
+  else if(typeof content === "string" && content.indexOf("data:")===0){
+    blob = (typeof dataUrlToBlobLocal==="function") ? dataUrlToBlobLocal(content) : new Blob([content], {type:mime});
+  }else{
+    blob = new Blob([String(content)], { type: mime });
+  }
+  const saved = await triggerDownload(blob, name, folder);
+  return { ok: !!(saved && saved.ok), via: saved && saved.via, path: saved && saved.path, folder, name, snapped: !!(prev && prev.ok) };
+}
+async function harnessRollback(args){
+  args = args || {};
+  const snaps = window.__runHarnessSnapshots || [];
+  if(!snaps.length) return { ok:false, error:"no snapshot" };
+  let idx = snaps.length - 1;
+  if(args.name){
+    const want = String(args.name);
+    idx = -1;
+    for(let i=snaps.length-1;i>=0;i--){ if(snaps[i].name === want){ idx=i; break; } }
+    if(idx < 0) return { ok:false, error:"no snapshot for "+want };
+  }
+  const snap = snaps.splice(idx, 1)[0];
+  const blob = (typeof dataUrlToBlobLocal==="function") ? dataUrlToBlobLocal(snap.dataUrl) : null;
+  if(!blob) return { ok:false, error:"snapshot decode failed" };
+  const saved = await triggerDownload(blob, snap.name, snap.folder);
+  return { ok: !!(saved && saved.ok), restored: snap.name, folder: snap.folder, via: saved && saved.via };
+}
+function harnessHtmlFromChat(){
+  const chat = (typeof currentChat==="function") ? currentChat() : null;
+  if(typeof extractLatestHtml==="function"){
+    const fromAsst = extractLatestHtml(chat);
+    if(fromAsst) return fromAsst;
+  }
+  if(!chat || !chat.messages) return "";
+  for(let i = chat.messages.length - 1; i >= 0; i--){
+    const m = chat.messages[i];
+    const text = String(m && m.content || "");
+    const fence = /```(?:html|HTML)\s*\n([\s\S]*?)```/g;
+    let last = null, match;
+    while((match = fence.exec(text)) !== null) last = match[1];
+    if(last && last.trim()) return last.trim();
+    if(/<!DOCTYPE\s+html|<html[\s>]/i.test(text)){
+      const start = text.search(/<!DOCTYPE\s+html|<html[\s>]/i);
+      if(start >= 0) return text.slice(start).trim();
+    }
+  }
+  return "";
+}
+function loadRunSrcdoc(html, opts){
+  opts = opts || {};
+  const frame = document.getElementById("runFrame");
+  if(!frame) return Promise.resolve({ ok:false, error:"runFrame missing" });
+  const doc = (typeof normalizeRunHtml==="function") ? normalizeRunHtml(html) : String(html||"");
+  if(!doc.trim()) return Promise.resolve({ ok:false, error:"no HTML to preview" });
+  currentRunHtml = doc;
+  if(!currentRunName) currentRunName = "Harness preview";
+  const title = document.getElementById("runTitle");
+  if(title) title.textContent = currentRunName;
+  return new Promise((resolve)=>{
+    let settled = false;
+    const finish = (loaded)=>{
+      if(settled) return;
+      settled = true;
+      frame.onload = null;
+      resolve({ ok:true, loaded: !!loaded, chars: doc.length, name: currentRunName });
+    };
+    frame.onload = ()=> setTimeout(()=>finish(true), 80);
+    try{ frame.srcdoc = doc; }
+    catch(e){ finish(false); return; }
+    if(opts.reveal && typeof revealRunSession === "function") revealRunSession();
+    setTimeout(()=>finish(false), 2000);
+  });
+}
+function revealRunSession(){
+  if(typeof appMode !== "undefined") appMode = "code";
+  if(typeof codeSubMode !== "undefined") codeSubMode = "run";
+  if(typeof applyModeUI === "function") applyModeUI();
+  const title = document.getElementById("runTitle");
+  if(title) title.textContent = currentRunName || "Harness preview";
+  if(typeof setRunRotated === "function") setRunRotated(false);
+  if(typeof requestAnimationFrame === "function") requestAnimationFrame(layoutRunRotation);
+}
+async function harnessRunPreview(args){
+  args = args || {};
+  let html = "";
+  if(args.show === false || args.show === "false"){ /* keep chat */ }
+  const stayOnChat = args.show === false || args.show === "false";
+  if(args.html != null && String(args.html).trim()) html = String(args.html);
+  else if(typeof args === "string" && args.trim()) html = args;
+  if(!html) html = harnessHtmlFromChat();
+  if(!html && typeof currentRunHtml === "string") html = currentRunHtml;
+  if(!html) return { ok:false, error:"no HTML to preview" };
+  try{
+    // srcdoc first, then reveal. enterRunSession does the opposite and
+    // flashes the empty #111 stage. Do not call it here.
+    const r = await loadRunSrcdoc(html, { reveal: !stayOnChat });
+    return Object.assign({ shown: !stayOnChat }, r || {});
+  }catch(e){
+    return { ok:false, error: String(e && e.message || e) };
+  }
+}
+
+const harnessTools = {
+  listFiles: async (args)=>{
+    args = args || {};
+    const folder = args.folder || args.path || "";
+    try{
+      const arr = microAppListFiles(folder || undefined);
+      return { ok:true, folder: folder || null, entries: arr };
+    }catch(e){ return { ok:false, error: String(e && e.message || e) }; }
+  },
+  readFile: async (args)=>{
+    args = args || {};
+    const name = args.name || args.path;
+    if(!name) return { ok:false, error:"name required" };
+    try{ return harnessDecodeRead(microAppReadFile(String(name), args.folder)); }
+    catch(e){ return (e && e.result) ? { ok:false, error: e.result.error || e.message, name: String(name) } : { ok:false, error: String(e && e.message || e) }; }
+  },
+  writeFile: async (args)=> harnessWriteFile(args),
+  runPreview: async (args)=> harnessRunPreview(args),
+  consoleTail: async (args)=> ({ ok:true, lines: harnessConsoleTail(args && args.n) }),
+  domText: async (args)=> harnessDomText(args && args.max),
+  rollback: async (args)=> harnessRollback(args)
+};
+
+async function executeRunCode(rawArgs){
+  let obj = {};
+  try{ obj = typeof rawArgs === "string" ? JSON.parse(rawArgs || "{}") : (rawArgs || {}); }
+  catch{ obj = { code: String(rawArgs||"") }; }
+  const code = String(obj.code == null ? "" : obj.code);
+  const description = String(obj.description || "");
+  if(!code.trim()) return JSON.stringify({ ok:false, error:"empty code", description });
+  const sig = code.replace(/\s+/g, " ").slice(0, 400);
+  window.__runCodeSeen.push(sig);
+  if(window.__runCodeSeen.length > 8) window.__runCodeSeen.shift();
+  const same = window.__runCodeSeen.filter(x => x === sig).length;
+  const logs = [];
+  const tools = {};
+  for(const k of Object.keys(harnessTools)){
+    tools[k] = async (args)=>{
+      const r = await harnessTools[k](args||{});
+      logs.push(k);
+      return r;
+    };
+  }
+  let value = null, error = null;
+  try{
+    const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+    const fn = new AsyncFunction("tools", "\"use strict\";\n" + code);
+    const timed = new Promise((_, rej)=> setTimeout(()=>rej(new Error("run_code timeout 8s")), 8000));
+    value = await Promise.race([fn(tools), timed]);
+  }catch(e){
+    error = String(e && e.message ? e.message : e);
+  }
+  let out;
+  try{ out = value === undefined ? null : JSON.parse(JSON.stringify(value)); }
+  catch{ out = String(value).slice(0, 4000); }
+  const payload = {
+    ok: !error,
+    description,
+    toolsCalled: logs,
+    value: out,
+    error,
+    console: harnessConsoleTail(20),
+    hint: same >= 3 ? "identical run_code body repeated — change approach or stop" : undefined
+  };
+  let text = JSON.stringify(payload);
+  if(text.length > 12000) text = text.slice(0, 12000) + "…(truncated)";
+  return text;
+}
 
 
 /* Memory only ever holds TEXT — attachments (images/files) are intentionally never
@@ -4809,6 +5123,12 @@ async function sendMessage(){
   chat.messages.push(userMsg);
   pendingAttachments = []; renderAttachStrip();
   ta.value = ""; autoresize(ta);
+  if(typeof codeHarnessMode === "function" && codeHarnessMode() === "auto" && typeof normalizeChatMode === "function" && normalizeChatMode(chat.mode) === "code"){
+    const want = codeHarnessOn(chat, text);
+    if(chat.cachePin && chat.cachePin.codeHarness !== want && typeof bumpCacheEpoch === "function"){
+      bumpCacheEpoch(chat);
+    }
+  }
 
   // auto title
   const defaultTitleZh = "新对话";
@@ -5427,6 +5747,7 @@ function applyModeUI(){
   const newSc = document.getElementById("newScenarioBtn");
   if(newSc) newSc.style.display = "none";
   updateComposerPlaceholder();
+  if(typeof updateSearchToggle === "function") updateSearchToggle();
 }
 function updateNewChatBtnLabel(){
   const btn = document.getElementById("newChatBtn");
@@ -5479,7 +5800,7 @@ function injectMicroAppPlatform(html){
     'function anchorDownload(blob,name){var url=URL.createObjectURL(blob),a=document.createElement("a");' +
     'a.href=url;a.download=name;a.rel="noopener";a.style.display="none";document.body.appendChild(a);a.click();' +
     'setTimeout(function(){try{a.remove();URL.revokeObjectURL(url);}catch(e){}},60000);}' +
-    'window.MicroApp={__platform:true,appName:appName,stamp:stamp,sanitizeFilename:sanitize,' +
+    'try{if(!window.__maConsoleHooked){window.__maConsoleHooked=1;var _c=console,_lv=["log","info","warn","error"];function _fwd(lv,a){try{if(parent&&typeof parent.harnessPushConsole==="function")parent.harnessPushConsole(lv,Array.prototype.slice.call(a));}catch(e){}}if(_c){_lv.forEach(function(lv){var o=_c[lv];_c[lv]=function(){_fwd(lv,arguments);if(o)try{o.apply(_c,arguments);}catch(e){}};});}window.addEventListener("error",function(ev){_fwd("error",[ev.message||"error",ev.filename||"",ev.lineno||""]);});window.addEventListener("unhandledrejection",function(ev){_fwd("error",["unhandledrejection",ev.reason]);});}}catch(e){}window.MicroApp={__platform:true,appName:appName,stamp:stamp,sanitizeFilename:sanitize,' +
     'ai:{models:function(){try{if(parent&&typeof parent.microAppAiModels==="function")return parent.microAppAiModels(); }catch(e){}return[];},' +
     'complete:function(o){try{if(!parent||typeof parent.microAppAiComplete!=="function")return Promise.reject(new Error("MicroApp.ai: run inside Chatbot Code"));return Promise.resolve(parent.microAppAiComplete(o||{}));}catch(e){return Promise.reject(e);}}},' +
     'listFiles:function(){try{if(!parent||typeof parent.microAppListFiles!=="function")return Promise.reject(new Error("MicroApp.listFiles: run inside Chatbot Code"));return Promise.resolve(parent.microAppListFiles(appName));}catch(e){return Promise.reject(e);}},' +
@@ -5927,6 +6248,10 @@ async function runKimiFormulaSearch(cfg, rawArgs){
   return text;
 }
 async function resolveToolResult(kind, name, rawArgs, cfg){
+  if(name === "run_code" || kind === "harness"){
+    try{ return await executeRunCode(rawArgs); }
+    catch(e){ return "Error: code run failed: " + (e && e.message ? e.message : e); }
+  }
   if(name === "$web_search" || kind === "kimi"){
     return typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {});
   }
@@ -5973,6 +6298,7 @@ function ensureCachePin(chat){
     think,
     effort: ef,
     webSearch: !!state.general.webSearch,
+    codeHarness: typeof codeHarnessOn === "function" ? !!codeHarnessOn(chat) : !!state.general.codeHarness,
     at: Date.now()
   };
   return chat.cachePin;
@@ -6269,8 +6595,10 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
       core.temperature = 0.6;
     }
   }
-  const search = pickSearchTools(cfg);
-  if(search) optional.tools = search.tools;
+  const harnessPack = (typeof pickCodeHarnessTools === "function") ? pickCodeHarnessTools(cfg, chat) : null;
+  const search = harnessPack ? null : pickSearchTools(cfg);
+  if(harnessPack) optional.tools = harnessPack.tools;
+  else if(search) optional.tools = search.tools;
   // llama.cpp's slot/prompt-cache reuse can get confused by multimodal chunks
   // whose token positions are not strictly one-token-per-position. Avoid the
   // LCP reuse path for local OpenAI-compatible image requests.
@@ -6324,7 +6652,7 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     });
     messages.push(assistantMsg);
     for(const tc of assistantMsg.tool_calls){
-      const result = await resolveToolResult(search && search.kind, tc.function.name, tc.function.arguments, cfg);
+      const result = await resolveToolResult((harnessPack && harnessPack.kind) || (search && search.kind), tc.function.name, tc.function.arguments, cfg);
       const toolMsg = {
         role:"tool",
         tool_call_id: tc.id,
@@ -6777,6 +7105,10 @@ function openSettings(){
   document.getElementById("cfg_think_mode").value = thinkMode();
   document.getElementById("cfg_reasoning_effort").value = state.general.reasoningEffort || "";
   document.getElementById("cfg_web_search").checked = !!state.general.webSearch;
+  const hm = document.getElementById("cfg_harness_mode");
+  if(hm) hm.value = codeHarnessMode();
+  const sd = document.getElementById("cfg_stream_debug");
+  if(sd) sd.checked = !!state.general.streamDebug;
   document.getElementById("cfg_tavily_key").value = state.general.tavilyKey || "";
   document.getElementById("cfg_num_ctx").value = state.general.numCtx ?? "";
   document.getElementById("cfg_top_p").value = state.general.topP ?? "";
@@ -6842,6 +7174,13 @@ function saveSettings(){
   state.general.thinkMode = document.getElementById("cfg_think_mode").value || "auto";
   state.general.reasoningEffort = document.getElementById("cfg_reasoning_effort").value || "";
   state.general.webSearch = document.getElementById("cfg_web_search").checked;
+  const hmSave = document.getElementById("cfg_harness_mode");
+  if(hmSave) state.general.codeHarnessMode = hmSave.value === "manual" ? "manual" : "auto";
+  const sdSave = document.getElementById("cfg_stream_debug");
+  if(sdSave){
+    state.general.streamDebug = !!sdSave.checked;
+    if(!state.general.streamDebug && typeof hideStreamDebugHud === "function") hideStreamDebugHud();
+  }
   state.general.tavilyKey = document.getElementById("cfg_tavily_key").value.trim();
   state.general.numCtx = cfgStr("cfg_num_ctx");
   state.general.topP = cfgStr("cfg_top_p");
@@ -6889,11 +7228,44 @@ function updateThinkingToggle(){
   if(!el) return;
   el.classList.toggle("on", !!state.general.showThinking);
 }
+function hasWouldYouKindly(text){
+  return /would\s+you\s+kindly/i.test(String(text||""));
+}
+function codeHarnessMode(){
+  const m = state.general && state.general.codeHarnessMode;
+  return m === "manual" ? "manual" : "auto";
+}
+function codeHarnessOn(chat, outgoingText){
+  if(codeHarnessMode() === "manual") return !!(state.general && state.general.codeHarness);
+  const live = ((document.getElementById("input")||{}).value || "");
+  const c0 = chat || ((typeof currentChat === "function") ? currentChat() : null);
+  const lastUser = c0 && (c0.messages||[]).slice().reverse().find(m => m && m.role === "user");
+  const box = outgoingText != null ? outgoingText : (live.trim() ? live : ((lastUser && lastUser.content) || ""));
+  if(hasWouldYouKindly(box)) return false;
+  const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+  if(!c || (typeof normalizeChatMode === "function" ? normalizeChatMode(c.mode) : c.mode) !== "code") return false;
+  const n = (c.messages||[]).filter(m => m && m.role === "user").length;
+  return n >= 2;
+}
 function updateSearchToggle(){
   const el = document.getElementById("webSearchBtn");
   if(!el) return;
-  el.classList.toggle("on", !!state.general.webSearch);
-  el.title = state.general.webSearch ? t("search.toggle.on") : t("search.toggle.off");
+  const inCode = (typeof appMode !== "undefined" && appMode === "code");
+  if(inCode){
+    const on = codeHarnessOn();
+    el.textContent = "⚙";
+    el.classList.toggle("on", on);
+    const auto = codeHarnessMode() === "auto";
+    el.title = auto ? (t("harness.mode.auto") + (on ? " · on" : " · off")) : (on ? t("harness.toggle.on") : t("harness.toggle.off"));
+    el.setAttribute("data-i18n-title", "harness.toggle.title");
+    el.setAttribute("aria-label", t("harness.toggle.title"));
+  }else{
+    el.textContent = "🔍";
+    el.classList.toggle("on", !!state.general.webSearch);
+    el.title = state.general.webSearch ? t("search.toggle.on") : t("search.toggle.off");
+    el.setAttribute("data-i18n-title", "search.toggle.title");
+    el.setAttribute("aria-label", t("search.toggle.title"));
+  }
 }
 function updateEffortSelect(){
   const el = document.getElementById("effortSelect");
@@ -8072,6 +8444,9 @@ function init(){
   if(searchBtn) searchBtn.onclick = ()=>{ closeMobileSidebar(); openSearch(); };
   document.getElementById("searchBack")?.addEventListener("click", closeSearch);
   document.getElementById("searchOpenBtn")?.addEventListener("click", openSelectedSearchChat);
+  document.getElementById("input")?.addEventListener("input", ()=>{
+    if(typeof appMode !== "undefined" && appMode === "code" && typeof updateSearchToggle === "function") updateSearchToggle();
+  });
   document.getElementById("searchKeyword")?.addEventListener("input", ()=>{
     clearTimeout(searchTimer);
     searchTimer = setTimeout(runSearchNow, 180);
@@ -8277,7 +8652,23 @@ async function handoffPlanToCode(){
   updateEffortSelect();
   document.getElementById("webSearchBtn").onclick = (e)=>{
     e.preventDefault(); e.stopPropagation();
-    state.general.webSearch = !state.general.webSearch;
+    if(typeof appMode !== "undefined" && appMode === "code"){
+      if(codeHarnessMode() === "auto"){
+        const next = !codeHarnessOn();
+        state.general.codeHarnessMode = "manual";
+        state.general.codeHarness = next;
+      }else{
+        state.general.codeHarness = !state.general.codeHarness;
+      }
+      const liveChat = (typeof currentChat === "function") ? currentChat() : null;
+      if(liveChat && typeof bumpCacheEpoch === "function"){
+        bumpCacheEpoch(liveChat);
+        liveChat.cachePin = null;
+        flashStatus(state.general.codeHarness ? t("harness.toggle.on") : t("harness.toggle.off"), 1800);
+      }
+    }else{
+      state.general.webSearch = !state.general.webSearch;
+    }
     saveState(); updateSearchToggle();
   };
   document.getElementById("effortSelect").onchange = ()=>{
