@@ -55,7 +55,7 @@ class HtmlShellBridge(private val context: Context) {
             val path = result.privateFile.absolutePath
             val publicPath = result.publicPath
             Log.i(TAG, "saved folder=${result.folder} path=$path public=$publicPath (${bytes.size} bytes)")
-            postToast("Saved: ${publicPath ?: path}")
+            // postToast("Saved: ${publicPath ?: path}") // silenced
             val json = JSONObject()
                 .put("ok", true)
                 .put("path", path)

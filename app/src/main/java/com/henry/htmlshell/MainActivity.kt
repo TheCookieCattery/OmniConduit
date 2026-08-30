@@ -304,12 +304,12 @@ class MainActivity : ComponentActivity() {
         try {
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
             dm.enqueue(request)
-            toast("Download started: $fileName")
+            // toast silenced: "Download started: $fileName"
         } catch (e: Exception) {
             try {
                 request.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, fileName)
                 dm.enqueue(request)
-                toast("Download started (app folder): $fileName")
+                // toast silenced: "Download started (app folder): $fileName"
             } catch (e2: Exception) {
                 toast("Download failed: ${e2.message}")
             }
@@ -336,7 +336,7 @@ class MainActivity : ComponentActivity() {
             val result = HtmlShellSaver.save(
                 this, bytes, HtmlShellSaver.fallbackName(mime), mime
             )
-            toast("Saved: ${result.publicPath ?: result.privateFile.absolutePath}")
+            // toast silenced: "Saved: ${result.publicPath ?: result.privateFile.absolutePath}"
         } catch (e: Exception) {
             toast("Download failed: ${e.message}")
         }
@@ -389,7 +389,7 @@ class MainActivity : ComponentActivity() {
                         val result = HtmlShellSaver.save(
                             this, bytes, name, mimeType ?: "application/octet-stream"
                         )
-                        toast("Saved: ${result.publicPath ?: result.privateFile.absolutePath}")
+                        // toast silenced: "Saved: ${result.publicPath ?: result.privateFile.absolutePath}"
                     }
                 }
             } catch (e: Exception) {
@@ -411,7 +411,7 @@ class MainActivity : ComponentActivity() {
             val result = HtmlShellSaver.save(
                 this, bytes, fileName, mimeType ?: "application/octet-stream"
             )
-            toast("Saved: ${result.publicPath ?: result.privateFile.absolutePath}")
+            // toast silenced: "Saved: ${result.publicPath ?: result.privateFile.absolutePath}"
         } catch (e: Exception) {
             toast("Download failed: ${e.message}")
         }
