@@ -454,6 +454,32 @@ html[data-theme="dark"] .scroll-bottom-btn{box-shadow:0 2px 12px rgba(0,0,0,.4)}
 /* ------- Notepad (full-screen overlay) ------- */
 .notepad-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;animation:npSlideIn .22s ease}
 .notepad-overlay.hide{display:none}
+/* ------- Search overlay (mode-locked keyword search) ------- */
+.search-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+.search-overlay.hide{display:none}
+.search-top{flex:0 0 18%;min-height:118px;display:flex;flex-direction:column;gap:6px;padding:6px 14px 8px;border-bottom:1px solid var(--border)}
+.search-top-row{display:flex;align-items:center;gap:8px}
+.search-top input{flex:1;min-width:0;font-size:16px}
+.search-top #searchKeyword{flex:1 1 auto;min-width:8em;max-width:none}
+.search-top #searchOpenBtn{flex:none;margin-left:auto;white-space:nowrap}
+.search-top #searchIntentGo{flex:none;white-space:nowrap}
+.search-top input:disabled{opacity:.55}
+.search-mode{font-size:11px;color:var(--fg-2);font-weight:600;letter-spacing:.02em;white-space:nowrap}
+.search-list{flex:0 0 27%;overflow-y:auto;padding:6px 10px;border-bottom:1px solid var(--border)}
+.search-item{padding:8px 10px;border-radius:8px;cursor:pointer;display:flex;flex-direction:column;gap:2px}
+.search-item:hover{background:var(--bg-3)}
+.search-item.active{background:var(--bg-3);outline:1px solid var(--accent)}
+.search-item.dim{opacity:.38}
+.search-item .sm .score{color:var(--accent)}
+.search-item .st{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search-item .sm{font-size:11px;color:var(--fg-2)}
+.search-stats{flex:0 0 10%;min-height:40px;display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid var(--border);font-size:13px;color:var(--fg-2);flex-wrap:wrap}
+.search-preview{flex:1 1 45%;overflow-y:auto;padding:10px 16px 20px}
+.search-hit{margin:0 0 14px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--border);border-radius:10px;font-size:13.5px;line-height:1.55}
+.search-hit .sh-meta{font-size:11px;color:var(--fg-2);margin-bottom:6px}
+.search-hit mark{background:color-mix(in srgb,var(--accent) 28%,transparent);color:inherit;padding:0 2px;border-radius:3px}
+.search-empty{color:var(--fg-2);font-size:13px;padding:20px 8px;text-align:center}
+
 @keyframes npSlideIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .notepad-topbar{display:flex;align-items:center;gap:14px;padding:12px 20px;padding-top:max(12px,env(safe-area-inset-top));border-bottom:1px solid var(--border);flex-shrink:0}
 .notepad-back{display:inline-flex;align-items:center;gap:4px;padding:6px 12px 6px 8px;border-radius:8px;color:var(--fg-2);font-size:13px;cursor:pointer;flex-shrink:0}
@@ -703,7 +729,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-header">
       <span class="logo">💬 Chatbot Code</span>
-      <button class="icon-btn pwa-only" id="reloadBtn" data-i18n-title="reload.title" title="Reload app">↻</button>
+      <button class="icon-btn" id="searchBtn" data-i18n-title="search.chats.title" title="Search chats">🔍</button>
       <button class="icon-btn lang-btn" id="langBtn" data-i18n-title="lang.switch.title" title="Language / 语言">EN</button>
       <button class="icon-btn" id="themeBtn" data-i18n-title="theme.toggle.title" title="Toggle theme">🌓</button>
     </div>
@@ -958,6 +984,21 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <select id="cfg_title_model"></select>
           <span class="hint" data-i18n="general.titleModel.hint">Used only to name chats after the first message. Empty / "Same as chat" uses the model you sent with. e.g. deepseek-v4-flash).</span>
         </div>
+        <div class="row-2">
+          <div class="form-row"><label data-i18n="general.searchModel.label">Search intent model</label>
+            <select id="cfg_search_model"></select>
+            <span class="hint" data-i18n="general.searchModel.hint">One-shot rerank of keyword hits. Prefer DeepSeek Flash.</span>
+          </div>
+          <div class="form-row"><label data-i18n="general.searchEffort.label">Search intent thinking</label>
+            <select id="cfg_search_effort">
+              <option value="off">off</option>
+              <option value="low" selected>low</option>
+              <option value="high">high</option>
+              <option value="max">max</option>
+            </select>
+            <span class="hint" data-i18n="general.searchEffort.hint">Low is enough. Off is cheapest.</span>
+          </div>
+        </div>
         <div class="form-row"><label data-i18n="general.titlePromptChat.label">Naming prompt · Chat &amp; Plan</label>
           <textarea id="cfg_title_prompt_chat" rows="5"></textarea>
           <span class="hint" data-i18n="general.titlePromptChat.hint">System prompt for titles in General and Plan. First user message only.</span>
@@ -1156,6 +1197,31 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 </div>
 
 <!-- Notepad — full-screen overlay, fully independent of the chat -->
+
+<div class="search-overlay hide" id="searchOverlay">
+  <div class="search-top">
+    <div class="search-top-row">
+      <button type="button" class="notepad-back" id="searchBack" title="Back">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        <span data-i18n="search.back">Back</span>
+      </button>
+      <span class="search-mode" id="searchModeLabel">Search</span>
+    </div>
+    <div class="search-top-row">
+      <input type="search" id="searchKeyword" autocomplete="off" autocapitalize="none" placeholder="Keyword in this mode…" />
+      <button type="button" class="btn ghost" id="searchOpenBtn" disabled>Open chat</button>
+    </div>
+    <div class="search-top-row">
+      <input type="text" id="searchIntent" autocomplete="off" placeholder="Intent: what you actually meant…" />
+      <button type="button" class="btn ghost" id="searchIntentGo">Analyze</button>
+    </div>
+  </div>
+  <div class="search-list" id="searchList"><div class="search-empty" id="searchListEmpty">Type a keyword.</div></div>
+  <div class="search-stats" id="searchStats">
+    <span id="searchStatsText">—</span>
+  </div>
+  <div class="search-preview" id="searchPreview"><div class="search-empty">Select a title.</div></div>
+</div>
 <div class="notepad-overlay hide" id="notepadOverlay">
   <div class="notepad-topbar">
     <button type="button" class="notepad-back" id="notepadBack" data-i18n-title="notepad.back.title" title="Back">
@@ -1270,6 +1336,8 @@ const DEFAULT_STATE = {
     titleModel:"",
     titlePromptChat:"",
     titlePromptCode:"",
+    searchModel:"",
+    searchEffort:"low",
     userName:"",
     aiName:"AI",
     scenarioAutoCompress:true,
@@ -1293,6 +1361,16 @@ const I18N = {
     "lang.switch.title":"Language / 语言",
     "theme.toggle.title":"Toggle theme",
     "reload.title":"Reload app",
+    "search.chats.title":"Search chats",
+    "search.back":"Back",
+    "search.placeholder":"Keyword in this mode…",
+    "search.intent.placeholder":"Intent search (later)",
+    "search.empty":"Type a keyword.",
+    "search.none":"No chats in this mode match.",
+    "search.select":"Select a title.",
+    "search.open":"Open chat",
+    "search.hits":"{0} hits",
+
     "reload.confirm":"Reload now? You have unsent input — copy it first if you need it.",
     "reload.pull":"Pull to refresh",
     "reload.release":"Release to refresh",
@@ -1510,6 +1588,15 @@ const I18N = {
     "general.titleModel.label":"Title model (session names)",
     "general.titleModel.hint":"Used only to name chats after the first message. Prefer a cheap fast model; leave as Same as chat to reuse the send model.",
     "general.titleModel.same":"Same as chat model",
+    "general.searchModel.label":"Search intent model",
+    "general.searchModel.hint":"Used only by Search → Analyze. Prefer a cheap Flash model. Empty = title model, then current chat model.",
+    "general.searchModel.same":"Same as title / chat model",
+    "general.searchEffort.label":"Search intent thinking",
+    "general.searchEffort.hint":"low is the default. off skips thinking tokens.",
+    "search.intent.placeholder":"Intent: what you actually meant…",
+    "search.analyze":"Analyze",
+    "search.analyzing":"Analyzing…",
+
     "general.system.label":"System prompt (default)",
     "general.planSystem.label":"Plan mode · system prompt",
     "general.planSystem.hint":"Used for every message in Plan mode (requirements, clarifying questions). Scenario chats still use their own scenario instructions.",
@@ -1653,6 +1740,16 @@ const I18N = {
     "lang.switch.title":"Language / 语言",
     "theme.toggle.title":"切换主题",
     "reload.title":"重新加载应用",
+    "search.chats.title":"搜索对话",
+    "search.back":"返回",
+    "search.placeholder":"在当前模式中搜索关键词…",
+    "search.intent.placeholder":"意图搜索（稍后）",
+    "search.empty":"输入关键词。",
+    "search.none":"当前模式没有匹配的对话。",
+    "search.select":"点选一个标题。",
+    "search.open":"打开对话",
+    "search.hits":"{0} 处命中",
+
     "reload.confirm":"现在刷新？输入框里还有未发送内容 —— 需要的话先复制走。",
     "reload.pull":"下拉刷新",
     "reload.release":"松开刷新",
@@ -1870,6 +1967,15 @@ const I18N = {
     "general.titleModel.label":"标题模型（会话命名）",
     "general.titleModel.hint":"仅用于首条消息后自动命名会话。建议选便宜快速的模型；留空/「与对话相同」则用本次发送的模型。",
     "general.titleModel.same":"与对话模型相同",
+    "general.searchModel.label":"搜索意图模型",
+    "general.searchModel.hint":"仅用于搜索页 Analyze。建议 DeepSeek Flash。留空则用标题模型/当前对话模型。",
+    "general.searchModel.same":"与标题/对话模型相同",
+    "general.searchEffort.label":"搜索意图思考强度",
+    "general.searchEffort.hint":"默认 low。off 最省。",
+    "search.intent.placeholder":"意图：你实际想找什么…",
+    "search.analyze":"分析",
+    "search.analyzing":"分析中…",
+
     "general.system.label":"系统提示词（默认）",
     "general.planSystem.label":"规划模式 · 系统提示词",
     "general.planSystem.hint":"规划模式每条消息都会带上。用于澄清需求、追问功能与约束。场景对话仍用各自的场景说明。",
@@ -3839,22 +3945,25 @@ function titleUnitLength(text){
 }
 
 function populateTitleModelSelect(){
-  const sel = document.getElementById("cfg_title_model");
-  if(!sel) return;
-  const models = getAllModels();
-  const cur = state.general.titleModel || "";
-  sel.innerHTML = "";
-  const o0 = document.createElement("option");
-  o0.value = "";
-  o0.textContent = t("general.titleModel.same") || "Same as chat model";
-  sel.appendChild(o0);
-  for(const m of models){
-    const o = document.createElement("option");
-    o.value = m.id; o.textContent = m.label;
-    sel.appendChild(o);
-  }
-  if(cur && models.some(m => m.id === cur)) sel.value = cur;
-  else sel.value = "";
+  const fill = (selId, cur, emptyLabel)=>{
+    const sel = document.getElementById(selId);
+    if(!sel) return;
+    const models = getAllModels();
+    sel.innerHTML = "";
+    const o0 = document.createElement("option");
+    o0.value = "";
+    o0.textContent = emptyLabel;
+    sel.appendChild(o0);
+    for(const m of models){
+      const o = document.createElement("option");
+      o.value = m.id; o.textContent = m.label;
+      sel.appendChild(o);
+    }
+    if(cur && models.some(m => m.id === cur)) sel.value = cur;
+    else sel.value = "";
+  };
+  fill("cfg_title_model", state.general.titleModel || "", t("general.titleModel.same") || "Same as chat model");
+  fill("cfg_search_model", state.general.searchModel || "", t("general.searchModel.same") || "Same as title / chat model");
 }
 
 /* After the first user turn, ask title model (or chat model) for a short session name.
@@ -4355,24 +4464,14 @@ function deriveAvatarText(name){
 /* 消息时间：相对易读格式 + hover 完整时间 */
 function _pad2(n){ return String(n).padStart(2,"0"); }
 function _clock(d){ return _pad2(d.getHours())+":"+_pad2(d.getMinutes()); }
-function fmtMsgTime(ts){
+function fmtMsgDateTime(ts){
   if(!ts) return "";
-  const now = Date.now(), d = new Date(ts), diff = now - ts;
-  if(diff < 0) return _clock(d);
-  if(diff < 60000) return t("time.justNow");
-  if(diff < 3600000) return t("time.minAgo", Math.floor(diff/60000));
-  if(diff < 6*3600000) return t("time.hourAgo", Math.floor(diff/3600000));
-  const startOf = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const dayDiff = Math.round((startOf(new Date()) - startOf(d)) / 86400000);
-  if(dayDiff <= 0) return _clock(d);
-  if(dayDiff === 1) return t("time.yesterday", _clock(d));
-  if(d.getFullYear() === new Date().getFullYear()) return _pad2(d.getMonth()+1)+"-"+_pad2(d.getDate())+" "+_clock(d);
-  return d.getFullYear()+"-"+_pad2(d.getMonth()+1)+"-"+_pad2(d.getDate())+" "+_clock(d);
+  const d = new Date(ts);
+  if(isNaN(d.getTime())) return "";
+  return _pad2(d.getDate())+"-"+_pad2(d.getMonth()+1)+"-"+d.getFullYear()+" "+_clock(d);
 }
-function fmtMsgTimeFull(ts){
-  if(!ts) return "";
-  try{ return new Date(ts).toLocaleString(curLang()==="en"?"en-US":"zh-CN"); }catch{ return ""; }
-}
+function fmtMsgTime(ts){ return fmtMsgDateTime(ts); }
+function fmtMsgTimeFull(ts){ return fmtMsgDateTime(ts); }
 
 /* 消息操作图标（单色线性，风格与侧栏统一） */
 const MSG_ICON = {
@@ -4907,6 +5006,8 @@ async function streamResponse(chat, aiMsg, modelId){
   const onActive = ()=> state.activeChatId === chatId;
   const ctrl = new AbortController();
   streamStart(chatId, ctrl, t("status.connecting"));
+  if(!aiMsg.startedAt) aiMsg.startedAt = Date.now();
+  if(!aiMsg.time) aiMsg.time = aiMsg.startedAt;
 
   let reasoningStart = 0;
   let inReasoning = false;
@@ -5144,6 +5245,13 @@ async function streamResponse(chat, aiMsg, modelId){
     break;
   }
   if(inReasoning){ aiMsg.reasoningMs = Date.now() - reasoningStart; }
+  aiMsg.endedAt = Date.now();
+  const startAt = aiMsg.startedAt || aiMsg.time || aiMsg.endedAt;
+  aiMsg.genMs = Math.max(0, aiMsg.endedAt - startAt);
+  {
+    const idxDone = chat.messages ? chat.messages.indexOf(aiMsg) : -1;
+    aiMsg.meta = usageMetaFor(chat, aiMsg, idxDone >= 0 ? idxDone : undefined);
+  }
   // 只有思考、没有正文：明确说明，而不是留个空气泡或误报"空响应"。
   if(!aiMsg.content.trim() && aiMsg.reasoning.trim()) aiMsg.content = t("msg.thinkingOnly");
   // 最终渲染：仅当此会话在前台时更新 DOM；否则数据已存入 aiMsg，
@@ -6057,9 +6165,16 @@ function sessionCostUsd(chat, uptoIdx){
   return any ? sum : null;
 }
 function usageMetaFor(chat, msg, msgIdx){
-  if(!msg || !msg.usage) return msg && msg.meta || "";
-  const sess = sessionCostUsd(chat, msgIdx);
-  return formatUsageMeta(msg.usage, sess != null ? fmtUsd(sess) : "");
+  if(!msg) return "";
+  const extras = [];
+  if(msg.usage){
+    const sess = sessionCostUsd(chat, msgIdx);
+    if(sess != null) extras.push(fmtUsd(sess));
+  }
+  const ms = Number(msg.genMs);
+  if(Number.isFinite(ms) && ms >= 0) extras.push(Math.round(ms/1000) + "s");
+  if(!msg.usage && !extras.length) return msg.meta || "";
+  return formatUsageMeta(msg.usage, extras.join(" · "));
 }
 function appendLiveStampToLatestUser(messages, stamp){
   for(let i = messages.length - 1; i >= 0; i--){
@@ -6647,6 +6762,7 @@ function openSettings(){
   document.getElementById("cfg_ollama_protocol").value = c.ollama.protocol || "auto";
   const cfgGen = document.getElementById("cfg_general_system"); if(cfgGen) cfgGen.value = state.general.generalSystemPrompt || state.general.systemPrompt || "";
   populateTitleModelSelect();
+  const sef = document.getElementById("cfg_search_effort"); if(sef) sef.value = state.general.searchEffort || "low";
   const _tpc = document.getElementById("cfg_title_prompt_chat");
   const _tpk = document.getElementById("cfg_title_prompt_code");
   if(_tpc) _tpc.value = state.general.titlePromptChat || defaultTitlePromptChat();
@@ -6739,6 +6855,10 @@ function saveSettings(){
   state.general.scenarioMemoryMaxChars = Math.max(200, Number(document.getElementById("cfg_scenario_memory_max_chars").value)||800);
   const titleSel = document.getElementById("cfg_title_model");
   if(titleSel) state.general.titleModel = titleSel.value || "";
+  const searchSel = document.getElementById("cfg_search_model");
+  if(searchSel) state.general.searchModel = searchSel.value || "";
+  const seSave = document.getElementById("cfg_search_effort");
+  if(seSave) state.general.searchEffort = seSave.value || "low";
   state.general.showThinking = document.getElementById("cfg_show_thinking").checked;
   state.general.userName = document.getElementById("cfg_user_name").value.trim() || t("userName.default");
   state.general.aiName = document.getElementById("cfg_ai_name").value.trim() || t("aiName.default");
@@ -6949,6 +7069,405 @@ function importData(file){
     }catch(e){ alert(t("alert.importFailed")+e.message); }
   };
   r.readAsText(file);
+}
+
+
+/* ------------------------- Chat search (phase 1: keyword) ------------------------- */
+const SEARCH_CTX_CHARS = 420;
+let searchPack = null;       // hidden scaffold for later Flash: {query,mode,at,chats:[...]}
+let searchSelectedId = "";
+let searchTimer = 0;
+
+function searchModeLabel(){
+  const m = currentModeKey();
+  if(m === "code") return "Search · Code";
+  if(m === "general") return "Search · Chat";
+  return "Search · Plan";
+}
+function stripSearchCode(text){
+  let s = String(text||"");
+  s = s.replace(/```[\s\S]*?```/g, " ");
+  s = s.replace(/<!DOCTYPE\s+html[\s\S]*$/i, " ");
+  s = s.replace(/<html[\s>][\s\S]*$/i, " ");
+  return s.replace(/\s+/g, " ").trim();
+}
+function messageSearchText(m){
+  if(!m) return "";
+  const bits = [];
+  if(m.i18nKey) bits.push(t(m.i18nKey));
+  else bits.push(stripSearchCode(m.content||""));
+  for(const a of (m.attachments||[])){
+    if(a && a.name) bits.push(String(a.name));
+    if(a && a.kind === "file" && a.text) bits.push(stripSearchCode(a.text));
+  }
+  return bits.filter(Boolean).join(" ");
+}
+function parseSearchTerms(query){
+  return String(query||"").trim().split(/\s+/).filter(Boolean);
+}
+function isLatinTerm(term){
+  return /^[A-Za-z0-9_]+$/.test(term);
+}
+function wordTermRegex(term){
+  const e = String(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if(isLatinTerm(term)) return new RegExp("(?:^|[^A-Za-z0-9_])(" + e + ")(?![A-Za-z0-9_])", "gi");
+  return new RegExp("(" + e + ")", "gi");
+}
+function textHasExactTerm(text, term){
+  const re = wordTermRegex(term);
+  return re.test(String(text||""));
+}
+function collectKeywordWindows(text, terms){
+  const src = String(text||"");
+  const list = Array.isArray(terms) ? terms : parseSearchTerms(terms);
+  if(!src || !list.length) return [];
+  const out = [];
+  for(const term of list){
+    const re = wordTermRegex(term);
+    let m;
+    while((m = re.exec(src)) && out.length < 24){
+      const raw = m[1] != null ? m[1] : m[0];
+      const i = m[1] != null ? m.index + m[0].lastIndexOf(raw) : m.index;
+      const a = Math.max(0, i - SEARCH_CTX_CHARS);
+      const b = Math.min(src.length, i + raw.length + SEARCH_CTX_CHARS);
+      out.push({
+        start: i,
+        term,
+        before: src.slice(a, i),
+        match: src.slice(i, i + raw.length),
+        after: src.slice(i + raw.length, b),
+        excerpt: src.slice(a, b)
+      });
+      if(m.index === re.lastIndex) re.lastIndex++;
+    }
+  }
+  out.sort((x,y)=> x.start - y.start);
+  return out;
+}
+function highlightExcerpt(excerpt, terms){
+  const src = String(excerpt||"");
+  const list = Array.isArray(terms) ? terms : parseSearchTerms(terms);
+  if(!list.length) return escapeHtml(src);
+  const marks = [];
+  for(const term of list){
+    const re = wordTermRegex(term);
+    let m;
+    while((m = re.exec(src))){
+      const raw = m[1] != null ? m[1] : m[0];
+      const i = m[1] != null ? m.index + m[0].lastIndexOf(raw) : m.index;
+      marks.push({ a:i, b:i + raw.length });
+      if(m.index === re.lastIndex) re.lastIndex++;
+    }
+  }
+  marks.sort((x,y)=> x.a - y.a || y.b - x.b);
+  const merged = [];
+  for(const mk of marks){
+    const last = merged[merged.length-1];
+    if(last && mk.a <= last.b) last.b = Math.max(last.b, mk.b);
+    else merged.push({ a:mk.a, b:mk.b });
+  }
+  let out = "", last = 0;
+  for(const mk of merged){
+    out += escapeHtml(src.slice(last, mk.a)) + "<mark>" + escapeHtml(src.slice(mk.a, mk.b)) + "</mark>";
+    last = mk.b;
+  }
+  out += escapeHtml(src.slice(last));
+  return out;
+}
+function chatStamp(chat){
+  let ts = chat && (chat.updatedAt || chat.createdAt) || 0;
+  if(chat && chat.messages && chat.messages.length){
+    const last = chat.messages[chat.messages.length-1];
+    if(last && last.time) ts = last.time;
+  }
+  return ts ? fmtMsgDateTime(ts) : "";
+}
+function buildSearchPack(query){
+  const q = String(query||"").trim();
+  const mode = currentModeKey();
+  const pack = { query:q, mode, at:Date.now(), chats:[] };
+  const terms = parseSearchTerms(q);
+  pack.terms = terms;
+  if(!terms.length){ searchPack = pack; return pack; }
+  const chats = (state.chats||[]).filter(c => normalizeChatMode(c.mode) === mode);
+  for(const chat of chats){
+    const title = String(chat.title||"");
+    const sessionBlob = [title].concat((chat.messages||[]).map(messageSearchText)).join("\n");
+    if(!terms.every(term => textHasExactTerm(sessionBlob, term))) continue;
+    const titleHits = collectKeywordWindows(title, terms);
+    const msgHits = [];
+    (chat.messages||[]).forEach((m, idx)=>{
+      if(!m || m.role === "divider") return;
+      const plain = messageSearchText(m);
+      const wins = collectKeywordWindows(plain, terms);
+      for(const w of wins){
+        msgHits.push({
+          msgIndex: idx,
+          role: m.role,
+          time: m.time || 0,
+          term: w.term,
+          before: w.before,
+          match: w.match,
+          after: w.after,
+          excerpt: w.excerpt
+        });
+      }
+    });
+    const total = titleHits.length + msgHits.length;
+    if(!total) continue;
+    pack.chats.push({
+      chatId: chat.id,
+      title: title || t("chat.untitled"),
+      stamp: chatStamp(chat),
+      titleHit: titleHits.length > 0,
+      hitCount: total,
+      titleHits,
+      msgHits,
+      score: null,
+      related: true,
+      why: ""
+    });
+  }
+  pack.chats.sort((a,b)=> (b.hitCount - a.hitCount) || String(b.stamp).localeCompare(String(a.stamp)));
+  pack.intentSummary = "";
+  pack.intentDone = false;
+  searchPack = pack;
+  return pack;
+}
+function renderSearchList(){
+  const list = document.getElementById("searchList");
+  if(!list) return;
+  const pack = searchPack || { query:"", chats:[] };
+  list.innerHTML = "";
+  if(!pack.query){
+    list.innerHTML = `<div class="search-empty">${escapeHtml(t("search.empty")||"Type a keyword.")}</div>`;
+    return;
+  }
+  if(!pack.chats.length){
+    list.innerHTML = `<div class="search-empty">${escapeHtml(t("search.none")||"No chats in this mode match.")}</div>`;
+    return;
+  }
+  for(const row of pack.chats){
+    const el = document.createElement("div");
+    const dim = row.related === false || (row.score != null && row.score < 0.4);
+    el.className = "search-item" + (row.chatId === searchSelectedId ? " active" : "") + (dim ? " dim" : "");
+    const scoreBit = (row.score != null && Number.isFinite(row.score)) ? ` · <span class="score">${Math.round(row.score*100)}%</span>` : "";
+    el.innerHTML = `<span class="st">${escapeHtml(row.title)}</span><span class="sm">${escapeHtml(row.stamp)} · ${row.hitCount}${scoreBit}</span>`;
+    el.addEventListener("click", ()=>selectSearchChat(row.chatId));
+    list.appendChild(el);
+  }
+}
+function renderSearchStatsAndPreview(){
+  const stats = document.getElementById("searchStatsText");
+  const openBtn = document.getElementById("searchOpenBtn");
+  const preview = document.getElementById("searchPreview");
+  const row = (searchPack && searchPack.chats || []).find(c => c.chatId === searchSelectedId);
+  if(!row){
+    if(stats) stats.textContent = "—";
+    if(openBtn) openBtn.disabled = true;
+    if(preview) preview.innerHTML = `<div class="search-empty">${escapeHtml(t("search.select")||"Select a title.")}</div>`;
+    return;
+  }
+  const summary = (searchPack && searchPack.intentSummary) ? String(searchPack.intentSummary).trim() : "";
+  const scoreBit = (row.score != null && Number.isFinite(row.score)) ? ` · ${Math.round(row.score*100)}%` : "";
+  if(stats) stats.textContent = summary
+    ? `${row.stamp} · ${row.hitCount} hits${scoreBit} · ${summary}`
+    : `${row.stamp} · ${row.hitCount} hits${scoreBit}`;
+  if(openBtn) openBtn.disabled = false;
+  if(!preview) return;
+  const q = searchPack.terms || parseSearchTerms(searchPack.query);
+  const bits = [];
+  if(row.titleHit){
+    bits.push(`<div class="search-hit"><div class="sh-meta">title</div><div>${highlightExcerpt(row.title, q)}</div></div>`);
+  }
+  for(const h of row.msgHits){
+    const when = h.time ? fmtMsgDateTime(h.time) : "";
+    bits.push(`<div class="search-hit"><div class="sh-meta">${escapeHtml(h.role||"")} ${escapeHtml(when)}</div><div>${highlightExcerpt((h.before||"")+ (h.match||"") + (h.after||""), q)}</div></div>`);
+  }
+  preview.innerHTML = bits.join("") || `<div class="search-empty">${escapeHtml(t("search.select")||"")}</div>`;
+}
+function selectSearchChat(id){
+  searchSelectedId = id;
+  renderSearchList();
+  renderSearchStatsAndPreview();
+}
+function runSearchNow(){
+  const q = (document.getElementById("searchKeyword")||{}).value || "";
+  buildSearchPack(q);
+  if(searchPack.chats.length){
+    if(!searchPack.chats.some(c => c.chatId === searchSelectedId)) searchSelectedId = searchPack.chats[0].chatId;
+  }else{
+    searchSelectedId = "";
+  }
+  renderSearchList();
+  renderSearchStatsAndPreview();
+}
+function resolveSearchModelId(){
+  const all = (typeof getAllModels === "function") ? getAllModels() : [];
+  const tryId = (id)=>{
+    id = String(id||"").trim();
+    if(!id) return "";
+    if(all.some(m => m.id === id)) return id;
+    const hit = all.find(m => m.model === id || m.id.endsWith("::"+id));
+    return hit ? hit.id : "";
+  };
+  return tryId(state.general.searchModel)
+    || tryId("openai::deepseek-v4-flash")
+    || tryId("deepseek-v4-flash")
+    || tryId(state.general.titleModel)
+    || (typeof resolveTitleModelId === "function" ? resolveTitleModelId() : "")
+    || (all[0] && all[0].id)
+    || "";
+}
+function clipSearchSnippet(s, n){
+  s = String(s||"").replace(/\s+/g, " ").trim();
+  if(s.length <= n) return s;
+  return s.slice(0, n).trim() + "…";
+}
+function buildIntentPayload(){
+  const pack = searchPack;
+  if(!pack || !pack.chats || !pack.chats.length) return null;
+  const intent = ((document.getElementById("searchIntent")||{}).value || "").trim();
+  if(!intent) return null;
+  const chats = pack.chats.slice(0, 20).map(c => {
+    const seen = new Set();
+    const parts = [];
+    if(c.titleHit) parts.push("[title] " + c.title);
+    for(const h of (c.msgHits || [])){
+      const block = clipSearchSnippet((h.before||"") + (h.match||"") + (h.after||""), 900);
+      if(!block || seen.has(block)) continue;
+      seen.add(block);
+      parts.push("[" + (h.role||"msg") + "] " + block);
+      if(parts.length >= 8) break;
+    }
+    return {
+      id: c.chatId,
+      title: c.title,
+      hits: c.hitCount,
+      session: clipSearchSnippet(parts.join(" || "), 2400)
+    };
+  });
+  return { intent, mode: pack.mode, keywords: pack.terms || parseSearchTerms(pack.query), chats };
+}
+function parseIntentJson(raw){
+  const text = String(raw||"").trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if(start < 0 || end <= start) return null;
+  try{ return JSON.parse(text.slice(start, end+1)); }catch(e){ return null; }
+}
+let searchIntentBusy = false;
+async function runIntentSearch(){
+  if(searchIntentBusy) return;
+  const payload = buildIntentPayload();
+  if(!payload){
+    flashStatus("Need a keyword shortlist and an intent line", 2200);
+    return;
+  }
+  const modelId = resolveSearchModelId();
+  if(!modelId){ flashStatus("No search model configured", 2200); return; }
+  const sys = "You rerank a user's own chat-archive search. Mode is already locked. Code fences were stripped.\n"
+    + "Each candidate is ONE session (not a single message). Use the whole session blob.\n"
+    + "Judge against the user's INTENT, not just keyword presence.\n"
+    + "Return ONLY JSON: {\"summary\":\"<=18 words\",\"matches\":[{\"id\":\"chatId\",\"score\":0.0-1.0,\"related\":true|false,\"why\":\"<=12 words\"}]}\n"
+    + "score 1 = clearly the thing they meant. related=false if the keyword hit is a different topic (dim, do not drop).\n"
+    + "Include every id you were given. No markdown.";
+  const user = "Intent: " + payload.intent
+    + "\nMode: " + payload.mode
+    + "\nKeywords: " + payload.keywords.join(", ")
+    + "\nCandidates:\n" + JSON.stringify(payload.chats);
+  const btn = document.getElementById("searchIntentGo");
+  const stats = document.getElementById("searchStatsText");
+  searchIntentBusy = true;
+  if(btn){ btn.disabled = true; btn.textContent = t("search.analyzing") || "Analyzing…"; }
+  if(stats) stats.textContent = t("search.analyzing") || "Analyzing…";
+  const ctrl = new AbortController();
+  const timer = setTimeout(()=>{ try{ ctrl.abort(); }catch(e){} }, 25000);
+  try{
+    const raw = await oneShotLLM(modelId, sys, user, ctrl.signal, {
+      noStream: true, think: "off", effort: "low"
+    });
+    const parsed = parseIntentJson(raw);
+    if(!parsed || !Array.isArray(parsed.matches)) throw new Error("bad JSON");
+    const byId = new Map();
+    for(const m of parsed.matches){
+      if(!m || m.id == null) continue;
+      const score = Number(m.score);
+      byId.set(String(m.id), {
+        score: Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : 0,
+        related: m.related !== false && !(Number.isFinite(score) && score < 0.4),
+        why: String(m.why||"").trim()
+      });
+    }
+    if(searchPack && Array.isArray(searchPack.chats)){
+      for(const c of searchPack.chats){
+        const hit = byId.get(String(c.chatId));
+        if(hit){
+          c.score = hit.score;
+          c.related = hit.related;
+          c.why = hit.why;
+        }else{
+          c.score = 0;
+          c.related = false;
+        }
+      }
+      searchPack.chats.sort((a,b)=>{
+        const as = a.score == null ? -1 : a.score;
+        const bs = b.score == null ? -1 : b.score;
+        if(bs !== as) return bs - as;
+        return (b.hitCount||0) - (a.hitCount||0);
+      });
+      searchPack.intentSummary = String(parsed.summary||"").trim();
+      searchPack.intentDone = true;
+      if(searchPack.chats[0]) searchSelectedId = searchPack.chats[0].chatId;
+    }
+    renderSearchList();
+    renderSearchStatsAndPreview();
+  }catch(e){
+    console.warn("[searchIntent]", e);
+    const msg = (e && e.name === "AbortError") ? "Intent search timed out" : "Intent search failed";
+    flashStatus(msg, 2400);
+    if(stats) stats.textContent = msg;
+  }finally{
+    clearTimeout(timer);
+    searchIntentBusy = false;
+    if(btn){ btn.disabled = false; btn.textContent = t("search.analyze") || "Analyze"; }
+  }
+}
+function openSearch(){
+  closeMobileSidebar();
+  const ov = document.getElementById("searchOverlay");
+  if(!ov) return;
+  ov.classList.remove("hide");
+  const lab = document.getElementById("searchModeLabel");
+  if(lab) lab.textContent = searchModeLabel();
+  const kw = document.getElementById("searchKeyword");
+  if(kw){
+    kw.placeholder = t("search.placeholder") || kw.placeholder;
+    setTimeout(()=>kw.focus(), 40);
+  }
+  const intent = document.getElementById("searchIntent");
+  if(intent){
+    intent.disabled = false;
+    intent.placeholder = t("search.intent.placeholder") || intent.placeholder;
+  }
+  const go = document.getElementById("searchIntentGo");
+  if(go) go.textContent = t("search.analyze") || "Analyze";
+  runSearchNow();
+}
+function closeSearch(){
+  const ov = document.getElementById("searchOverlay");
+  if(ov) ov.classList.add("hide");
+}
+function isSearchOpen(){
+  const ov = document.getElementById("searchOverlay");
+  return ov && !ov.classList.contains("hide");
+}
+function openSelectedSearchChat(){
+  if(!searchSelectedId) return;
+  const id = searchSelectedId;
+  closeSearch();
+  if(typeof switchChat === "function") switchChat(id);
 }
 
 /* ------------------------- Notepad ------------------------- */
@@ -7549,7 +8068,23 @@ function init(){
   };
   document.getElementById("themeBtn").onclick = ()=>{ state.theme = state.theme==="dark"?"light":"dark"; saveState(); applyTheme(); reRenderAllMermaid(); };
   document.getElementById("langBtn").onclick = ()=>{ setLang(curLang()==="en" ? "zh" : "en"); };
-  document.getElementById("reloadBtn").onclick = reloadApp;
+  const searchBtn = document.getElementById("searchBtn");
+  if(searchBtn) searchBtn.onclick = ()=>{ closeMobileSidebar(); openSearch(); };
+  document.getElementById("searchBack")?.addEventListener("click", closeSearch);
+  document.getElementById("searchOpenBtn")?.addEventListener("click", openSelectedSearchChat);
+  document.getElementById("searchKeyword")?.addEventListener("input", ()=>{
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearchNow, 180);
+  });
+  document.getElementById("searchKeyword")?.addEventListener("keydown", (e)=>{
+    if(e.key === "Escape"){ e.preventDefault(); closeSearch(); }
+  });
+  document.getElementById("searchIntentGo")?.addEventListener("click", runIntentSearch);
+  document.getElementById("searchIntent")?.addEventListener("keydown", (e)=>{
+    if(e.key === "Enter"){ e.preventDefault(); runIntentSearch(); }
+    if(e.key === "Escape"){ e.preventDefault(); closeSearch(); }
+  });
+
   document.getElementById("settingsBtn").onclick = openSettings;
   // Notepad
   document.getElementById("notepadBtn").onclick = ()=>{ closeMobileSidebar(); openNotepad("notes"); };
@@ -7893,6 +8428,7 @@ async function handoffPlanToCode(){
 
   // Notepad: Esc to close
   window.addEventListener("keydown",(e)=>{
+    if(e.key==="Escape" && isSearchOpen()){ closeSearch(); return; }
     if(e.key==="Escape" && isNotepadOpen()){
       // don't hijack Esc while inline-editing a note/todo
       const tag = (e.target.tagName||"").toLowerCase();
