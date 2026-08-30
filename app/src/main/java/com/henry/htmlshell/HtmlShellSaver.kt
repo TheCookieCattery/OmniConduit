@@ -46,6 +46,9 @@ object HtmlShellSaver {
     /** MediaStore RELATIVE_PATH prefix, e.g. "Download/OmniConduit/". */
     private val RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/OmniConduit/"
 
+    /** Legacy prefix for files saved under the old htmlshell folder. Read-only fallback. */
+    private val LEGACY_RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/htmlshell/"
+
     /** Metadata of one stored file; uri is null on the pre-Q legacy fallback. */
     data class StoredFile(
         val name: String,
@@ -220,6 +223,15 @@ object HtmlShellSaver {
     @SuppressLint("ObsoleteSdkInt")
     private fun listFromDownloads(context: Context, folder: String?): List<StoredFile> {
         val out = ArrayList<StoredFile>()
+        out.addAll(listFromDownloadsBase(context, folder, RELATIVE_BASE))
+        out.addAll(listFromDownloadsBase(context, folder, LEGACY_RELATIVE_BASE))
+        out.sortWith(compareBy<StoredFile> { it.folder }.thenByDescending { it.mtime })
+        return out
+    }
+
+    @SuppressLint("ObsoleteSdkInt")
+    private fun listFromDownloadsBase(context: Context, folder: String?, base: String): List<StoredFile> {
+        val out = ArrayList<StoredFile>()
         val projection = arrayOf(
             MediaStore.Downloads._ID,
             MediaStore.Downloads.DISPLAY_NAME,
@@ -233,8 +245,8 @@ object HtmlShellSaver {
         } else {
             "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
         }
-        val args = if (folder != null) arrayOf(RELATIVE_BASE + folder + "/")
-        else arrayOf(RELATIVE_BASE + "%")
+        val args = if (folder != null) arrayOf(base + folder + "/")
+        else arrayOf(base + "%")
         context.contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, sel, args, null
         )?.use { c ->
@@ -248,7 +260,7 @@ object HtmlShellSaver {
                 val rel = c.getString(iRel) ?: continue
                 val name = c.getString(iName) ?: continue
                 if (name.isBlank()) continue
-                val sub = subfolderOf(rel) ?: continue
+                val sub = subfolderOf(rel, base) ?: continue
                 if (sub.contains('/')) continue // never nested
                 val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(iId))
                 out.add(
@@ -259,20 +271,25 @@ object HtmlShellSaver {
                 )
             }
         }
-        out.sortWith(compareBy<StoredFile> { it.folder }.thenByDescending { it.mtime })
         return out
     }
 
-    /** "Download/OmniConduit/" -> "" ; "Download/OmniConduit/Drafts/" -> "Drafts". Null when not under OmniConduit. */
-    private fun subfolderOf(relPath: String): String? {
-        if (!relPath.startsWith(RELATIVE_BASE)) return null
-        var rest = relPath.substring(RELATIVE_BASE.length)
+    /** "Download/OmniConduit/" -> "" ; "Download/OmniConduit/Drafts/" -> "Drafts". Null when not under base. */
+    private fun subfolderOf(relPath: String, base: String = RELATIVE_BASE): String? {
+        if (!relPath.startsWith(base)) return null
+        var rest = relPath.substring(base.length)
         if (rest.endsWith("/")) rest = rest.dropLast(1)
         return rest
     }
 
     @SuppressLint("ObsoleteSdkInt")
     private fun findFromDownloads(context: Context, name: String, folder: String?): StoredFile? {
+        return findFromDownloadsBase(context, name, folder, RELATIVE_BASE)
+            ?: findFromDownloadsBase(context, name, folder, LEGACY_RELATIVE_BASE)
+    }
+
+    @SuppressLint("ObsoleteSdkInt")
+    private fun findFromDownloadsBase(context: Context, name: String, folder: String?, base: String): StoredFile? {
         val projection = arrayOf(
             MediaStore.Downloads._ID,
             MediaStore.Downloads.DISPLAY_NAME,
@@ -286,15 +303,15 @@ object HtmlShellSaver {
         } else {
             "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
         }
-        val args = if (folder != null) arrayOf(name, RELATIVE_BASE + folder + "/")
-        else arrayOf(name, RELATIVE_BASE + "%")
+        val args = if (folder != null) arrayOf(name, base + folder + "/")
+        else arrayOf(name, base + "%")
         val order = "${MediaStore.Downloads.DATE_MODIFIED} DESC, ${MediaStore.Downloads._ID} DESC"
         context.contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, sel, args, order
         )?.use { c ->
             if (c.moveToFirst()) {
                 val rel = c.getString(c.getColumnIndexOrThrow(MediaStore.Downloads.RELATIVE_PATH)) ?: return null
-                val sub = subfolderOf(rel) ?: return null
+                val sub = subfolderOf(rel, base) ?: return null
                 val nm = c.getString(c.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)) ?: name
                 val uri = ContentUris.withAppendedId(
                     MediaStore.Downloads.EXTERNAL_CONTENT_URI,

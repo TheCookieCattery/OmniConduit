@@ -2998,20 +2998,12 @@ function sanitizeFolderName(name){
 function isPlaceholderAppName(name){
   const n = String(name||"").trim();
   if(!n) return true;
-  return /^(micro-app|microapp|export|app|drafts)$/i.test(n);
-}
-function isSavedMicroAppName(name){
-  const n = String(name||"").trim();
-  if(isPlaceholderAppName(n)) return false;
-  try{
-    const list = (typeof loadMicroApps === "function") ? loadMicroApps() : [];
-    return Array.isArray(list) && list.some(a => a && a.name === n);
-  }catch(e){ return false; }
+  return /^(micro-app|microapp|export|app|drafts|harness preview)$/i.test(n);
 }
 function folderForSavedAppName(name){
   const n = String(name||"").trim();
-  if(isSavedMicroAppName(n)) return sanitizeFolderName(n);
-  return HS_FOLDER_DRAFTS;
+  if(isPlaceholderAppName(n)) return HS_FOLDER_DRAFTS;
+  return sanitizeFolderName(n);
 }
 function currentRunStorageFolder(){
   return folderForSavedAppName(currentRunName);
@@ -5811,7 +5803,7 @@ function injectMicroAppPlatform(html){
     'else if(typeof data==="string")blob=new Blob([data],{type:"text/plain;charset=utf-8"});' +
     'else if(data&&data.buffer)blob=new Blob([data]);' +
     'else throw new Error("MicroApp.saveFile: unsupported data");' +
-    'var b=bridge();if(b){var b64=await toBase64(blob);var r;try{r=b.saveFile(name,b64,blob.type||"application/octet-stream",appName);}catch(e){r=b.saveFile(name,b64,blob.type||"application/octet-stream");}' +
+    'var b=bridge();if(b){var b64=await toBase64(blob);var r;var folder=window.MicroApp?window.MicroApp.appName:appName;try{r=b.saveFile(name,b64,blob.type||"application/octet-stream",folder);}catch(e){r=b.saveFile(name,b64,blob.type||"application/octet-stream");}' +
     'if(r===true||r==="ok"||(r&&r.ok))return r;' +
     'if(typeof r==="string"&&r.charAt(0)==="{"){try{var j=JSON.parse(r);if(j&&j.ok)return j;}catch(e){}}' +
     'if(typeof r==="string"&&r.length>1)return r;}' +
@@ -5908,6 +5900,11 @@ function runSaveCurrent(){
   currentRunName = savedName;
   currentRunHtml = normalizeRunHtml(stripMicroAppPlatform(currentRunHtml));
   upsertMicroApp(savedName, currentRunHtml);
+  // Update the running iframe's MicroApp folder so subsequent saves go to the app folder.
+  const runFrame = document.getElementById("runFrame");
+  if(runFrame && runFrame.contentWindow && runFrame.contentWindow.MicroApp){
+    runFrame.contentWindow.MicroApp.appName = sanitizeFolderName(savedName);
+  }
   const title = document.getElementById("runTitle");
   if(title) title.textContent = currentRunName;
   refreshRunAppSelect();
