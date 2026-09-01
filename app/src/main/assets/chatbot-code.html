@@ -161,6 +161,9 @@ a{-webkit-tap-highlight-color:transparent}
 .icon-btn:hover{background:var(--bg-3);color:var(--fg)}
 .icon-btn.on{color:#fff;background:var(--accent);border:1px solid var(--accent)}
 .icon-btn.on:hover{background:var(--accent-2);color:#fff}
+/* Harness gear in Auto mode (Settings): grey instead of accent so it reads as auto, not manually on */
+.icon-btn.harness-auto.on{background:#8a8f98;border-color:#8a8f98}
+.icon-btn.harness-auto.on:hover{background:#6f747d;color:#fff}
 .effort-select{height:32px;max-width:78px;padding:0 6px;border-radius:8px;border:1px solid var(--border);background:var(--bg-2);color:var(--fg);font-size:12px;cursor:pointer}
 .effort-select:focus{outline:none;border-color:var(--accent)}
 .lang-btn{width:auto;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.04em}
@@ -1550,6 +1553,7 @@ const I18N = {
     "harness.toggle.on":"Harness · on",
     "harness.toggle.off":"Harness · off",
     "harness.mode.auto":"Harness · auto",
+    "harness.auto.pressHint":"Auto mode: turn Auto off in Settings → Code harness to use ⚙ manually",
     "general.harnessMode.label":"Code harness",
     "general.harnessMode.auto":"Auto — off on first send / Would you kindly, on after",
     "general.harnessMode.manual":"Manual — only the ⚙ button",
@@ -1939,6 +1943,7 @@ const I18N = {
     "harness.toggle.on":"线束 · 开",
     "harness.toggle.off":"线束 · 关",
     "harness.mode.auto":"线束 · 自动",
+    "harness.auto.pressHint":"自动模式：请在 设置 → 代码线束 中关闭自动，才能用 ⚙ 手动切换",
     "general.harnessMode.label":"代码线束",
     "general.harnessMode.auto":"自动 — 首条 / Would you kindly 关闭，之后打开",
     "general.harnessMode.manual":"手动 — 只看 ⚙",
@@ -7300,6 +7305,7 @@ function updateSearchToggle(){
     el.textContent = "⚙";
     el.classList.toggle("on", on);
     const auto = codeHarnessMode() === "auto";
+    el.classList.toggle("harness-auto", auto);
     el.title = auto ? (t("harness.mode.auto") + (on ? " · on" : " · off")) : (on ? t("harness.toggle.on") : t("harness.toggle.off"));
     el.setAttribute("data-i18n-title", "harness.toggle.title");
     el.setAttribute("aria-label", t("harness.toggle.title"));
@@ -8699,12 +8705,17 @@ async function handoffPlanToCode(){
     e.preventDefault(); e.stopPropagation();
     if(typeof appMode !== "undefined" && appMode === "code"){
       if(codeHarnessMode() === "auto"){
-        const next = !codeHarnessOn();
-        state.general.codeHarnessMode = "manual";
-        state.general.codeHarness = next;
-      }else{
-        state.general.codeHarness = !state.general.codeHarness;
+        // Auto mode: the gear is not a manual switch — a single press does nothing.
+        // Pressing again shortly after hints the user to disable Auto in Settings.
+        const now = Date.now();
+        const last = window.__lastHarnessAutoPress || 0;
+        window.__lastHarnessAutoPress = now;
+        if(now - last < 1200){
+          flashStatus(t("harness.auto.pressHint"), 2200);
+        }
+        return; // do not escape Auto, do not toggle
       }
+      state.general.codeHarness = !state.general.codeHarness;
       const liveChat = (typeof currentChat === "function") ? currentChat() : null;
       if(liveChat && typeof bumpCacheEpoch === "function"){
         bumpCacheEpoch(liveChat);
