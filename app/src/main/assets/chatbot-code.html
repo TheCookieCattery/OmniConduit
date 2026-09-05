@@ -2754,6 +2754,7 @@ function loadState(){
       // one are seeded from the newest full HTML in their transcript (no re-run needed
       // after a reload), recorded as a one-time migration history entry.
       for(const c of merged.chats){
+        if(typeof hydrateDeskFromDisk === "function") hydrateDeskFromDisk(c);
         seedProjectDesk(c);
       }
     }
@@ -2831,8 +2832,8 @@ function slimAttachmentForStorage(a, keepFullBytes){
     thumbUrl: a.thumbUrl || ""
   };
   if(a.kind === "file" && a.text) out.text = a.text;
-  if(keepFullBytes && a.dataUrl) out.dataUrl = a.dataUrl;
-  else if(!out.thumbUrl && a.dataUrl && a.dataUrl.length < 80000) out.thumbUrl = a.dataUrl;
+  if(keepFullBytes && a.dataUrl && !a.fileRef) out.dataUrl = a.dataUrl;
+  else if(!out.thumbUrl && a.dataUrl && !a.fileRef && a.dataUrl.length < 80000) out.thumbUrl = a.dataUrl;
   return out;
 }
 /* Desk history on disk must NOT store 50× before+after full HTML copies.
@@ -2840,6 +2841,8 @@ function slimAttachmentForStorage(a, keepFullBytes){
    Persisted rows keep metadata always, and `after` only for the newest N edits.
    `before` is never written — restore reconstructs it from the previous after. */
 const DESK_SNAPSHOTS_KEEP = 3;
+const PERSIST_CHAT_CAP = 500;
+const PERSIST_MSG_CAP = 200;
 function slimDeskHistoryEntry(e, keepAfter){
   if(!e) return e;
   const out = {
@@ -2855,7 +2858,7 @@ function slimDeskHistoryEntry(e, keepAfter){
     beforeLen: e.before != null ? String(e.before).length : (Number(e.beforeLen)||0),
     afterLen: e.after != null ? String(e.after).length : (Number(e.afterLen)||0)
   };
-  if(keepAfter && e.after != null) out.after = e.after;
+  if(!e._histFile && keepAfter && e.after != null) out.after = e.after;
   return out;
 }
 function slimProjectsInClone(s, snapshotKeep){
@@ -2871,6 +2874,11 @@ function slimProjectsInClone(s, snapshotKeep){
     if(curC != null && pr.history.length){
       const last = pr.history[pr.history.length-1];
       if(last && last.after === curC) delete last.after;
+    }
+    // CHUNK 2: bodies live on disk once a fileRef exists; persist only the pointer.
+    for(const fpath of Object.keys(pr.files||{})){
+      const f = pr.files[fpath];
+      if(f && typeof f === "object" && f.fileRef) delete f.content;
     }
   }
 }
@@ -2937,7 +2945,7 @@ function cloneStateForStorage(keepAttachmentMessages, snapshotKeep){
       const full = keepSet.has(m);
       const next = m.attachments.map(a => slimAttachmentForStorage(a, full));
       for(const a of next){
-        if(!a || !a.dataUrl) continue;
+        if(!a || a.fileRef || !a.dataUrl) continue;
         if(!full) delete a.dataUrl;
         else if(a.dataUrl.length > 250000) delete a.dataUrl;
       }
@@ -2946,18 +2954,19 @@ function cloneStateForStorage(keepAttachmentMessages, snapshotKeep){
   }
   // 3) Secondary safeguards: cap messages per persisted chat; in-memory keeps all.
   for(const chat of chats){
-    if(chat && Array.isArray(chat.messages) && chat.messages.length > 200){
-      chat.messages = chat.messages.slice(-200);
+    if(chat && Array.isArray(chat.messages)){
+      for(const m of chat.messages) delete m.reasoning;
+      if(chat.messages.length > PERSIST_MSG_CAP) chat.messages = chat.messages.slice(-PERSIST_MSG_CAP);
     }
   }
-  if(chats.length > 50){
+  if(chats.length > PERSIST_CHAT_CAP){
     const active = new Set();
     for(const k of ["activeChatId","activeGeneralChatId","activePlanChatId","activeCodeChatId"]){
       if(s[k]) active.add(s[k]);
     }
     const sorted = chats.slice().sort((a,b)=> (b.createdAt||0)-(a.createdAt||0));
-    const kept = sorted.slice(0, 50);
-    for(const c of sorted.slice(50)){
+    const kept = sorted.slice(0, PERSIST_CHAT_CAP);
+    for(const c of sorted.slice(PERSIST_CHAT_CAP)){
       if(active.has(c && c.id) && !kept.some(x => x.id === c.id)) kept.push(c);
     }
     s.chats = kept;
@@ -3541,9 +3550,14 @@ async function persistChatImage(att){
       if(r && r.ok){
         att.savedPath = r.path || "";
         att.savedFolder = HS_FOLDER_MEDIA;
+        // keep att.dataUrl: the outgoing send and this-session RAM need it; the
+        // persisted clone already drops dataUrl whenever fileRef is set.
+      }else{
+        console.warn("[persistChatImage] disk write failed, keeping dataUrl", r);
+        if(typeof flashStatus === "function") flashStatus("Photo not saved to disk - kept in-chat", 2600);
       }
     }
-  }catch(e){ console.warn("[persistChatImage] disk write skipped", e); }
+  }catch(e){ console.warn("[persistChatImage] disk write skipped", e); if(typeof flashStatus === "function") flashStatus("Photo not saved to disk - kept in-chat", 2600); }
   return att;
 }
 async function downloadChatImage(att){
@@ -3571,6 +3585,44 @@ async function downloadChatImage(att){
       if(blob){ await triggerDownload(blob, name); return; }
     }
   }catch(e){ console.warn("[downloadChatImage]", e); }
+}
+/* Rehydrate a saved photo's full bytes for the model. Mirror of downloadChatImage's
+   read path: microAppReadFile first, then direct HtmlShell/Android.readFile. Keeps
+   this-session RAM full (so builders get a real data: URL); localStorage stays slim
+   because slimAttachmentForStorage drops dataUrl whenever fileRef is set. */
+function ensureAttachmentDataUrl(att){
+  if(!att) return "";
+  if(typeof att.dataUrl === "string" && att.dataUrl.indexOf("data:") === 0) return att.dataUrl;
+  const ref = att.fileRef || att.savedPath || "";
+  if(!ref) return "";
+  try{
+    if(typeof microAppReadFile === "function"){
+      try{
+        const r = microAppReadFile(ref, att.folder);
+        if(r && r.ok && r.dataUrl){ att.dataUrl = r.dataUrl; return att.dataUrl; }
+      }catch(e){}
+    }
+    const b = (window.HtmlShell && typeof HtmlShell.readFile === "function") ? HtmlShell
+      : (window.Android && typeof Android.readFile === "function") ? Android : null;
+    if(b){
+      let raw;
+      try{ raw = att.folder ? b.readFile(ref, String(att.folder)) : b.readFile(ref); }
+      catch(e){ raw = b.readFile(ref); }
+      const j = (typeof raw === "string") ? JSON.parse(raw) : raw;
+      if(j && j.ok && j.base64){
+        const mime = j.mime || att.mime || "image/jpeg";
+        att.dataUrl = "data:" + mime + ";base64," + j.base64;
+        return att.dataUrl;
+      }
+    }
+  }catch(e){ console.warn("[ensureAttachmentDataUrl]", e); }
+  return "";
+}
+function ensureImagesDataUrl(attachments){
+  if(!Array.isArray(attachments)) return;
+  for(const a of attachments){
+    if(a && a.kind === "image" && (a.fileRef || a.savedPath)) ensureAttachmentDataUrl(a);
+  }
 }
 
 async function triggerDownload(blob, filename, folder){
@@ -4158,7 +4210,7 @@ function microAppHasImages(opts){
   if(!Array.isArray(msgs)) return false;
   return msgs.some(m => {
     if(Array.isArray(m && m.content)) return m.content.some(p => p && (p.type==="image_url" || p.type==="image"));
-    return Array.isArray(m && m.attachments) && m.attachments.some(a => a && a.kind==="image" && a.dataUrl);
+    return Array.isArray(m && m.attachments) && m.attachments.some(a => a && a.kind==="image" && (a.dataUrl || a.fileRef || a.savedPath));
   });
 }
 function resolveMicroAppModelId(requested, hasImages){
@@ -4850,6 +4902,7 @@ async function editorEditFile(rawArgs, chat){
   { const _u = deskLastUserRef(chat); editorSnapshot(pr, path, before, after, { tool:"edit_file", strategy:span.strategy, prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }); }
   file.content = after;
   file.version = (Number(file.version) || 0) + 1;
+  try{ if(typeof deskPersistTurn === "function") await deskPersistTurn(chat, path); }catch(e){ console.warn(e); }
   try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
   return { ok:true, path, version:file.version, strategy:span.strategy,
     removed: before.length - after.length > 0 ? (before.length - after.length) : 0,
@@ -4868,6 +4921,7 @@ async function editorWriteFile(rawArgs, chat){
   { const _u = deskLastUserRef(chat); editorSnapshot(pr, path, before, content, { tool:"write_file", prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }); }
   file.content = content;
   file.version = (Number(file.version) || 0) + 1;
+  try{ if(typeof deskPersistTurn === "function") await deskPersistTurn(chat, path); }catch(e){ console.warn(e); }
   try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
   return { ok:true, path, version:file.version, chars:content.length,
     next:"Call run_preview to reload the Run iframe." };
@@ -4967,6 +5021,7 @@ function deskHandleEditorTurn(chat, aiMsg){
     file.content = span.doc;
     file.version = (Number(file.version) || 0) + 1;
     { const _u = (typeof deskLastUserRef === "function") ? deskLastUserRef(chat) : null; if(typeof editorSnapshot === "function") editorSnapshot(pr, pr.currentFile, before, span.doc, { tool:"write_file", rawFallback:true, prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }); }
+    try{ if(typeof deskPersistTurn === "function") deskPersistTurn(chat, pr.currentFile); }catch(e){ console.warn(e); }
     try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
   }
   // Replace the bubble with surrounding prose when it is short, else a summary.
@@ -6468,7 +6523,7 @@ async function streamResponse(chat, aiMsg, modelId){
   }
   // Project desk: if this Code turn was a harness-off full rewrite, commit the
   // resulting HTML to chat.project (history + file content + version bump).
-  try{ if(typeof deskCommitFullRewrite === "function") deskCommitFullRewrite(chat, aiMsg); }
+  try{ if(typeof deskCommitFullRewrite === "function") await deskCommitFullRewrite(chat, aiMsg); }
   catch(e){ console.warn("[deskCommitFullRewrite]", e); }
   streamEnd(chatId);
   // After a build/stream lands, refresh the harness button + composer tint so auto
@@ -6520,6 +6575,113 @@ function trimDeskHistory(pr, max){
   const cap = Math.max(1, Number(max) || 50);
   if(pr.history.length > cap) pr.history.splice(0, pr.history.length - cap);
 }
+/* Desk <-> host disk (CHUNK 2). One OmniConduit folder per Code chat (title + chat.id
+   via sanitizeFolderName); the runnable file is "index.html". History snapshots are
+   written to history/<entryId>.html beside it. RAM always keeps files[path].content;
+   only the persisted clone is slimmed once a disk write set fileRef/folder. */
+function deskFolderForChat(chat){
+  const id = String((chat && chat.id) || "chat");
+  const base = (chat && chat.title && chat.title !== (typeof t === "function" ? t("chat.new.default") : "New chat")) ? String(chat.title) : "app";
+  const f = sanitizeFolderName(base + "_" + id);
+  return (f && f !== HS_FOLDER_DRAFTS) ? f : sanitizeFolderName("app_" + id);
+}
+function deskFileName(pr, path){
+  const p = String(path || "index.html");
+  const cur = String((pr && pr.currentFile) || "index.html");
+  return (p === "index.html" || p === cur) ? "index.html" : sanitizeFilename(p);
+}
+function decodeB64Text(b64){
+  try{
+    const bin = atob(String(b64));
+    const bytes = new Uint8Array(bin.length);
+    for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  }catch(e){ try{ return atob(String(b64)); }catch(_){ return ""; } }
+}
+function deskBridgeSave(){
+  return (window.HtmlShell && typeof HtmlShell.saveFile === "function") ? HtmlShell
+    : (window.Android && typeof Android.saveFile === "function") ? Android : null;
+}
+function deskBridgeRead(){
+  return (window.HtmlShell && typeof HtmlShell.readFile === "function") ? HtmlShell
+    : (window.Android && typeof Android.readFile === "function") ? Android : null;
+}
+function deskReadB64Sync(name, folder){
+  const b = deskBridgeRead();
+  if(!b) return "";
+  try{
+    let raw;
+    try{ raw = folder ? b.readFile(String(name), String(folder)) : b.readFile(String(name)); }
+    catch(e){ raw = b.readFile(String(name)); }
+    const j = (typeof raw === "string") ? JSON.parse(raw) : raw;
+    return (j && j.ok && j.base64) ? j.base64 : "";
+  }catch(e){ console.warn("[deskReadB64Sync]", e); return ""; }
+}
+async function deskPersistFile(chat, path){
+  const pr = (typeof ensureProject === "function") ? ensureProject(chat) : null;
+  if(!pr) return false;
+  const file = pr.files && pr.files[path];
+  if(!file || typeof file.content !== "string" || !file.content) return false;
+  const dropRef = ()=>{ delete file.folder; delete file.fileRef; delete file.savedPath; };
+  if(!deskBridgeSave()){ dropRef(); return false; }
+  const folder = deskFolderForChat(chat);
+  const name = deskFileName(pr, path);
+  try{
+    const b64 = await blobToBase64(new Blob([file.content], {type:"text/html;charset=utf-8"}));
+    const r = htmlShellCallSave(name, b64, "text/html", folder);
+    if(r && r.ok){
+      file.folder = folder;
+      file.fileRef = name;
+      file.savedPath = r.path || "";
+      return true;
+    }
+  }catch(e){ console.warn("[deskPersistFile] disk write failed", e); }
+  dropRef();
+  return false;
+}
+async function deskHistoryToDisk(chat, entry){
+  if(!entry || !entry.id || entry.after == null || !entry.after) return;
+  const pr = (typeof ensureProject === "function") ? ensureProject(chat) : null;
+  if(!pr) return;
+  if(!deskBridgeSave()) return;
+  const cur = pr.files && pr.files[pr.currentFile || "index.html"];
+  const folder = (cur && cur.folder) || deskFolderForChat(chat);
+  try{
+    const b64 = await blobToBase64(new Blob([String(entry.after)], {type:"text/html;charset=utf-8"}));
+    const r = htmlShellCallSave("history/" + entry.id + ".html", b64, "text/html", folder);
+    if(r && r.ok) entry._histFile = true;
+  }catch(e){ console.warn("[deskHistoryToDisk]", e); }
+}
+async function deskPersistTurn(chat, path){
+  const pr = (typeof ensureProject === "function") ? ensureProject(chat) : null;
+  if(!pr) return;
+  const p = path || pr.currentFile || "index.html";
+  const file = pr.files && pr.files[p];
+  const hist = Array.isArray(pr.history) ? pr.history : [];
+  const last = hist.length ? hist[hist.length - 1] : null;
+  if(last && !last._histFile && last.after != null && file && last.after === file.content) await deskHistoryToDisk(chat, last);
+  await deskPersistFile(chat, p);
+}
+function readDeskHistoryAfter(chat, pr, entry){
+  if(!entry || !entry.id) return null;
+  const cur = pr && pr.files && pr.files[pr.currentFile || "index.html"];
+  const folder = (cur && cur.folder) || (chat ? deskFolderForChat(chat) : "");
+  if(!folder) return null;
+  const b64 = deskReadB64Sync("history/" + entry.id + ".html", folder);
+  return b64 ? decodeB64Text(b64) : null;
+}
+function hydrateDeskFromDisk(chat){
+  if(!chat || !chat.project || typeof chat.project.files !== "object") return;
+  const pr = chat.project;
+  for(const fpath of Object.keys(pr.files)){
+    const f = pr.files[fpath];
+    if(!f || typeof f !== "object") continue;
+    if(f.content && String(f.content).trim()) continue;
+    if(!f.fileRef || !deskBridgeRead()) continue;
+    const b64 = deskReadB64Sync(f.fileRef, f.folder);
+    if(b64) f.content = decodeB64Text(b64);
+  }
+}
 /* Best-effort extraction of the last complete HTML document from a chat's
    transcript (assistant messages only), newest-first. Reuses extractLatestHtml
    so it stays consistent with Run's fence scanning. */
@@ -6535,7 +6697,7 @@ function deskHtmlFromChat(chat, uptoMsg){
 /* Record a full rewrite of the project's current HTML onto the desk.
    Only for a Code chat whose just-finished turn was a harness-off full-draft
    assembly (the last user message carried the "Would you kindly" trigger). */
-function deskCommitFullRewrite(chat, aiMsg){
+async function deskCommitFullRewrite(chat, aiMsg){
   if(!chat || !aiMsg) return;
   if((typeof normalizeChatMode === "function" ? normalizeChatMode(chat.mode) : chat.mode) !== "code") return;
   const msgs = chat.messages || [];
@@ -6566,6 +6728,7 @@ function deskCommitFullRewrite(chat, aiMsg){
     at: Date.now()
   });
   trimDeskHistory(pr, 50);
+  try{ if(typeof deskPersistTurn === "function") await deskPersistTurn(chat, pr.currentFile); }catch(e){ console.warn(e); }
 }
 /* Seed the desk for a single chat if it is a Code chat and has no desk content yet.
    Used on load (legacy chats) and after import. Non-Code chats are left untouched. */
@@ -6575,7 +6738,8 @@ function seedProjectDesk(chat){
   const pr = ensureProject(chat);
   if(!pr) return;
   const file = pr.files[pr.currentFile];
-  if(!file || (file.content && String(file.content).trim())) return;   // already seeded
+  if(!file || file.fileRef) return;   // no file, or already on disk: never reseed from transcript placeholders
+  if(file.content && String(file.content).trim()) return;   // already seeded
   const legacy = (typeof extractLatestHtml === "function") ? extractLatestHtml(chat) : "";
   if(!legacy || !legacy.trim() || file.content === legacy) return;
   file.content = legacy;
@@ -6605,11 +6769,30 @@ function loadMicroApps(){
 function saveMicroApps(list){
   try{ localStorage.setItem(MICRO_APPS_KEY, JSON.stringify(list)); }catch(e){ console.warn(e); }
 }
-function upsertMicroApp(name, html){
+async function upsertMicroApp(name, html){
   const list = loadMicroApps();
   const now = Date.now();
   const i = list.findIndex(a => a.name === name);
-  const item = { name, html, updatedAt: now, createdAt: i>=0 ? list[i].createdAt : now };
+  const base = { name, updatedAt: now, createdAt: i>=0 ? list[i].createdAt : now };
+  const folder = folderForSavedAppName(name);
+  const file = "index.html";
+  let item;
+  try{
+    const blob = new Blob([String(html||"")], {type:"text/html;charset=utf-8"});
+    const b64 = await blobToBase64(blob);
+    const r = htmlShellCallSave(file, b64, "text/html", folder);
+    if(r && r.ok){
+      item = Object.assign(base, { folder, file, size: blob.size, mtime: now });
+    }else{
+      console.warn("[upsertMicroApp] disk write failed, keeping HTML in LS", r);
+      item = Object.assign(base, { html: String(html||"") });
+      if(typeof flashStatus === "function") flashStatus("App saved in browser only - disk write failed", 2600);
+    }
+  }catch(e){
+    console.warn("[upsertMicroApp] disk write error, keeping HTML in LS", e);
+    item = Object.assign(base, { html: String(html||"") });
+    if(typeof flashStatus === "function") flashStatus("App saved in browser only - disk write failed", 2600);
+  }
   if(i>=0) list[i] = item; else list.unshift(item);
   saveMicroApps(list);
   return item;
@@ -6915,14 +7098,14 @@ function suggestedRunSaveName(){
   n = n.replace(/\s*\.code$/i, "").replace(/\s+$/,"");
   return n || "app";
 }
-function runSaveCurrent(){
+async function runSaveCurrent(){
   if(!currentRunHtml){ alert(t("run.noHtml")); return; }
   const name = prompt(t("run.enterName"), suggestedRunSaveName());
   if(!name || !name.trim()) return;
   const savedName = name.trim();
   currentRunName = savedName;
   currentRunHtml = normalizeRunHtml(stripMicroAppPlatform(currentRunHtml));
-  upsertMicroApp(savedName, currentRunHtml);
+  await upsertMicroApp(savedName, currentRunHtml);
   // Update the running iframe's MicroApp folder so subsequent saves go to the app folder.
   const runFrame = document.getElementById("runFrame");
   if(runFrame && runFrame.contentWindow && runFrame.contentWindow.MicroApp){
@@ -6941,12 +7124,20 @@ function runSaveCurrent(){
   const btn = document.getElementById("runSaveBtn");
   if(btn){ const o=btn.textContent; btn.textContent=t("run.saved"); setTimeout(()=>btn.textContent=o, 1200); }
 }
-function runLoadSelected(){
+async function runLoadSelected(){
   const sel = document.getElementById("runAppSelect");
   if(!sel || !sel.value) return;
   const app = loadMicroApps().find(a=>a.name===sel.value);
   if(!app) return;
-  enterRunSession(app.html, app.name);
+  let html = app.html || "";
+  if(!html && app.file && typeof microAppReadFile === "function"){
+    try{
+      const r = await Promise.resolve(microAppReadFile(app.file, app.folder));
+      if(r && r.ok && r.blob) html = await r.blob.text();
+    }catch(e){ console.warn("[runLoadSelected] read from disk failed", e); }
+  }
+  if(!html){ if(typeof flashStatus === "function") flashStatus("Could not load app content", 2600); return; }
+  enterRunSession(html, app.name);
 }
 function runDeleteSelected(){
   const sel = document.getElementById("runAppSelect");
@@ -7104,7 +7295,7 @@ function reloadRunFromDesk(chat, path){
 /* Reconstruct the file as it was BEFORE this history entry.
    In-session rows still have `before`. Rows loaded from disk usually don't —
    use the previous row's `after`, or "" for the first edit. */
-function versionBeforeContent(pr, entry){
+function versionBeforeContent(pr, entry, chat){
   if(!pr || !entry) return null;
   if(entry.before != null && entry.before !== "") return String(entry.before);
   if(entry.before === "") return "";
@@ -7115,6 +7306,8 @@ function versionBeforeContent(pr, entry){
     const prev = hist[idx-1];
     if(prev && prev.after != null) return String(prev.after);
     if(prev && prev.before != null) return String(prev.before);
+    const fromDisk = (typeof readDeskHistoryAfter === "function") ? readDeskHistoryAfter(chat, pr, prev) : null;
+    if(fromDisk != null) return fromDisk;
   }
   return null;
 }
@@ -7126,7 +7319,7 @@ function restoreVersion(versionId){
   const path = entry.path || pr.currentFile || "index.html";
   if(!pr.files[path]) pr.files[path] = { content:"", version:0 };
   const file = pr.files[path];
-  const rolled = versionBeforeContent(pr, entry);
+  const rolled = versionBeforeContent(pr, entry, chat);
   if(rolled == null){
     flashStatus(t("versions.restore") + " — snapshot not on disk", 2400);
     return;
@@ -7138,6 +7331,7 @@ function restoreVersion(versionId){
   deskNote(chat, t("versions.restored", versionTimeText(entry.at)));
   reloadRunFromDesk(chat, path);
   if(typeof applyModeUI === "function") applyModeUI();
+  try{ if(typeof deskPersistTurn === "function") deskPersistTurn(chat, path); }catch(e){ console.warn(e); }
   try{ saveState(); }catch(e){ console.warn(e); }
   renderChatList(); renderMessages();
   flashStatus(t("versions.restore") + " ✓", 1800);
@@ -7147,7 +7341,7 @@ function forkChatAtVersion(versionId){
   if(!src) return;
   const { pr, entry } = findVersionEntry(src, versionId);
   if(!pr || !entry) return;
-  const rolled = versionBeforeContent(pr, entry);
+  const rolled = versionBeforeContent(pr, entry, src);
   if(rolled == null){
     flashStatus(t("versions.fork") + " — snapshot not on disk", 2400);
     return;
@@ -7168,6 +7362,7 @@ function forkChatAtVersion(versionId){
   clone.messages = (clone.messages||[]).slice(0, cut);
   deskNote(clone, t("versions.forked"));
   switchToChat(clone);
+  try{ if(typeof deskPersistTurn === "function") deskPersistTurn(clone, path); }catch(e){ console.warn(e); }
   try{ saveState(); }catch(e){ console.warn(e); }
   renderChatList(); renderMessages(); updateTopBar(); updateNewChatBtnLabel(); populateModelSelect();
   flashStatus(t("versions.forked"), 2000);
@@ -8048,6 +8243,7 @@ function buildOpenAIMessages(chat, opts){
     const parts = [];
     let txt = m.content||"";
     const attachments = allowAttach.has(m) ? (m.attachments||[]) : [];
+    if(typeof ensureImagesDataUrl === "function") ensureImagesDataUrl(attachments);
     const fileTexts = attachments.filter(a=>a.kind==="file" && a.text);
     if(fileTexts.length){
       txt += "\n\n" + fileTexts.map(f=>`${t("attach.label", f.name)}\n${f.text}`).join("\n\n");
@@ -8114,6 +8310,7 @@ async function callOllamaNative({cfg, model, chat, signal, onContent, onReasonin
     }
     let txt = m.content||"";
     const attachments = allowAttachO.has(m) ? (m.attachments||[]) : [];
+    if(typeof ensureImagesDataUrl === "function") ensureImagesDataUrl(attachments);
     const fileTexts = attachments.filter(a=>a.kind==="file" && a.text);
     if(fileTexts.length){ txt += "\n\n" + fileTexts.map(f=>`${t("attach.label", f.name)}\n${f.text}`).join("\n\n"); }
     const images = attachments.filter(a=>a.kind==="image" && a.dataUrl);
@@ -8196,6 +8393,7 @@ async function callClaude({cfg, model, chat, signal, onContent, onReasoning}){
     const blocks = [];
     let txt = m.content||"";
     const attachmentsC = allowAttachC.has(m) ? (m.attachments||[]) : [];
+    if(typeof ensureImagesDataUrl === "function") ensureImagesDataUrl(attachmentsC);
     const fileTexts = attachmentsC.filter(a=>a.kind==="file" && a.text);
     if(fileTexts.length){ txt += "\n\n" + fileTexts.map(f=>`${t("attach.label", f.name)}\n${f.text}`).join("\n\n"); }
     if(txt) blocks.push({type:"text", text:txt});
@@ -8253,6 +8451,7 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning}){
     const parts = [];
     let txt = m.content||"";
     const attachmentsG = allowAttachG.has(m) ? (m.attachments||[]) : [];
+    if(typeof ensureImagesDataUrl === "function") ensureImagesDataUrl(attachmentsG);
     const fileTexts = attachmentsG.filter(a=>a.kind==="file" && a.text);
     if(fileTexts.length){ txt += "\n\n" + fileTexts.map(f=>`${t("attach.label", f.name)}\n${f.text}`).join("\n\n"); }
     if(txt) parts.push({text:txt});
@@ -8812,7 +9011,7 @@ function importData(file){
         state.chats = (s.chats||[]).concat(state.chats);
       }
       // Ensure every Code chat (imported or pre-existing) carries a desk.
-      for(const c of (state.chats||[])){ try{ seedProjectDesk(c); }catch(e){} }
+      for(const c of (state.chats||[])){ try{ if(typeof hydrateDeskFromDisk === "function") hydrateDeskFromDisk(c); seedProjectDesk(c); }catch(e){} }
       saveState(); applyTheme(); applyI18n(); populateModelSelect(); renderChatList(); renderMessages(); updateTopBar();
     }catch(e){ alert(t("alert.importFailed")+e.message); }
   };
