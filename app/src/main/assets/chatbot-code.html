@@ -161,9 +161,6 @@ a{-webkit-tap-highlight-color:transparent}
 .icon-btn:hover{background:var(--bg-3);color:var(--fg)}
 .icon-btn.on{color:#fff;background:var(--accent);border:1px solid var(--accent)}
 .icon-btn.on:hover{background:var(--accent-2);color:#fff}
-/* Harness gear in Auto mode (Settings): grey instead of accent so it reads as auto, not manually on */
-.icon-btn.harness-auto.on{background:#8a8f98;border-color:#8a8f98}
-.icon-btn.harness-auto.on:hover{background:#6f747d;color:#fff}
 .effort-select{height:32px;max-width:78px;padding:0 6px;border-radius:8px;border:1px solid var(--border);background:var(--bg-2);color:var(--fg);font-size:12px;cursor:pointer}
 .effort-select:focus{outline:none;border-color:var(--accent)}
 .lang-btn{width:auto;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.04em}
@@ -356,6 +353,7 @@ html[data-theme="dark"] .run-frame{background:#111}
 .msg-divider:hover .lbl{border-style:solid;border-color:var(--accent)}
 .msg-divider:hover .lbl .x{opacity:1}
 .msg-divider .lbl .x:hover{background:var(--danger);color:#fff}
+.msg-note{margin:14px auto;max-width:560px;padding:6px 14px;border:1px dashed var(--border);border-radius:14px;color:var(--fg-2);font-size:12px;text-align:center;background:var(--bg-2);line-height:1.5}
 @media (hover:none){
   .msg-divider .lbl .x{opacity:.7}
 }
@@ -416,14 +414,18 @@ html[data-theme="dark"] .scroll-bottom-btn{box-shadow:0 2px 12px rgba(0,0,0,.4)}
 .composer{max-width:840px;margin:0 auto;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px;position:relative}
 .composer:focus-within{border-color:var(--accent)}
 html[data-app-mode="plan"] .composer:focus-within{border-color:#c26a12}
+/* Code mode: keep the typing box green at rest, not only while focused. */
+html[data-app-mode="code"] .composer{border-color:#2f9e55}
+html[data-theme="dark"][data-app-mode="code"] .composer{border-color:#2f9e55}
 html[data-app-mode="code"] .composer:focus-within{border-color:#1a7a3c}
+/* Harness indicator uses the same green; the glow ring marks the on-state. */
 html[data-app-mode="code"] .composer.harness-on{
-  border-color:#3dba6a;
-  box-shadow:0 0 0 1px rgba(61,186,106,.28);
+  border-color:#2f9e55;
+  box-shadow:0 0 0 1px rgba(47,158,85,.35);
 }
 html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
-  border-color:#46ccbb;
-  box-shadow:0 0 0 1px rgba(70,204,187,.28);
+  border-color:#2f9e55;
+  box-shadow:0 0 0 1px rgba(47,158,85,.45);
 }
 
 @property --glitter-angle{
@@ -486,6 +488,12 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
 .send-btn svg{width:18px;height:18px;display:block;pointer-events:none;flex-shrink:0}
 .send-btn:hover{background:var(--accent-2)}
 .send-btn:disabled{background:var(--bg-3);color:var(--fg-2);cursor:not-allowed}
+/* Send button matches the mode tab colour (general/chat keeps the accent default). */
+html[data-app-mode="code"] .send-btn{background:#1a7a3c}
+html[data-app-mode="code"] .send-btn:hover{background:#145c2d}
+html[data-app-mode="plan"] .send-btn{background:#c26a12}
+html[data-app-mode="plan"] .send-btn:hover{background:#a0550f}
+html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-btn:disabled{background:var(--bg-3);color:var(--fg-2)}
 .stop-btn{background:var(--danger);color:#fff}
 
 /* Modal */
@@ -501,6 +509,22 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
 .btn.primary:hover{background:var(--accent-2)}
 .btn.ghost{background:var(--bg-2);color:var(--fg)}
 .btn.ghost:hover{background:var(--bg-3)}
+/* Version history panel (Run view → Versions) */
+.version-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.version-empty{color:var(--fg-2);font-size:13px;padding:20px 6px;text-align:center}
+.version-row{background:var(--bg-2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.version-row.is-current{border-color:var(--accent)}
+.version-row .vr-top{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.version-row .vr-time{font-size:12px;color:var(--accent);font-weight:600}
+.version-row .vr-label{font-size:11px;color:var(--fg-2);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.version-row .vr-prompt{font-size:12px;color:var(--fg);word-break:break-word;background:var(--bg);border-radius:6px;padding:4px 8px}
+.version-row .vr-size{font-size:11px;color:var(--fg-2)}
+.version-row .vr-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.version-row .vr-actions .btn{padding:7px 12px;border-radius:8px;font-size:13px}
+.version-row .vr-actions .btn.restore{background:var(--accent);color:#fff}
+.version-row .vr-actions .btn.restore:hover{background:var(--accent-2)}
+.version-row .vr-actions .btn.fork{background:var(--bg-3);color:var(--fg)}
+.version-row .vr-actions .btn.fork:hover{background:var(--bg)}
 
 /* ------- Notepad (full-screen overlay) ------- */
 .notepad-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;animation:npSlideIn .22s ease}
@@ -770,10 +794,48 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 @media (min-width:769px){
   .menu-btn{display:none}
 }
+.save-debug-panel{
+  position:fixed; bottom:12px; left:12px; z-index:9999;
+  width:min(90vw, 420px); max-height:35vh;
+  background:rgba(10,12,14,.92); color:#a3e6a3;
+  border:1px solid #333; border-radius:10px;
+  font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;
+  display:flex; flex-direction:column; overflow:hidden;
+  box-shadow:0 4px 20px rgba(0,0,0,.4);
+}
+.save-debug-panel.hide{ display:none }
+.save-debug-header{
+  display:flex; align-items:center; justify-content:space-between;
+  padding:6px 10px; background:#1a1d1f; color:#fff;
+  font-weight:600; font-size:11px;
+}
+.save-debug-header button{ width:22px; height:22px; font-size:12px; color:#aaa }
+#saveDebugLog{
+  flex:1; overflow:auto; padding:8px 10px; white-space:pre-wrap; word-break:break-word;
+}
+#saveDebugLog .err{ color:#ff8a8a }
+#saveDebugLog .warn{ color:#ffd58a }
+#saveDebugLog .ok{ color:#a3e6a3 }
+.save-debug-actions{
+  display:flex; gap:6px; padding:8px 10px; background:#1a1d1f;
+  border-top:1px solid #333;
+}
+.save-debug-actions .btn{ font-size:11px; padding:5px 10px; flex:1 }
 </style>
 </head>
 <body>
 <div class="page-loader" id="pageLoader" aria-hidden="true"></div>
+<div id="saveDebugPanel" class="save-debug-panel hide">
+  <div class="save-debug-header">
+    <span>SAVE DEBUG</span>
+    <button type="button" class="icon-btn" id="saveDebugClear" title="Clear">✕</button>
+  </div>
+  <div id="saveDebugLog"></div>
+  <div class="save-debug-actions">
+    <button type="button" class="btn ghost" id="saveDebugTest">🧪 Test localStorage</button>
+    <button type="button" class="btn ghost" id="saveDebugForce">💾 Force saveState</button>
+  </div>
+</div>
 
 <div class="app">
   <div class="mobile-mask" id="mobileMask"></div>
@@ -867,6 +929,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <div class="run-toolbar">
         <button type="button" class="btn ghost" id="runBackBtn" title="Back to Code session">← Code</button>
         <span class="run-title" id="runTitle">Micro-app</span>
+        <button type="button" class="btn ghost" id="runVersionsBtn" data-i18n="run.versions.btn" title="Version history & rollback">🕘</button>
         <button type="button" class="btn ghost" id="runRotateBtn" data-i18n-title="run.rotate.title" title="Rotate micro-app 90°">⟳ 90°</button>
         <button type="button" class="btn ghost" id="runReloadBtn" title="Reload">↻</button>
       </div>
@@ -1099,6 +1162,9 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div class="form-row"><label><input id="cfg_stream_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.streamDebug.label">Show stream debug HUD</span></label>
           <span class="hint" data-i18n="general.streamDebug.hint">Green overlay, upper right, while a reply streams (chars / paint ms). Off by default.</span>
         </div>
+        <div class="form-row"><label><input id="cfg_save_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.saveDebug.label">Enable save diagnostics (on-screen debug panel)</span></label>
+          <span class="hint" data-i18n="general.saveDebug.hint">Logs every save/load to a small bottom-left panel and adds explicit saves after key actions. Hidden until enabled; the setting survives app restarts.</span>
+        </div>
         <div class="form-row"><label data-i18n="general.tavilyKey.label">Tavily API key (fallback search)</label><input id="cfg_tavily_key" type="password" autocomplete="off" placeholder="tvly-..." /><span class="hint" data-i18n="general.tavilyKey.hint">Only used when web search is on and the current endpoint is not Moonshot. Browser CORS may block Tavily from file://.</span></div>
         <div class="form-row"><label data-i18n="general.numCtx.label">Local context window (Ollama num_ctx)</label><input id="cfg_num_ctx" type="number" min="0" step="1024" inputmode="numeric" data-i18n-placeholder="general.numCtx.placeholder" placeholder="Leave empty to use the server default (often 4096)" /><span class="hint" data-i18n="general.numCtx.hint">Ollama silently drops whatever does not fit its context window, and the first thing to go is the system prompt / scenario memory - with no error at all. Set this to the window your model actually supports (8192 / 32768 ...).</span></div>
         <div class="row-2">
@@ -1218,6 +1284,19 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 </div>
 
 <!-- Scenario Modal -->
+<div class="modal-mask hide" id="versionsModal">
+  <div class="modal">
+    <div class="modal-header"><h3 data-i18n="versions.title">Version history</h3><button class="icon-btn" id="closeVersionsBtn">✕</button></div>
+    <div class="modal-body">
+      <p class="hint" id="versionsChatTitle"></p>
+      <div id="versionList" class="version-list"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn ghost" id="versionsDoneBtn" data-i18n="versions.done">Done</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-mask hide" id="scenarioModal">
   <div class="modal">
     <div class="modal-header"><h3 id="scenarioModalTitle" data-i18n="scenario.modal.titleNew">New scenario chat</h3><button class="icon-btn" id="closeScenario">✕</button></div>
@@ -1356,8 +1435,8 @@ const detectLang = () => {
   return n.startsWith("zh") ? "zh" : "en";
 };
 const DEFAULT_PLAN_SYSTEM_PROMPT = "You are a product/planning assistant for HTML micro-apps.\n\nTarget: Android phone, customized Chromium WebView (HtmlShell). Typical Chrome web-platform restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, files, and device APIs exist when the host grants them.\n\nHelp the user pin down what to build. Ask short questions: goal, must-have features, UI, permissions, offline vs online, whether Host AI is needed, edge cases. Reply in the user's language. Do NOT write a full HTML app. Stay on requirements until they finalize.\n\nHOST AI (window.MicroApp in the Run iframe):\n- MicroApp.ai.models() → [{id, provider, model, label}]. This list is the only legal model catalog. No API keys in the page.\n- MicroApp.ai.complete({model, system, messages, prompt, images, temperature}) → Promise<{text, thinking, model}>.\n- messages: OpenAI-shaped. Never fetch vendor URLs. Never read parent.state. Never ask the user for a key.\n- Classify Host AI as exactly one of: none | text | vision.\n  none   = local UI / math / files / preview only; no complete() call.\n  text   = language only; no images[]; do not pick a vision model.\n  vision = the app must send a photo or camera still; only then pass images.\n- Model ids look like provider::model. That is an id format, not a requirement to use any one vendor. Never hardcode an id. The built app must expose a <select> filled from models() when Host AI is text or vision. Default the select to a non-vision id unless Host AI is vision.\n\nFILE LIBRARY (host writes under Download/OmniConduit/):\n- App files: Download/OmniConduit/<appSlug>/ (MicroApp.appName). Unnamed work: Drafts/. Chat photos: media/ (host-owned).\n- await MicroApp.saveFile(filename, blobOrDataUrl) — filename only, no slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard. Never mkdir.\nIf listFiles/readFile throw, fall back to <input type=file>.\nNames: unique, feature prefix (photo_, notes_, data_, rec_), correct extension. Each app has its own folder.";
-const DEFAULT_CODE_SYSTEM_PROMPT = "You are coding HTML micro-apps for a single private user.\n\nTarget: Android phone, customized Chromium WebView (HtmlShell). Typical Chrome web-platform restrictions are lifted; Android OS and Chromium core restrictions still apply. Device APIs work when the host permits them.\n\nHTML ASSEMBLY RULE (strict): Output a complete self-contained HTML document inside a single ```html fence ONLY when the user message contains the exact phrase \"Would you kindly\". Without that phrase: answer, debug, explain, or propose patches in prose — do NOT emit a full HTML app.\n\nWhen assembling: vanilla JS/CSS, mobile-first touch UI, no build step, one file unless asked. UI strings in the user's language.\n\nHOST AI — only if the spec is text or vision:\n- window.MicroApp.ai only. No vendor fetch, no keys, no parent.state, no \"paste a key\" field.\n- On load, fill <select> from MicroApp.ai.models(); persist last-used id if you want. Never hardcode an id as the only option.\n- Default selection: first id/label/model that does not look like vision. If spec is vision, default to the first id that does look like vision; if none, first model and warn that it may not see images.\n- const r = await MicroApp.ai.complete({ model: selectedId, system, prompt, images: vision ? [dataUrl] : [], temperature });\n  Use r.text.\n- Camera stills (vision only): getUserMedia, draw to canvas, toDataURL('image/jpeg', 0.7), longest side ~768px. One still per tap — do not stream frames.\n- If MicroApp.ai is missing: show \"run this page inside Chatbot Code Run mode\".\n- If spec Host AI is none: do not call MicroApp.ai; model picker optional.\n\nFILE SAVES:\n- Descriptive filename + extension + timestamp or counter. Never export.bin / export.jpg as the real name.\n- Preferred: await MicroApp.saveFile(filename, blobOrDataUrl).\n- Fallback: <a download> with blob: or data: URL.\n- Feature-generic prefixes (photo_, data_, note_, recording_, map_, save_, story_).\n\nFILE LIBRARY:\n- App folder Download/OmniConduit/<appSlug>/ ; Drafts/ ; media/ for chat photos.\n- saveFile / listFiles / readFile as above. No slashes in names. No parent.HtmlShell / file:// /sdcard. No mkdir.\n- listFiles/readFile throw → <input type=file>.\nWhen the spec needs stored files, assembled HTML must call those APIs — do not invent a backend path.";
-const DEFAULT_SUMMARIZE_PROMPT = "Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nExactly one of: none | text | vision.\nnone = no model. text = language only (no images). vision = must send a photo/camera still.\nIf text or vision: require MicroApp.ai.complete and a <select> filled by MicroApp.ai.models(). Do not put a specific model id in the implementation prompt. Do not choose vision unless the user asked to understand a picture.\n\n## Constraints\nPlatform: Android WebView (HtmlShell); Chrome web restrictions lifted; OS/Chromium core still apply.\nNo vendor fetch, no parent.state, no user-supplied API keys.\n\n## Implementation prompt\nA single ready-to-send prompt a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, require MicroApp.ai.complete and a model picker from models().\n\n## Files\nnone | save | load | save+load\nIf load or save+load: MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.\nsaveFile(filename, blobOrDataUrl), no slashes, app folder under Download/OmniConduit/<appSlug>/.";
+const DEFAULT_CODE_SYSTEM_PROMPT = "You are coding HTML micro-apps for a single private user.\n\nTarget: Android phone, customized Chromium WebView (HtmlShell). Typical Chrome web-platform restrictions are lifted; Android OS and Chromium core restrictions still apply. Device APIs work when the host permits them.\n\nPROJECT DESK: the current micro-app source is chat.project.files[\"index.html\"].content (separate from the chat transcript). Run mode reads that file as the app. When you edit code you are editing index.html on this desk. Keep changes small and surgical.\n\nAPP QUALITY (when you produce HTML):\n- Vanilla JS/CSS, mobile-first touch UI, no build step, one file unless asked. UI strings in the user's language.\n\nHOST AI (only if the spec is text or vision):\n- window.MicroApp.ai only. No vendor fetch, no keys, no parent.state, no \"paste a key\" field.\n- On load, fill <select> from MicroApp.ai.models(); persist last-used id if you want. Never hardcode an id as the only option.\n- Default selection: first id/label/model that does not look like vision. If spec is vision, default to the first id that does look like vision; if none, first model and warn it may not see images.\n- const r = await MicroApp.ai.complete({ model: selectedId, system, prompt, images: vision ? [dataUrl] : [], temperature }); Use r.text.\n- Camera stills (vision only): getUserMedia, draw to canvas, toDataURL('image/jpeg', 0.7), longest side ~768px. One still per tap — do not stream frames.\n- If MicroApp.ai is missing: show \"run this page inside Chatbot Code Run mode\".\n- If spec Host AI is none: do not call MicroApp.ai; model picker optional.\n\nFILE SAVES (runtime writes by the app):\n- Descriptive filename + extension + timestamp or counter. Never export.bin / export.jpg as the real name.\n- Preferred: await MicroApp.saveFile(filename, blobOrDataUrl).\n- Fallback: <a download> with blob: or data: URL.\n- Feature-generic prefixes (photo_, data_, note_, recording_, map_, save_, story_).\n- App source lives under Download/OmniConduit/<appSlug>/ (MicroApp.appName); unnamed work under Drafts/; chat photos under media/. Never call parent.HtmlShell / parent.Android or use file:// / /sdcard paths directly.\n- await MicroApp.listFiles() / MicroApp.readFile(filename) for load; if they throw, fall back to <input type=file>. Names are single segments (no slashes).";
+const DEFAULT_SUMMARIZE_PROMPT = "Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nExactly one of: none | text | vision.\nnone = no model. text = language only (no images). vision = must send a photo/camera still.\nIf text or vision: require MicroApp.ai.complete and a <select> filled by MicroApp.ai.models(). Do not put a specific model id in the implementation prompt. Do not choose vision unless the user asked to understand a picture.\n\n## Constraints\nPlatform: Android WebView (HtmlShell); Chrome web restrictions lifted; OS/Chromium core still apply.\nNo vendor fetch, no parent.state, no user-supplied API keys.\n\n## Build workflow\nThe first build runs with the harness OFF and must emit a full document (a prompt beginning with the phrase \"Would you kindly\"). Later refinements run with the harness ON and edit the desk file index.html through file tools (find / edit_file / write_file), not by re-pasting the whole page.\n\n## Implementation prompt\nA single ready-to-send prompt a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the first build assembles one full HTML document in a single ```html fence. Be specific and complete. If Host AI is not none, require MicroApp.ai.complete and a model picker from models(). The same spec should also read naturally as a later edit prompt (without \"Would you kindly\") that describes the change to index.html.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.\nsaveFile(filename, blobOrDataUrl), no slashes, app folder under Download/OmniConduit/<appSlug>/.";
 
 const DEFAULT_STATE = {
   theme: "light",
@@ -1397,6 +1476,7 @@ const DEFAULT_STATE = {
     codeHarness:false,      // Code mode: run_code tool loop (isolated from webSearch)
     codeHarnessMode:"auto", // auto | manual
     streamDebug:false,      // green stream HUD, Settings toggle
+    saveDebug:false,        // on-screen save diagnostics panel (Settings → General)
     tavilyKey:"",
     numCtx:"",              // Ollama num_ctx，留空 = 用服务端默认（常见 4096）
     keepAlive:"30m",        // Ollama keep_alive，避免每轮冷加载撞上连接看门狗
@@ -1565,6 +1645,21 @@ const I18N = {
     "run.saved":"Saved",
     "run.enterName":"Name for this micro-app:",
     "run.confirmDelete":"Delete this saved micro-app?",
+    "run.versions.btn":"Version history & rollback",
+    "versions.title":"Version history",
+    "versions.done":"Done",
+    "versions.empty":"No versions yet. Every harness edit and full rewrite is saved here so you can roll back or fork.",
+    "versions.current":"Current",
+    "versions.currentHint":"This is the version now on the desk.",
+    "versions.rewrite":"Full rewrite",
+    "versions.edit":"Edit",
+    "versions.seed":"Initial content",
+    "versions.restore":"Restore",
+    "versions.fork":"Fork chat",
+    "versions.restored":"Rolled back to version from {0}.",
+    "versions.forked":"Rolled back. Continue from this version.",
+    "versions.sizeFmt":"{0} → {1} chars",
+    "versions.noPrompt":"(edit via tools)",
     "code.system.hint":"You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, etc. work). Always output a complete self-contained HTML document inside a single ```html code fence when the user asks for an app or page.",
 
     "plan.handoff.prompt":"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: require MicroApp.ai.complete (never vendor fetch / parent.state / user API keys). Vision photos use JPEG data URLs. Model ids come only from MicroApp.ai.models(); never hardcode one. Include a model <select> from MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.\n\nFILE LIBRARY (Run iframe; host writes under Download/OmniConduit/):\n- Saved app files live in Download/OmniConduit/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/OmniConduit/Drafts/.\n- Chat-uploaded photos go to Download/OmniConduit/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
@@ -1604,6 +1699,13 @@ const I18N = {
     "harness.toggle.on":"Harness · on",
     "harness.toggle.off":"Harness · off",
     "harness.mode.auto":"Harness · auto",
+    "harness.auto.title":"Code harness (auto) — first message builds, later messages edit",
+    "harness.auto.on":"Harness · auto · on",
+    "harness.auto.off":"Harness · auto · off (will build a full draft)",
+    "harness.toManual":"Switched to Manual ⚙ — click to toggle on/off",
+    "harness.msg.updated":"Applied the change to index.html (updated via the editor).",
+    "harness.stayAuto":"Stays in Auto — change mode in Settings → Code harness",
+
     "harness.auto.pressHint":"Auto mode: turn Auto off in Settings → Code harness to use ⚙ manually",
     "general.harnessMode.label":"Code harness",
     "general.harnessMode.auto":"Auto — off on first send / Would you kindly, on after",
@@ -1611,6 +1713,8 @@ const I18N = {
     "general.harnessMode.hint":"Auto: first Code prompt and any “Would you kindly” stay off. Later turns on. Manual: ⚙ only.",
     "general.streamDebug.label":"Show stream debug HUD",
     "general.streamDebug.hint":"Green overlay, upper right, while a reply streams. Off by default.",
+    "general.saveDebug.label":"Enable save diagnostics (on-screen debug panel)",
+    "general.saveDebug.hint":"Logs every save/load to a small bottom-left panel and adds explicit saves after key actions. Hidden until enabled; the setting survives app restarts.",
     "send.title":"Send",
     "stop.title":"Stop",
     "status.connecting":"Connecting…",
@@ -1958,6 +2062,21 @@ const I18N = {
     "run.saved":"已保存",
     "run.enterName":"给这个微应用起个名字：",
     "run.confirmDelete":"删除这个已保存的微应用？",
+    "run.versions.btn":"版本历史与回滚",
+    "versions.title":"版本历史",
+    "versions.done":"完成",
+    "versions.empty":"还没有版本。每一次代码修改和整体重写都会记录在这里，可回滚或分叉。",
+    "versions.current":"当前",
+    "versions.currentHint":"这就是当前桌面上的版本。",
+    "versions.rewrite":"整体重写",
+    "versions.edit":"编辑",
+    "versions.seed":"初始内容",
+    "versions.restore":"恢复此版本",
+    "versions.fork":"分叉对话",
+    "versions.restored":"已回滚到 {0} 的版本。",
+    "versions.forked":"已回滚。请从这一版本继续。",
+    "versions.sizeFmt":"{0} → {1} 字符",
+    "versions.noPrompt":"（通过工具修改）",
     "code.system.hint":"你在编写可在真实 Chromium WebView 中运行的 HTML 微应用（摄像头、传感器、视频等可用）。当用户要应用或页面时，请始终用单个 ```html 代码围栏输出完整自包含 HTML 文档。",
 
     "plan.handoff.prompt":"请把本次对话总结成一份可直接交给编程模型的 HTML 微应用规格说明。\n\n只输出以下章节（不要前言、不要元评论）：\n\n## 目标\n一段话说明要做什么。\n\n## 功能\n必须实现的功能列表。\n\n## UI / 交互\n布局、交互、移动端注意点。\n\n## Host AI\n填写 none | text | vision 之一。\n若为 text 或 vision：必须用 MicroApp.ai.complete，禁止自己 fetch 厂商、禁止读 parent.state、禁止向用户要 API key。看图用 JPEG data URL。模型 id 只能来自 MicroApp.ai.models()，不要写死某个 id。用 MicroApp.ai.models() 做模型下拉框。\n\n## 约束\n运行环境：小米 14、Android 16、无 root；定制 Chromium WebView（HtmlShell），Chrome 浏览器级限制已放开，Android OS / Chromium 核心限制仍在。权限、离线/在线、性能等。\n\n## 实现提示词\n一段可直接发送给编程模型的完整提示词，必须以精确短语 \"Would you kindly\" 开头，以便编程模型输出单个 ```html 围栏内的完整 HTML 文档。要具体、完整。若 Host AI 不是 none，提示词必须要求使用 MicroApp.ai.complete 和模型选择器。\n\nFILE LIBRARY (Run iframe; host writes under Download/OmniConduit/):\n- Saved app files live in Download/OmniConduit/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/OmniConduit/Drafts/.\n- Chat-uploaded photos go to Download/OmniConduit/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
@@ -1997,6 +2116,13 @@ const I18N = {
     "harness.toggle.on":"线束 · 开",
     "harness.toggle.off":"线束 · 关",
     "harness.mode.auto":"线束 · 自动",
+    "harness.auto.title":"代码线束（自动）— 首条搭建，之后修改",
+    "harness.auto.on":"线束 · 自动 · 开",
+    "harness.auto.off":"线束 · 自动 · 关（将生成完整草稿）",
+    "harness.toManual":"已切到手动 ⚙ — 点击可开关",
+    "harness.msg.updated":"已将修改应用到 index.html（通过编辑器工具更新）。",
+    "harness.stayAuto":"保持自动 — 可在 设置 → 代码线束 中改模式",
+
     "harness.auto.pressHint":"自动模式：请在 设置 → 代码线束 中关闭自动，才能用 ⚙ 手动切换",
     "general.harnessMode.label":"代码线束",
     "general.harnessMode.auto":"自动 — 首条 / Would you kindly 关闭，之后打开",
@@ -2004,6 +2130,8 @@ const I18N = {
     "general.harnessMode.hint":"自动：Code 第一条和带 Would you kindly 的发送保持关闭；之后打开。手动：只由 ⚙ 控制。",
     "general.streamDebug.label":"显示流式调试浮层",
     "general.streamDebug.hint":"回复生成时右上角绿色浮层。默认关。",
+    "general.saveDebug.label":"启用保存诊断（屏幕内调试面板）",
+    "general.saveDebug.hint":"把每次保存/加载记录到底部左侧小面板，并在关键操作后显式保存。默认隐藏；该设置可跨重启保留。",
     "send.title":"发送",
     "stop.title":"停止",
     "status.connecting":"连接中…",
@@ -2274,6 +2402,95 @@ function createWelcomeChat(){
   saveState();
 }
 
+let _saveDebugLog = [];
+
+function saveDebugEnabled(){
+  try{ return !!(state && state.general && state.general.saveDebug); }catch(e){ return false; }
+}
+function logSaveDebug(msg, level){
+  level = level || "ok";
+  const line = "[" + new Date().toLocaleTimeString() + "] " + msg;
+  _saveDebugLog.push({ line: line, level: level });
+  if(_saveDebugLog.length > 200) _saveDebugLog.shift();
+  if(saveDebugEnabled()){
+    try{
+      const box = document.getElementById("saveDebugLog");
+      if(box){
+        const d = document.createElement("div");
+        d.className = level;
+        d.textContent = line;
+        box.appendChild(d);
+        box.scrollTop = box.scrollHeight;
+      }
+    }catch(e){}
+  }
+  try{ console.log("[SAVE]", line); }catch(e){}
+}
+function renderSaveDebugPanel(){
+  const p = document.getElementById("saveDebugPanel");
+  if(!p) return;
+  p.classList.toggle("hide", !saveDebugEnabled());
+  if(saveDebugEnabled()){
+    const box = document.getElementById("saveDebugLog");
+    if(box && !box.dataset.initialized){
+      box.innerHTML = "";
+      _saveDebugLog.forEach(e => {
+        const d = document.createElement("div");
+        d.className = e.level;
+        d.textContent = e.line;
+        box.appendChild(d);
+      });
+      box.dataset.initialized = "1";
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+}
+function updateSettingsDebugCheckbox(){
+  const el = document.getElementById("cfg_save_debug");
+  if(el) el.checked = saveDebugEnabled();
+}
+function toggleSaveDebug(){
+  if(!state.general) state.general = {};
+  state.general.saveDebug = !state.general.saveDebug;
+  try{ if(typeof saveState === "function") saveState(); }catch(e){ logSaveDebug("toggle save failed: " + ((e&&e.message)||e), "err"); }
+  renderSaveDebugPanel();
+  updateSettingsDebugCheckbox();
+}
+function queueDiagnosticSave(tag){
+  if(!saveDebugEnabled()) return;
+  logSaveDebug("explicit deferred save from " + tag, "ok");
+  setTimeout(()=>{
+    try{ if(typeof saveState === "function") saveState(); }
+    catch(e){ logSaveDebug("deferred save (" + tag + ") failed: " + ((e&&e.message)||e), "err"); }
+  }, 100);
+}
+function testLocalStorage(){
+  logSaveDebug("testLocalStorage() ENTER", "ok");
+  try{
+    const key = "chatbox_test_" + Date.now();
+    const val = "test_" + Math.random();
+    localStorage.setItem(key, val);
+    const read = localStorage.getItem(key);
+    if(read === val){
+      logSaveDebug("localStorage write+read OK: " + read, "ok");
+      alert("localStorage OK\nvalue: " + read);
+    }else{
+      logSaveDebug("localStorage read mismatch: " + read, "err");
+      alert("localStorage read mismatch!");
+    }
+    localStorage.removeItem(key);
+  }catch(e){
+    logSaveDebug("localStorage test FAILED: " + ((e&&e.message)||e), "err");
+    alert("localStorage test FAILED:\n" + ((e&&e.message)||e));
+  }
+}
+function forceSaveState(){
+  logSaveDebug("forceSaveState() triggered by user", "ok");
+  const ok = (typeof saveState === "function") ? saveState() : false;
+  logSaveDebug("forceSaveState() returned " + ok, "ok");
+  alert("saveState returned: " + ok);
+}
+
 let state = loadState();
 let pendingAttachments = []; // {kind:'image'|'file', name, mime, dataUrl?, text?}
 // 每个会话独立的流式状态：chatId -> { controller, phase }
@@ -2515,7 +2732,11 @@ function maybeAutoScroll(){
 function loadState(){
   try{
     const raw = localStorage.getItem(LS_KEY);
-    if(!raw) return structuredClone(DEFAULT_STATE);
+    logSaveDebug("loadState() raw size=" + (raw ? raw.length : 0), "ok");
+    if(!raw){
+      logSaveDebug("loadState() no saved state, using defaults", "warn");
+      return structuredClone(DEFAULT_STATE);
+    }
     const s = JSON.parse(raw);
     // shallow merge defaults
     const merged = Object.assign(structuredClone(DEFAULT_STATE), s, {
@@ -2528,6 +2749,12 @@ function loadState(){
       for(const c of merged.chats){
         if(c.mode === "chat") c.mode = "plan";
         if(c.mode !== "plan" && c.mode !== "code" && c.mode !== "general") c.mode = "plan";
+      }
+      // Project desk migration: every Code chat gets a desk. Legacy chats without
+      // one are seeded from the newest full HTML in their transcript (no re-run needed
+      // after a reload), recorded as a one-time migration history entry.
+      for(const c of merged.chats){
+        seedProjectDesk(c);
       }
     }
     if(!merged.activeGeneralChatId) merged.activeGeneralChatId = null;
@@ -2582,8 +2809,13 @@ function loadState(){
         gg.reasoningEffortCode = gg.reasoningEffort;
     }
     merged.general = gg;
+    logSaveDebug("loadState() merged chats=" + (Array.isArray(merged.chats) ? merged.chats.length : 0), "ok");
     return merged;
-  }catch(e){ console.error(e); return structuredClone(DEFAULT_STATE); }
+  }catch(e){
+    try{ logSaveDebug("loadState() FAILED: " + ((e && e.message) || e), "err"); }catch(_){}
+    console.error(e);
+    return structuredClone(DEFAULT_STATE);
+  }
 }
 function isQuotaExceeded(e){
   return e && (e.name==="QuotaExceededError" || e.name==="NS_ERROR_DOM_QUOTA_REACHED" || e.code===22 || e.code===1014);
@@ -2603,47 +2835,223 @@ function slimAttachmentForStorage(a, keepFullBytes){
   else if(!out.thumbUrl && a.dataUrl && a.dataUrl.length < 80000) out.thumbUrl = a.dataUrl;
   return out;
 }
-function cloneStateForStorage(keepAttachmentMessages){
+/* Desk history on disk must NOT store 50× before+after full HTML copies.
+   Live `state` still keeps full snapshots for the Versions panel this session.
+   Persisted rows keep metadata always, and `after` only for the newest N edits.
+   `before` is never written — restore reconstructs it from the previous after. */
+const DESK_SNAPSHOTS_KEEP = 3;
+function slimDeskHistoryEntry(e, keepAfter){
+  if(!e) return e;
+  const out = {
+    id: e.id,
+    path: e.path || "index.html",
+    prompt: String(e.prompt||"").slice(0, 240),
+    fullRewrite: !!e.fullRewrite,
+    legacy: !!e.legacy,
+    tool: e.tool || "",
+    strategy: e.strategy || "",
+    at: e.at,
+    userAt: e.userAt || null,
+    beforeLen: e.before != null ? String(e.before).length : (Number(e.beforeLen)||0),
+    afterLen: e.after != null ? String(e.after).length : (Number(e.afterLen)||0)
+  };
+  if(keepAfter && e.after != null) out.after = e.after;
+  return out;
+}
+function slimProjectsInClone(s, snapshotKeep){
+  const keepN = Math.max(0, Number(snapshotKeep)||0);
+  for(const chat of (s.chats||[])){
+    const pr = chat.project;
+    if(!pr) continue;
+    const hist = Array.isArray(pr.history) ? pr.history : [];
+    const start = Math.max(0, hist.length - keepN);
+    pr.history = hist.map((e, i) => slimDeskHistoryEntry(e, i >= start));
+    const cur = pr.files && pr.files[pr.currentFile || "index.html"];
+    const curC = cur && cur.content;
+    if(curC != null && pr.history.length){
+      const last = pr.history[pr.history.length-1];
+      if(last && last.after === curC) delete last.after;
+    }
+  }
+}
+function dropDeskFileBodies(s){
+  for(const chat of (s.chats||[])){
+    const pr = chat.project;
+    if(!pr || !pr.files) continue;
+    for(const path of Object.keys(pr.files)){
+      const f = pr.files[path];
+      if(f && typeof f === "object") f.content = "";
+    }
+    if(Array.isArray(pr.history)){
+      for(const e of pr.history){
+        if(!e) continue;
+        delete e.after;
+        delete e.before;
+      }
+    }
+  }
+}
+/* Dedup during serialization only. A Code chat's current HTML lives authoritatively
+   on the project desk (chat.project.files["index.html"].content). Assistant messages
+   may still carry the same full ```html fence from the build turn, which would
+   double the persisted size. Persisted messages replace that document with a compact
+   placeholder; the live transcript and the desk keep the full HTML this session.
+   Non-Code chats and Code chats with no desk content are left untouched. */
+function stripHtmlDocumentsFromMessages(messages){
+  if(!Array.isArray(messages)) return messages;
+  return messages.map(m => {
+    if(!m || m.role !== "assistant" || !m.content) return m;
+    const content = String(m.content);
+    const hasFullDoc = /```(?:html|HTML)\s*\n[\s\S]*?<\/html>[\s\S]*?```/i.test(content)
+      || /<!DOCTYPE\s+html[\s\S]*?<\/html>/i.test(content);
+    if(!hasFullDoc) return m;
+    const clone = Object.assign({}, m);
+    clone.content = content.replace(
+      /(```(?:html|HTML)\s*\n[\s\S]*?<\/html>[\s\S]*?```|<!DOCTYPE\s+html[\s\S]*?<\/html>)/gi,
+      "[HTML document saved in project desk]"
+    );
+    return clone;
+  });
+}
+function cloneStateForStorage(keepAttachmentMessages, snapshotKeep){
   const s = structuredClone(state);
   const keep = Math.max(0, Number(keepAttachmentMessages)||0);
-  for(const chat of (s.chats||[])){
-    const msgs = chat.messages||[];
+  const snaps = (snapshotKeep == null) ? DESK_SNAPSHOTS_KEEP : Math.max(0, Number(snapshotKeep)||0);
+  const chats = Array.isArray(s.chats) ? s.chats : [];
+  // 1) Dedup: only the desk keeps the full HTML for Code chats that have one on file.
+  for(const chat of chats){
+    const pr = chat && chat.project;
+    if(chat && chat.mode === "code" && pr && pr.files && pr.files["index.html"] && pr.files["index.html"].content){
+      chat.messages = stripHtmlDocumentsFromMessages(chat.messages);
+    }
+  }
+  // 2) Slim attachments; drop any dataUrl that is not kept full (defensive), and cap
+  //    oversized kept dataUrls so a single huge image cannot blow the quota again.
+  for(const chat of chats){
+    if(!chat || !Array.isArray(chat.messages)) continue;
+    const msgs = chat.messages;
     const withAttachments = msgs.filter(m => (m.attachments||[]).length);
     const keepSet = new Set(withAttachments.slice(-keep));
     for(const m of msgs){
       if(!(m.attachments||[]).length) continue;
       const full = keepSet.has(m);
-      m.attachments = m.attachments.map(a => slimAttachmentForStorage(a, full));
+      const next = m.attachments.map(a => slimAttachmentForStorage(a, full));
+      for(const a of next){
+        if(!a || !a.dataUrl) continue;
+        if(!full) delete a.dataUrl;
+        else if(a.dataUrl.length > 250000) delete a.dataUrl;
+      }
+      m.attachments = next;
     }
   }
+  // 3) Secondary safeguards: cap messages per persisted chat; in-memory keeps all.
+  for(const chat of chats){
+    if(chat && Array.isArray(chat.messages) && chat.messages.length > 200){
+      chat.messages = chat.messages.slice(-200);
+    }
+  }
+  if(chats.length > 50){
+    const active = new Set();
+    for(const k of ["activeChatId","activeGeneralChatId","activePlanChatId","activeCodeChatId"]){
+      if(s[k]) active.add(s[k]);
+    }
+    const sorted = chats.slice().sort((a,b)=> (b.createdAt||0)-(a.createdAt||0));
+    const kept = sorted.slice(0, 50);
+    for(const c of sorted.slice(50)){
+      if(active.has(c && c.id) && !kept.some(x => x.id === c.id)) kept.push(c);
+    }
+    s.chats = kept;
+  }
+  slimProjectsInClone(s, snaps);
   return s;
 }
 function saveState(){
+  logSaveDebug("saveState() ENTER", "ok");
   const configuredKeep = Math.max(0, Number(state.general?.attachmentKeepRecent ?? 1)||0);
-  const attempts = [...new Set([configuredKeep, 1, 0])];
+  const attempts = [
+    { att: configuredKeep, snaps: DESK_SNAPSHOTS_KEEP },
+    { att: 1, snaps: DESK_SNAPSHOTS_KEEP },
+    { att: 0, snaps: DESK_SNAPSHOTS_KEEP },
+    { att: 0, snaps: 1 },
+    { att: 0, snaps: 0 }
+  ];
   let lastErr = null;
-  for(const keep of attempts){
+  let rawSize = 0;
+  try{ rawSize = JSON.stringify(state).length; }catch(e){}
+  for(const step of attempts){
     try{
-      localStorage.setItem(LS_KEY, JSON.stringify(cloneStateForStorage(keep)));
+      const payload = JSON.stringify(cloneStateForStorage(step.att, step.snaps));
+      logSaveDebug("size before dedup: " + rawSize + ", after: " + payload.length, "ok");
+      logSaveDebug("attempt keep=" + step.att + " snaps=" + step.snaps + " size=" + payload.length + " bytes", "ok");
+      localStorage.setItem(LS_KEY, payload);
+      logSaveDebug("saveState() SUCCESS keep=" + step.att + " size=" + payload.length, "ok");
+      showSaveStatus("saved");
       return true;
     }catch(e){
       lastErr = e;
+      logSaveDebug("attempt failed: " + ((e && e.name) || "Error") + " " + ((e && e.message) || ""), "err");
+      showSaveStatus("save failed, trimming…");
       if(!isQuotaExceeded(e)) break;
     }
   }
-  console.warn("Chatbox Lite state was too large for localStorage; dropped persisted attachment payloads.", lastErr);
+  console.warn("Chatbox Lite state was too large for localStorage; dropping reasoning / desk bodies.", lastErr);
   try{
-    const slim = cloneStateForStorage(0);
+    logSaveDebug("LAST RESORT 1: dropping reasoning", "warn");
+    const slim = cloneStateForStorage(0, 0);
     for(const chat of (slim.chats||[])){
       for(const m of (chat.messages||[])) delete m.reasoning;
     }
-    localStorage.setItem(LS_KEY, JSON.stringify(slim));
+    const payload1 = JSON.stringify(slim);
+    localStorage.setItem(LS_KEY, payload1);
+    logSaveDebug("saveState() SUCCESS (chat trimmed) size=" + payload1.length, "ok");
+    showSaveStatus("saved (chat trimmed)", 2400);
+    return true;
+  }catch(e){
+    lastErr = e;
+  }
+  try{
+    const slim = cloneStateForStorage(0, 0);
+    for(const chat of (slim.chats||[])){
+      for(const m of (chat.messages||[])) delete m.reasoning;
+    }
+    dropDeskFileBodies(slim);
+    const payload2 = JSON.stringify(slim);
+    localStorage.setItem(LS_KEY, payload2);
+    logSaveDebug("saveState() SUCCESS (desk dropped) size=" + payload2.length, "ok");
+    showSaveStatus("saved — desk snapshots dropped (storage full)", 3200);
     return true;
   }catch(e){
     console.error("Failed to save Chatbox Lite state.", e);
+    logSaveDebug("saveState() FAILED: " + ((e && e.name) || "Error") + " " + ((e && e.message) || ""), "err");
+    showSaveStatus("save failed — storage full. Export a backup.", 4000);
     return false;
   }
 }
+
+/* Visible save feedback on the composer status hint. The Android WebView has no
+   usable dev console, so every save path reports its outcome on screen. We reuse
+   flashStatus so the hint's single timeout stays the source of truth; the fallback
+   below only runs if flashStatus is somehow unavailable. */
+function showSaveStatus(text, ms){
+  const msg = String(text || "");
+  if(typeof flashStatus === "function"){ flashStatus(msg, ms || 1600); return; }
+  const hint = document.getElementById("statusHint");
+  if(!hint) return;
+  hint.textContent = msg;
+  clearTimeout(showSaveStatus._t);
+  showSaveStatus._t = setTimeout(()=>{ if(hint.textContent === msg) hint.textContent = ""; }, ms || 3000);
+}
+
+/* Manual save trigger for debugging: tap the composer status hint to force a save
+   immediately instead of waiting for an automatic trigger. Harmless to leave in. */
+(function attachSaveHint(){
+  try{
+    const hint = document.getElementById("statusHint");
+    if(!hint || hint.dataset.saveBound) return;
+    hint.dataset.saveBound = "1";
+    hint.addEventListener("click", ()=>{ if(typeof saveState === "function"){ try{ saveState(); }catch(e){ console.warn(e); } } });
+  }catch(e){}
+})();
 
 /* ------------------------- Marked setup ------------------------- */
 marked.setOptions({
@@ -3319,11 +3727,13 @@ function newChat(){
     mode,
     messages: [], createdAt: Date.now()
   };
+  if(mode === "code") ensureProject(chat);
   state.chats.unshift(chat);
   state.activeChatId = id;
   setActiveIdForMode(mode, id);
   saveState(); renderChatList(); renderMessages(); updateTopBar();
   updateNewChatBtnLabel();
+  queueDiagnosticSave("newChat");
   closeMobileSidebar();
   // Avoid focus on mobile — focus triggers iOS keyboard immediately
   if(window.matchMedia && !window.matchMedia("(max-width: 768px)").matches){
@@ -3348,6 +3758,7 @@ function deleteChat(id){
     if(hasConfiguredLLM()) newChat();
     else { createWelcomeChat(); renderChatList(); renderMessages(); updateTopBar(); }
   } else { saveState(); renderChatList(); renderMessages(); updateTopBar(); }
+  queueDiagnosticSave("deleteChat");
 }
 function renameChat(id){
   const c = state.chats.find(x=>x.id===id); if(!c) return;
@@ -3357,6 +3768,7 @@ function renameChat(id){
     c.titleLocked = true;
     c.autoTitleDone = true;
     saveState(); renderChatList(); updateTopBar();
+    queueDiagnosticSave("renameChat");
   }
 }
 function switchChat(id){
@@ -3368,6 +3780,7 @@ function switchChat(id){
   syncComposerUI(); // 切换会话后，按目标会话是否在流式中刷新发送/停止按钮
   if(appMode === "cli") cliRenderTranscript();
   closeMobileSidebar();
+  queueDiagnosticSave("switchChat");
 }
 
 /* Clear the LLM context but keep visible history. Inserts a divider marker.
@@ -3451,8 +3864,16 @@ function defaultPlanSystemPrompt(){
     || "You are a helpful planning assistant. Answer in the user's language.";
 }
 function defaultCodeSystemPrompt(){
-  return (state.general.codeSystemPrompt||"").trim()
-    || 'You are coding HTML micro-apps. Output a complete self-contained HTML document in one ```html fence ONLY when the user says "Would you kindly". Otherwise debug/explain without a full HTML dump. Prefer vanilla JS/CSS and MicroApp.saveFile for downloads.';
+  // The user-editable Code base prompt (platform + desk rules, harness-neutral).
+  return (state.general.codeSystemPrompt||"").trim() || DEFAULT_CODE_SYSTEM_PROMPT;
+}
+/* Harness-state directive appended by effectiveSystemPrompt so the model picks the
+   right path. Kept short: DeepSeek Flash follows crisp structure better than prose. */
+function codeHarnessBuildDirective(){
+  return "CURRENT MODE: FULL BUILD (harness off). When the user message contains the exact phrase \"Would you kindly\", output a complete self-contained HTML document inside a single ```html fence and nothing else after it. That document becomes index.html on the project desk. Without the phrase \"Would you kindly\", do NOT output a full HTML app \u2014 answer, debug, or propose patches in prose.";
+}
+function codeHarnessEditDirective(){
+  return "CURRENT MODE: EDIT EXISTING APP (harness on). The current micro-app is stored as index.html in the project desk. Use the available file tools. For a small change: first call find to locate the exact snippet, then edit_file({path, old_string, new_string}). Use write_file only when the user explicitly asks for a full rewrite or a patch would be too brittle. After changes call run_preview to reload the Run iframe. Do NOT output a full ```html fence unless write_file is impossible.";
 }
 function defaultSummarizePrompt(){
   return (state.general.summarizePrompt||"").trim()
@@ -3501,13 +3922,20 @@ function effectiveSystemPrompt(chat){
   // Prefer chat.mode so a background stream in the other mode stays correct.
   const mode = chat && chat.mode ? normalizeChatMode(chat.mode)
     : (typeof appMode !== "undefined" ? currentModeKey() : "plan");
-  const base = mode === "code" ? defaultCodeSystemPrompt()
-    : mode === "general" ? defaultGeneralSystemPrompt()
-    : defaultPlanSystemPrompt();
-  const harness = (mode === "code" && typeof codeHarnessOn === "function" && codeHarnessOn())
-    ? harnessSystemAppendix()
-    : "";
-  return base + replyLengthInstruction(mode) + harness;
+  // Code mode: the model must get a base that matches the current harness state.
+  // General/Plan stay as before.
+  let base, stateDirective = "", toolAppendix = "";
+  if(mode === "code"){
+    base = defaultCodeSystemPrompt();                 // platform + desk rules (neutral)
+    const on = (typeof codeHarnessOn === "function" && codeHarnessOn(chat));
+    stateDirective = on ? codeHarnessEditDirective() : codeHarnessBuildDirective();
+    if(on) toolAppendix = (typeof harnessSystemAppendix === "function") ? harnessSystemAppendix() : "";
+  }else if(mode === "general"){
+    base = defaultGeneralSystemPrompt();
+  }else{
+    base = defaultPlanSystemPrompt();
+  }
+  return base + replyLengthInstruction(mode) + stateDirective + toolAppendix;
 }
 
 function buildScenarioSystemPrompt(scenario, summary){
@@ -3912,25 +4340,29 @@ function microAppReadFile(name, folder){
 
 
 function harnessSystemAppendix(){
-  return `
-
-CODE HARNESS (on): the only tool you may call is run_code. Do not emit web_search or invent other tool names.
-run_code({ code, description }) — code is the BODY of an async function. Top-level await and return work.
-Inside the program call await tools.name(args). Tools:
-- listFiles({ folder? })
-- readFile({ name, folder? }) → { ok, name, mime, text?, dataUrl?, error? }  (text decoded UTF-8 when mime is text/json/html/js/csv/svg)
-- writeFile({ name, content, folder?, mime? })  snapshots previous bytes then saves
-- runPreview({ html?, show? })  html omitted → latest html fence in this chat. Assigns srcdoc first, waits for load, then opens Run view (show:false keeps you on chat). After preview, call consoleTail and domText.
-- consoleTail({ n? })  last n iframe console / onerror lines (default 40)
-- domText({ max? })  Run iframe body innerText
-- rollback({ name? })  restore last writeFile snapshot
-done ≠ looks done: after writeFile+runPreview, call consoleTail and domText. If console has errors or body is empty, fix and preview again. Stop when console is clean or you returned a real error. Max a few run_code calls. Identical code three times means change approach or stop.`;
+  // Reference the editor-tool surface so the model edits index.html surgically;
+  // run_code stays available for free-form scripted operations.
+  return [
+    "",
+    "CODE HARNESS (on): the app is stored as index.html in the project desk. Edit that file with the tools below. Do NOT emit a full ```html fence unless write_file is impossible. Do not invent other tool names or call web_search.",
+    "Editor tools (preferred for every change):",
+    "  - view_file({ path }) → returns the current file text with line numbers",
+    "  - find({ path, query }) → line-anchored matches of a snippet or pattern",
+    "  - edit_file({ path, old_string, new_string }) → surgical replace of the exact snippet",
+    "  - write_file({ path, content }) → full overwrite (only for an explicit full rewrite or a brittle patch)",
+    "  - run_preview() → reload the Run iframe with the current desk file and wait for load",
+    "Workflow for a change: view_file to see the area, find the exact snippet, edit_file the smallest unique span, then run_preview. After preview read the iframe console/body (consoleTail / domText) to confirm; if it errors or is empty, fix and preview again.",
+    "Support tools: consoleTail({ n }) last iframe console lines, domText({ max }) rendered body text — both only meaningful after run_preview.",
+    "Secondary (free-form only): run_code({ code, description }) runs an async JS body; inside it call await tools.name(args) against the same tool set. Use run_code when no single editor tool fits — not for routine edits.",
+    "Stop when the console is clean or you returned a real error. Identical code or patch three times means change approach or stop.",
+    ""
+  ].join("\n");
 }
 const RUN_CODE_TOOL = {
   type:"function",
   function:{
     name:"run_code",
-    description:"Run an async JS program against host tools (files, preview, console). Only tool callable in Code harness. Call tools as await tools.name(args) inside code.",
+    description:"Secondary tool for free-form scripted operations that the editor tools cannot express. Runs an async JS body against the host tool set; call tools as await tools.name(args) inside code. Prefer view_file/find/edit_file/write_file/run_preview for routine edits.",
     parameters:{
       type:"object",
       properties:{
@@ -3941,11 +4373,38 @@ const RUN_CODE_TOOL = {
     }
   }
 };
+/* ---- Phase 3: first-class editor tools for the Code harness ----
+   The model calls these by name (OpenAI function calling) instead of writing JS.
+   All file tools act on the CURRENT chat's project desk (chat.project.files),
+   NOT on the Android Downloads/OmniConduit store — the desk is the Run source.
+   consoleTail/domText/run_code are kept from the previous harness surface. */
+function toolSchema(name, description, props, required){
+  return { type:"function", function:{ name, description, parameters:{ type:"object", properties: props, required: required || [] } } };
+}
+const P_PATH = { type:"string", description:"File path inside the project desk. Defaults to index.html." };
+const P_OFFSET = { type:"integer", description:"1-based starting line. Default 1." };
+const P_LIMIT = { type:"integer", description:"Max lines to return. Default 150." };
+const P_QUERY = { type:"string", description:"Text you want to locate. May differ from the file in whitespace or line breaks — fuzzy matching is applied." };
+const P_OLD = { type:"string", description:"The exact existing text to replace (copy it from view_file/find output; whitespace may differ slightly). Only the first match is replaced." };
+const P_NEW = { type:"string", description:"The replacement text." };
+const P_CONTENT = { type:"string", description:"The complete new file content." };
+const EDITOR_TOOLS = [
+  toolSchema("view_file", "Read a window of a project file from the desk (plain text, paginated). Use it before editing to see the current source; copy the exact snippet into find/edit_file.", { path: P_PATH, offset: P_OFFSET, limit: P_LIMIT }, ["path"]),
+  toolSchema("find", "Locate a snippet inside a project file using fuzzy matching (exact, whitespace/line-ending tolerant, or per-line trimmed). Returns the exact matched text plus context and a suggested old_string for edit_file.", { path: P_PATH, query: P_QUERY }, ["path","query"]),
+  toolSchema("edit_file", "Apply a surgical replacement of old_string with new_string in a project file (first occurrence). Tries the exact match first, then fuzzy matches. Snapshot goes to project.history and the file version increments. Returns ok plus the file version; then call run_preview.", { path: P_PATH, old_string: P_OLD, new_string: P_NEW }, ["path","old_string","new_string"]),
+  toolSchema("write_file", "Completely overwrite a project file (snapshot + version bump). Use only for a full rewrite or when a patch is too brittle. Then call run_preview.", { path: P_PATH, content: P_CONTENT }, ["path","content"]),
+  toolSchema("run_preview", "Load the current project index.html into the Run iframe (switches to Run view). Call after edit_file/write_file.", {}, []),
+  toolSchema("consoleTail", "Last console/onerror lines from the Run iframe (after run_preview).", { n: { type:"integer", description:"Max lines (default 40)." } }, []),
+  toolSchema("domText", "Read the rendered body text of the Run iframe (after run_preview).", { max: { type:"integer", description:"Max characters (default 4000)." } }, []),
+  RUN_CODE_TOOL
+];
 function pickCodeHarnessTools(cfg, chat){
   const mode = chat && chat.mode ? (typeof normalizeChatMode==="function" ? normalizeChatMode(chat.mode) : chat.mode) : (typeof currentModeKey==="function" ? currentModeKey() : "");
   if(mode !== "code") return null;
-  if(typeof codeHarnessOn !== "function" || !codeHarnessOn()) return null;
-  return { kind:"harness", tools:[RUN_CODE_TOOL] };
+  if(typeof codeHarnessOn !== "function" || !codeHarnessOn(chat)) return null;
+  // Phase 3: first-class named tools (view_file/find/edit_file/write_file/run_preview
+  // + consoleTail/domText/run_code). kind:"editor" so resolveToolResult dispatches.
+  return { kind:"editor", tools: EDITOR_TOOLS };
 }
 
 window.__runConsole = window.__runConsole || [];
@@ -4154,9 +4613,10 @@ async function executeRunCode(rawArgs){
   const same = window.__runCodeSeen.filter(x => x === sig).length;
   const logs = [];
   const tools = {};
-  for(const k of Object.keys(harnessTools)){
+  const exposed = Object.assign({}, harnessTools, (typeof editorToolHandlers === "object" && editorToolHandlers) ? editorToolHandlers : {});
+  for(const k of Object.keys(exposed)){
     tools[k] = async (args)=>{
-      const r = await harnessTools[k](args||{});
+      const r = await exposed[k](args||{});
       logs.push(k);
       return r;
     };
@@ -4185,6 +4645,335 @@ async function executeRunCode(rawArgs){
   let text = JSON.stringify(payload);
   if(text.length > 12000) text = text.slice(0, 12000) + "…(truncated)";
   return text;
+}
+
+/* ============================================================
+   Phase 3: editor tools — act on the CURRENT chat project desk.
+   DeepSeek Flash may not quote a file verbatim, so matching is fuzzy:
+   exact → whitespace/line-ending tolerant → per-line trimmed. All edits
+   snapshot into project.history and bump file.version; nothing is written
+   to the Android Downloads store by these tools (that is run_code territory).
+   ============================================================ */
+function editorProject(chat){
+  const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+  if(!c || (typeof normalizeChatMode === "function" ? normalizeChatMode(c.mode) : c.mode) !== "code") return null;
+  return (typeof ensureProject === "function") ? ensureProject(c) : null;
+}
+function editorFilePath(rawPath){
+  let p = String(rawPath == null ? "" : rawPath).replace(/[\/]+/g,"").trim();
+  if(!p) p = "index.html";
+  if(!/^[\w.\- ]+$/.test(p)) p = "index.html";
+  return p;
+}
+function editorArgsObj(rawArgs){
+  try{ const o = typeof rawArgs === "string" ? JSON.parse(rawArgs || "{}") : (rawArgs || {}); return o && typeof o === "object" ? o : {}; }
+  catch(e){ return {}; }
+}
+function editorGetFile(pr, path){
+  if(!pr || !pr.files) return null;
+  if(!pr.files[path]) return null;
+  if(typeof pr.files[path] === "string") pr.files[path] = { content: pr.files[path], version: 0 };
+  if(typeof pr.files[path].content !== "string") pr.files[path].content = "";
+  if(typeof pr.files[path].version !== "number") pr.files[path].version = 0;
+  return pr.files[path];
+}
+/* Last user-message info on a chat, for tagging versions and fork truncation. */
+function deskLastUserRef(chat){
+  if(!chat || !Array.isArray(chat.messages)) return null;
+  for(let i = chat.messages.length - 1; i >= 0; i--){
+    const m = chat.messages[i];
+    if(m && m.role === "user") return { at: m.time || Date.now(), prompt: String(m.content||"") };
+  }
+  return null;
+}
+function editorSnapshot(pr, path, before, after, extra){
+  if(!pr || !Array.isArray(pr.history)) return;
+  pr.history.push(Object.assign({
+    id: (typeof uid === "function" ? uid() : String(Date.now() + Math.random())),
+    path, before, after, prompt: "", userAt: null, fullRewrite:false, at: Date.now()
+  }, extra || {}));
+  if(typeof trimDeskHistory === "function") trimDeskHistory(pr, 50);
+}
+/* Return { start, end, strategy } for the best fuzzy match of needle in haystack,
+   or null. Indices are into the ORIGINAL haystack string. */
+function editorFindSpan(haystack, needle){
+  if(needle == null || needle === "") return null;
+  const h = String(haystack);
+  // 1) exact substring
+  let i = h.indexOf(needle);
+  if(i >= 0) return { start:i, end:i+needle.length, strategy:"exact" };
+  // 2) whitespace/line-ending insensitive: compare the non-whitespace character
+  //    sequences and map the matched span back to ORIGINAL indices. Handles any
+  //    drift in spaces, tabs, CRLF or line breaks (including the model joining
+  //    or splitting lines), while the replacement still targets the real text.
+  const strip = (s, map)=>{
+    let out = "";
+    for(let k = 0; k < s.length; k++){
+      const ch = s[k];
+      if(ch === " " || ch === "\t" || ch === "\r" || ch === "\n") continue;
+      out += ch;
+      if(map) map.push(k);
+    }
+    return out;
+  };
+  const hMap = [];
+  const hFlat = strip(h, hMap);
+  const nMap = [];
+  const nFlat = strip(String(needle), nMap);
+  if(nFlat){
+    const j = hFlat.indexOf(nFlat);
+    if(j >= 0 && j + nFlat.length <= hFlat.length){
+      const s = hMap[j];
+      const e = hMap[j + nFlat.length - 1] + 1;
+      if(s >= 0 && e > s && e <= h.length) return { start:s, end:e, strategy:"normalized" };
+    }
+  }
+  // 3) per-line trimmed: query lines matched as a contiguous trimmed run
+  //    (covers indentation / trailing-space drift while keeping line structure)
+  const qLines = String(needle).split(/\r?\n/).map(l => l.trim()).filter(l => l !== "");
+  if(qLines.length){
+    const hLines = h.split(/\r?\n/);
+    const tLines = hLines.map(l => l.trim());
+    outer:
+    for(let a = 0; a + qLines.length <= tLines.length; a++){
+      for(let b = 0; b < qLines.length; b++){
+        if(tLines[a+b] !== qLines[b]) continue outer;
+      }
+      let start = 0; for(let x = 0; x < a; x++) start += hLines[x].length + 1;
+      let end = start; for(let x = a; x < a + qLines.length; x++) end += hLines[x].length + (x < a+qLines.length-1 ? 1 : 0);
+      return { start, end, strategy:"lines" };
+    }
+  }
+  return null;
+}
+/* Phase 6 diagnostics — when every match strategy fails, give the model the
+   closest real line(s) so it can correct its old_string instead of guessing. */
+function editorClosestSnippet(content, query){
+  const h = String(content||"");
+  const q = String(query||"");
+  if(!h || !q) return { closest:"" };
+  // Word tokens tolerate punctuation drift (e.g. "color" matches "color:red").
+  const tok = s => (s.toLowerCase().match(/[a-z0-9_\u00c0-\u024f]{3,}/g) || []);
+  const qToks = new Set(tok(q));
+  const hLines = h.split(/\r?\n/);
+  let bestLine = -1, bestScore = 0;
+  for(let i = 0; i < hLines.length; i++){
+    const words = tok(hLines[i]);
+    let score = 0;
+    for(const w of words) if(qToks.has(w)) score += 1;
+    if(score > bestScore){ bestScore = score; bestLine = i; }
+  }
+  if(bestLine < 0 || bestScore <= 0) return { closest:"" };
+  const from = Math.max(0, bestLine - 1);
+  const to = Math.min(hLines.length, bestLine + 2);
+  let snippet = hLines.slice(from, to).join("\n");
+  const lineNo = bestLine + 1;
+  snippet = "line " + lineNo + ":\n" + snippet;
+  if(snippet.length > 600) snippet = snippet.slice(0,600) + "…";
+  return { closest: snippet, line: lineNo, score: bestScore };
+}
+function editorFindInFile(content, query){
+  const span = editorFindSpan(content, query);
+  if(!span){ const _c = (typeof editorClosestSnippet === "function") ? editorClosestSnippet(content, query) : { closest:"" }; return { ok:false, found:false, error:"query not found in file", closest: _c.closest, hint:"Pass a bigger exact snippet (from view_file) as the query, or retry with text copied verbatim from the file." }; }
+  const snippet = String(content).slice(span.start, span.end);
+  // context: up to 2 lines before/after around the matched span
+  const before = String(content).slice(0, span.start);
+  const after = String(content).slice(span.end);
+  const ctx = (s)=>{ const lines = s.split(/\r?\n/); return lines.slice(-2).join("\n"); };
+  const ctxA = (s)=>{ const lines = s.split(/\r?\n/); return lines.slice(0,2).join("\n"); };
+  return { ok:true, found:true, strategy:span.strategy, snippet, start:span.start, end:span.end,
+    before:ctx(before), after:ctxA(after) };
+}
+async function editorViewFile(rawArgs, chat){
+  const pr = editorProject(chat);
+  if(!pr) return { ok:false, error:"not in a Code chat with a project desk" };
+  const a = editorArgsObj(rawArgs);
+  const path = editorFilePath(a.path);
+  const file = editorGetFile(pr, path);
+  if(!file) return { ok:false, error:"file not on desk: "+path, files:Object.keys(pr.files||{}) };
+  const content = file.content || "";
+  const totalLines = content ? content.split(/\r?\n/).length : 0;
+  const offset = Math.max(1, Number(a.offset) || 1);
+  // Keep tool payloads small: DeepSeek Flash gets line windows, not whole files.
+  const want = Math.max(1, Math.min(Number(a.limit) || 150, 1000));
+  const lines = content.split(/\r?\n/);
+  const part = lines.slice(offset-1, offset-1+want);
+  // Character budget (~14k) protects the context window for very long files.
+  const MAX_CHARS = 14000;
+  let text = "", used = 0, cutMid = false;
+  for(let li = 0; li < part.length; li++){
+    const add = part[li] + "\n";
+    if(used + add.length > MAX_CHARS && used > 0){ cutMid = true; break; }
+    text += add; used += add.length;
+  }
+  const truncated = cutMid || (offset-1+part.length < lines.length);
+  return { ok:true, path, version:Number(file.version)||0, totalLines, startLine:offset,
+    chars:used, content:text.replace(/\n$/,""), truncated };
+}
+async function editorFind(rawArgs, chat){
+  const pr = editorProject(chat);
+  if(!pr) return { ok:false, error:"not in a Code chat with a project desk" };
+  const a = editorArgsObj(rawArgs);
+  const path = editorFilePath(a.path);
+  const file = editorGetFile(pr, path);
+  if(!file) return { ok:false, error:"file not on desk: "+path, files:Object.keys(pr.files||{}) };
+  const query = String(a.query == null ? "" : a.query);
+  if(!query.trim()) return { ok:false, error:"query required" };
+  const r = editorFindInFile(file.content, query);
+  if(!r.ok) return r;
+  // guard payload size
+  r.snippet = String(r.snippet||"").slice(0, 1600);
+  r.before = String(r.before||"").slice(-800);
+  r.after = String(r.after||"").slice(0, 800);
+  r.advice = "Pass snippet (or a bigger unique span including before/after context) as old_string to edit_file.";
+  return r;
+}
+async function editorEditFile(rawArgs, chat){
+  const pr = editorProject(chat);
+  if(!pr) return { ok:false, error:"not in a Code chat with a project desk" };
+  const a = editorArgsObj(rawArgs);
+  const path = editorFilePath(a.path);
+  const file = editorGetFile(pr, path);
+  if(!file) return { ok:false, error:"file not on desk: "+path, files:Object.keys(pr.files||{}) };
+  const oldS = String(a.old_string == null ? "" : a.old_string);
+  const newS = String(a.new_string == null ? "" : a.new_string);
+  if(!oldS) return { ok:false, error:"old_string required" };
+  const span = editorFindSpan(file.content, oldS);
+  if(!span){
+    const _c = (typeof editorClosestSnippet === "function") ? editorClosestSnippet(file.content, oldS) : { closest:"" };
+    return { ok:false, error:"old_string not found",
+      closest: _c.closest,
+      hint:"Run find({ path, query }) to obtain the exact snippet, then retry edit_file with it verbatim." };
+  }
+  const before = file.content;
+  const after = before.slice(0, span.start) + newS + before.slice(span.end);
+  { const _u = deskLastUserRef(chat); editorSnapshot(pr, path, before, after, { tool:"edit_file", strategy:span.strategy, prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }); }
+  file.content = after;
+  file.version = (Number(file.version) || 0) + 1;
+  try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
+  return { ok:true, path, version:file.version, strategy:span.strategy,
+    removed: before.length - after.length > 0 ? (before.length - after.length) : 0,
+    added: after.length - before.length > 0 ? (after.length - before.length) : 0,
+    next:"Call run_preview to reload the Run iframe." };
+}
+async function editorWriteFile(rawArgs, chat){
+  const pr = editorProject(chat);
+  if(!pr) return { ok:false, error:"not in a Code chat with a project desk" };
+  const a = editorArgsObj(rawArgs);
+  const path = editorFilePath(a.path);
+  if(!pr.files[path]) pr.files[path] = { content:"", version:0 };
+  const file = editorGetFile(pr, path);
+  const content = String(a.content == null ? "" : a.content);
+  const before = file.content;
+  { const _u = deskLastUserRef(chat); editorSnapshot(pr, path, before, content, { tool:"write_file", prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }); }
+  file.content = content;
+  file.version = (Number(file.version) || 0) + 1;
+  try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
+  return { ok:true, path, version:file.version, chars:content.length,
+    next:"Call run_preview to reload the Run iframe." };
+}
+async function editorRunPreview(rawArgs, chat){
+  const pr = editorProject(chat);
+  if(!pr) return { ok:false, error:"not in a Code chat with a project desk" };
+  const html = (pr.files && pr.files["index.html"] && pr.files["index.html"].content) || "";
+  if(!html || !html.trim()) return { ok:false, error:"index.html is empty on the desk — write_file first" };
+  const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+  const name = (c && c.title && c.title !== (typeof t === "function" ? t("chat.new.default") : "New chat")) ? c.title : (typeof t === "function" ? t("run.title.default") : "Micro-app");
+  try{
+    const isActive = !c || !state || state.activeChatId == null || state.activeChatId === c.id;
+    if(typeof enterRunSession === "function"){
+      // Foreground turn: flip to Run view so the user sees the app. Background
+      // streams keep their own submode and just refresh the shared iframe.
+      if(isActive && typeof appMode !== "undefined"){
+        enterRunSession(html, name);
+      }else{
+        currentRunHtml = (typeof normalizeRunHtml === "function") ? normalizeRunHtml(html) : html;
+        currentRunName = name;
+        const frame = document.getElementById("runFrame");
+        if(frame) frame.srcdoc = currentRunHtml;
+      }
+      if(typeof updateSearchToggle === "function") setTimeout(updateSearchToggle, 0);
+    }else if(typeof loadRunSrcdoc === "function"){
+      await loadRunSrcdoc(html, { reveal: isActive });
+    }
+    return { ok:true, name, next:"Optionally call consoleTail or domText to verify the page." };
+  }catch(e){ return { ok:false, error: String(e && e.message || e) }; }
+}
+const editorToolHandlers = {
+  view_file:   (raw, chat)=> editorViewFile(raw, chat),
+  find:        (raw, chat)=> editorFind(raw, chat),
+  edit_file:   (raw, chat)=> editorEditFile(raw, chat),
+  write_file:  (raw, chat)=> editorWriteFile(raw, chat),
+  run_preview: (raw, chat)=> editorRunPreview(raw, chat),
+  consoleTail: (raw)=> { const a = editorArgsObj(raw); return { ok:true, lines: (typeof harnessConsoleTail === "function" ? harnessConsoleTail(a && a.n) : []) }; },
+  domText:     (raw)=> { const a = editorArgsObj(raw); return (typeof harnessDomText === "function") ? harnessDomText(a && a.max) : { ok:false, error:"no iframe" }; }
+};
+
+/* Locate a full HTML document inside a single assistant text (fence or raw span).
+   Returns { start, end, doc } with indices into the original text, or null. */
+function editorDocSpan(text){
+  const s = String(text||"");
+  let best = null;
+  // 1) raw document: <!doctype/<html ... </html>
+  const closeRe = /<\/html>/gi;
+  let lastClose = -1, cm;
+  while((cm = closeRe.exec(s)) !== null) lastClose = cm.index;
+  if(lastClose >= 0){
+    const rawRe = /<!doctype\s+html|<html[\s>]/gi;
+    let lastRaw = -1, rm;
+    while((rm = rawRe.exec(s)) !== null){ if(rm.index < lastClose) lastRaw = rm.index; }
+    if(lastRaw >= 0){
+      best = { start: lastRaw, end: lastClose + 7, doc: s.slice(lastRaw, lastClose + 7).trim() };
+    }
+  }
+  // 2) fenced document: last ```html opener through its closing ```
+  const openerRe = /(^|\n)[ \t]*```(?:html|HTML)[ \t]*\r?\n/g;
+  let lastOpen = -1, openLen = 0, om = null;
+  while((om = openerRe.exec(s)) !== null){ lastOpen = om.index; openLen = om[0].length; }
+  if(lastOpen >= 0){
+    const contentStart = lastOpen + openLen;
+    const close2 = /(^|\n)[ \t]*```[ \t]*(?:\r?\n|$)/g;
+    close2.lastIndex = contentStart;
+    const fm = close2.exec(s);
+    if(fm){
+      const inner = s.slice(contentStart, fm.index);
+      if(inner.trim() && (inner.length > 80 || /<html[\s>]|<body[\s>]|<!doctype/i.test(inner))){
+        const cand = { start: lastOpen, end: fm.index + fm[0].length, doc: inner.trim() };
+        if(!best || (cand.end - cand.start) > (best.end - best.start)) best = cand;
+      }
+    }
+  }
+  return best;
+}
+/* Editor-turn post-processing (harness ON). If the model dumped a full HTML
+   document in the bubble instead of editing through tools, capture it as a
+   write_file fallback on the desk, then swap the bubble for a one-line summary
+   so the chat never shows the whole page. Runs BEFORE the final DOM render, so
+   the summarized content is what the user sees. */
+function deskHandleEditorTurn(chat, aiMsg){
+  if(!chat || !aiMsg) return;
+  if((typeof normalizeChatMode === "function" ? normalizeChatMode(chat.mode) : chat.mode) !== "code") return;
+  // Only editor (harness-on) turns. At this point the desk is unchanged from the
+  // request, so codeHarnessOn(chat) is the same state pickCodeHarnessTools saw.
+  if(typeof codeHarnessOn !== "function" || !codeHarnessOn(chat)) return;
+  const text = String(aiMsg.content || "");
+  const span = editorDocSpan(text);
+  if(!span || !span.doc) return;
+  const pr = (typeof ensureProject === "function") ? ensureProject(chat) : null;
+  if(!pr) return;
+  const file = pr.files && pr.files[pr.currentFile];
+  if(file && span.doc !== file.content){
+    const before = file.content || "";
+    file.content = span.doc;
+    file.version = (Number(file.version) || 0) + 1;
+    { const _u = (typeof deskLastUserRef === "function") ? deskLastUserRef(chat) : null; if(typeof editorSnapshot === "function") editorSnapshot(pr, pr.currentFile, before, span.doc, { tool:"write_file", rawFallback:true, prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }); }
+    try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
+  }
+  // Replace the bubble with surrounding prose when it is short, else a summary.
+  const rest = (text.slice(0, span.start) + " " + text.slice(span.end)).replace(/\s+/g," ").trim();
+  const summary = (typeof t === "function") ? t("harness.msg.updated") : "Applied the change to index.html.";
+  aiMsg.content = (rest && rest.length <= 400) ? rest : summary;
+  aiMsg._harnessSummary = true;
 }
 
 
@@ -4867,6 +5656,13 @@ function renderMessageEl(m, idx){
     d.appendChild(lbl);
     return d;
   }
+  // Rollback/fork system note — visual marker, never sent to the model
+  if(m.role === "system-note"){
+    const n = document.createElement("div");
+    n.className = "msg-note";
+    n.textContent = m.content || "";
+    return n;
+  }
   const div = document.createElement("div"); div.className = "msg "+m.role;
   const userName = state.general.userName || t("userName.default");
   const aiName = state.general.aiName || t("aiName.default");
@@ -5207,6 +6003,7 @@ async function sendMessage(){
   maybeGenerateChatTitle(chat, sel);
   // Scenario chats: auto-fold older context into long-term memory when it grows too large.
   maybeAutoCompress(chat);
+  queueDiagnosticSave("sendMessage");
 }
 
 /* Fake-streamed canned tip when chat.isWelcome and no LLM configured */
@@ -5630,6 +6427,12 @@ async function streamResponse(chat, aiMsg, modelId){
   }
   // 只有思考、没有正文：明确说明，而不是留个空气泡或误报"空响应"。
   if(!aiMsg.content.trim() && aiMsg.reasoning.trim()) aiMsg.content = t("msg.thinkingOnly");
+  // Editor harness turns (harness ON): if the model dumped a full HTML doc into the
+  // bubble instead of editing via tools, capture it as a write_file fallback and
+  // summarize the bubble. Must run BEFORE the final render below so the DOM shows
+  // the summary, not the whole page.
+  try{ if(typeof deskHandleEditorTurn === "function") deskHandleEditorTurn(chat, aiMsg); }
+  catch(e){ console.warn("[deskHandleEditorTurn]", e); }
   // 最终渲染：仅当此会话在前台时更新 DOM；否则数据已存入 aiMsg，
   // 切回该会话时由 renderMessages 重建。
   if(onActive()){
@@ -5663,9 +6466,18 @@ async function streamResponse(chat, aiMsg, modelId){
       }
     }
   }
+  // Project desk: if this Code turn was a harness-off full rewrite, commit the
+  // resulting HTML to chat.project (history + file content + version bump).
+  try{ if(typeof deskCommitFullRewrite === "function") deskCommitFullRewrite(chat, aiMsg); }
+  catch(e){ console.warn("[deskCommitFullRewrite]", e); }
   streamEnd(chatId);
+  // After a build/stream lands, refresh the harness button + composer tint so auto
+  // turns on the moment a file exists on the desk (if this is the active Code chat).
+  if(onActive() && (typeof appMode === "undefined" || appMode === "code") && typeof updateSearchToggle === "function"){
+    setTimeout(updateSearchToggle, 0);
+  }
   // Defer save — JSON.stringify of a huge coding reply on the main thread freezes phones
-  setTimeout(()=>{ try{ saveState(); }catch(e){ console.warn(e); } }, 50);
+  setTimeout(()=>{ logSaveDebug("streamResponse streamEnd → deferred save", "ok"); try{ saveState(); }catch(e){ console.warn(e); } }, 50);
 }
 
 /* ------------------------- Web CLI mode ------------------------- */
@@ -5674,6 +6486,112 @@ let appMode = "plan";          // "general" | "plan" | "code" (legacy "chat" = p
 let codeSubMode = "session";   // "session" | "run"  (only meaningful when appMode==="code")
 let currentRunHtml = "";       // last HTML loaded into the run iframe
 let currentRunName = "";
+
+/* ------------------------- Project desk (Code mode) -------------------------
+   Each Code chat carries a chat.project "desk": the authoritative current source
+   files for that micro-app, independent of the chat transcript. Run mode reads the
+   desk (not chat fences). history is an append-only edit log. All values are
+   JSON-serializable. Non-Code chats never get a desk. */
+function mkDeskFile(){
+  return { content:"", version:0 };
+}
+function ensureProject(chat){
+  if(!chat || typeof chat !== "object") return null;
+  let pr = chat.project;
+  if(!pr || typeof pr !== "object"){
+    pr = chat.project = {
+      files: { "index.html": mkDeskFile() },
+      history: [],
+      currentFile: "index.html"
+    };
+  }
+  if(!pr.files || typeof pr.files !== "object") pr.files = { "index.html": mkDeskFile() };
+  if(!pr.files["index.html"]) pr.files["index.html"] = mkDeskFile();
+  if(!Array.isArray(pr.history)) pr.history = [];
+  if(!pr.currentFile || !(pr.currentFile in pr.files)) pr.currentFile = "index.html";
+  if(!pr.files[pr.currentFile] || typeof pr.files[pr.currentFile] !== "object") pr.files[pr.currentFile] = mkDeskFile();
+  if(typeof pr.files[pr.currentFile].content !== "string") pr.files[pr.currentFile].content = "";
+  if(typeof pr.files[pr.currentFile].version !== "number") pr.files[pr.currentFile].version = 0;
+  return pr;
+}
+/* Cap the edit log so a long session can never balloon the stored state. */
+function trimDeskHistory(pr, max){
+  if(!pr || !Array.isArray(pr.history)) return;
+  const cap = Math.max(1, Number(max) || 50);
+  if(pr.history.length > cap) pr.history.splice(0, pr.history.length - cap);
+}
+/* Best-effort extraction of the last complete HTML document from a chat's
+   transcript (assistant messages only), newest-first. Reuses extractLatestHtml
+   so it stays consistent with Run's fence scanning. */
+function deskHtmlFromChat(chat, uptoMsg){
+  if(!chat || !Array.isArray(chat.messages)) return "";
+  const pseudo = { messages: [] };
+  for(const m of chat.messages){
+    pseudo.messages.push(m);
+    if(uptoMsg && m === uptoMsg) break;
+  }
+  return (typeof extractLatestHtml === "function") ? extractLatestHtml(pseudo) : "";
+}
+/* Record a full rewrite of the project's current HTML onto the desk.
+   Only for a Code chat whose just-finished turn was a harness-off full-draft
+   assembly (the last user message carried the "Would you kindly" trigger). */
+function deskCommitFullRewrite(chat, aiMsg){
+  if(!chat || !aiMsg) return;
+  if((typeof normalizeChatMode === "function" ? normalizeChatMode(chat.mode) : chat.mode) !== "code") return;
+  const msgs = chat.messages || [];
+  let lastUser = null;
+  for(let i = msgs.length - 1; i >= 0; i--){
+    const m = msgs[i];
+    if(m && m.role === "user"){ lastUser = m; break; }
+  }
+  if(!lastUser || !(typeof hasWouldYouKindly === "function" ? hasWouldYouKindly(String(lastUser.content||"")) : /would\s+you\s+kindly/i.test(String(lastUser.content||"")))) return;
+  // Harness must be OFF for this turn (a full rewrite, not tool edits).
+  if(typeof codeHarnessOn === "function" && codeHarnessOn(chat, String(lastUser.content||""))) return;
+  const after = deskHtmlFromChat(chat, aiMsg);
+  if(!after || !after.trim()) return;
+  const pr = ensureProject(chat);
+  if(!pr) return;
+  const file = pr.files[pr.currentFile];
+  const before = file.content;
+  if(before === after) return;                 // nothing changed on disk
+  file.content = after;
+  file.version = (Number(file.version) || 0) + 1;
+  pr.history.push({
+    id: (typeof uid === "function" ? uid() : String(Date.now() + Math.random())),
+    path: pr.currentFile,
+    before, after,
+    prompt: String(lastUser.content||"").slice(0, 500),
+    fullRewrite: true,
+    userAt: lastUser.time || lastUser.at || null,
+    at: Date.now()
+  });
+  trimDeskHistory(pr, 50);
+}
+/* Seed the desk for a single chat if it is a Code chat and has no desk content yet.
+   Used on load (legacy chats) and after import. Non-Code chats are left untouched. */
+function seedProjectDesk(chat){
+  if(!chat) return;
+  if((typeof normalizeChatMode === "function" ? normalizeChatMode(chat.mode) : chat.mode) !== "code") return;
+  const pr = ensureProject(chat);
+  if(!pr) return;
+  const file = pr.files[pr.currentFile];
+  if(!file || (file.content && String(file.content).trim())) return;   // already seeded
+  const legacy = (typeof extractLatestHtml === "function") ? extractLatestHtml(chat) : "";
+  if(!legacy || !legacy.trim() || file.content === legacy) return;
+  file.content = legacy;
+  file.version = (Number(file.version) || 0) + 1;
+  pr.history.push({
+    id: (typeof uid === "function" ? uid() : String(Date.now() + Math.random())),
+    path: pr.currentFile,
+    before: "",
+    after: legacy,
+    prompt: "",
+    fullRewrite: false,
+    legacy: true,
+    at: Date.now()
+  });
+  trimDeskHistory(pr, 50);
+}
 
 /* -------- Micro-app storage (localStorage) -------- */
 const MICRO_APPS_KEY = "chatbot_code_micro_apps_v1";
@@ -5778,6 +6696,7 @@ function setAppMode(mode){
       mode: wantMode,
       messages: [], createdAt: Date.now()
     };
+    if(wantMode === "code") ensureProject(chat);
     state.chats.unshift(chat);
     state.activeChatId = id;
     setActiveIdForMode(wantMode, id);
@@ -6070,10 +6989,242 @@ async function runExportCurrent(){
 
 function runFromCurrentChat(){
   const chat = currentChat();
-  const html = extractLatestHtml(chat);
+  // Read the project desk first (authoritative current file); fall back to the
+  // transcript only when the desk has nothing yet.
+  let html = "";
+  if(chat && (typeof normalizeChatMode === "function" ? normalizeChatMode(chat.mode) : chat.mode) === "code"){
+    const pr = ensureProject(chat);
+    const cur = pr && pr.files && pr.files[pr.currentFile];
+    html = (cur && cur.content && String(cur.content).trim()) ? cur.content : "";
+    if(!html) html = (typeof extractLatestHtml === "function") ? extractLatestHtml(chat) : "";
+  }else{
+    html = (typeof extractLatestHtml === "function") ? extractLatestHtml(chat) : "";
+  }
   let name = (chat && chat.title && chat.title !== t("chat.new.default")) ? chat.title : t("run.title.default");
   name = String(name||"").replace(/\s*\.code$/i, "").trim() || t("run.title.default");
   enterRunSession(html || blankRunHtml(), html ? name : (t("run.empty.title") || "Empty run stage"));
+}
+/* ============================================================
+   Phase 5 — Rollback & version history. project.history is a
+   reverse-chronologically-capped edit log on each Code chat. Every
+   full rewrite and harness edit (edit_file/write_file) already pushes
+   { id, path, before, after, prompt, fullRewrite, userAt, at }. */
+function versionsOpen(chat){
+  const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+  if(!c) return;
+  const pr = ensureProject(c);
+  if(!pr) return;
+  const titleEl = document.getElementById("versionsChatTitle");
+  if(titleEl) titleEl.textContent = (c.title && c.title !== t("chat.new.default")) ? String(c.title) : "";
+  const listEl = document.getElementById("versionList");
+  if(!listEl) return;
+  renderVersionList(listEl, pr);
+  const mask = document.getElementById("versionsModal");
+  if(mask) mask.classList.remove("hide");
+}
+function versionsClose(){
+  const mask = document.getElementById("versionsModal");
+  if(mask) mask.classList.add("hide");
+}
+function versionLabel(entry){
+  if(entry && entry.fullRewrite) return t("versions.rewrite");
+  if(entry && entry.legacy) return t("versions.seed");
+  return t("versions.edit");
+}
+function versionPrompt(entry){
+  const p = String((entry && entry.prompt) || "").trim();
+  if(p) return p.length > 60 ? p.slice(0,60) + "…" : p;
+  return t("versions.noPrompt");
+}
+function versionTimeText(ts){
+  try{
+    const d = new Date(ts);
+    return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");
+  }catch(e){ return ""; }
+}
+function renderVersionList(listEl, pr){
+  if(!listEl) return;
+  listEl.innerHTML = "";
+  const history = (pr && Array.isArray(pr.history)) ? pr.history.slice().reverse() : [];
+  if(!history.length){
+    const empty = document.createElement("div"); empty.className = "version-empty"; empty.textContent = t("versions.empty");
+    listEl.appendChild(empty);
+    return;
+  }
+  const file = pr.files && pr.files[pr.currentFile];
+  const curContent = file ? (file.content||"") : "";
+  for(const entry of history){
+    const row = document.createElement("div"); row.className = "version-row";
+    const isCurrent = (entry.after === curContent);
+    if(isCurrent) row.classList.add("is-current");
+    const top = document.createElement("div"); top.className = "vr-top";
+    const time = document.createElement("span"); time.className = "vr-time"; time.textContent = versionTimeText(entry.at);
+    const lbl = document.createElement("span"); lbl.className = "vr-label"; lbl.textContent = versionLabel(entry) + (entry.path && entry.path !== pr.currentFile ? " · " + entry.path : "");
+    top.appendChild(time); top.appendChild(lbl);
+    const prompt = document.createElement("div"); prompt.className = "vr-prompt"; prompt.textContent = versionPrompt(entry);
+    const size = document.createElement("div"); size.className = "vr-size";
+    size.textContent = t("versions.sizeFmt", String((entry.before||"").length), String((entry.after||"").length));
+    const actions = document.createElement("div"); actions.className = "vr-actions";
+    const restore = document.createElement("button"); restore.type = "button"; restore.className = "btn restore"; restore.textContent = t("versions.restore");
+    restore.addEventListener("click", ()=>{ versionsClose(); restoreVersion(entry.id); });
+    const fork = document.createElement("button"); fork.type = "button"; fork.className = "btn fork"; fork.textContent = t("versions.fork");
+    fork.addEventListener("click", ()=>{ versionsClose(); forkChatAtVersion(entry.id); });
+    actions.appendChild(restore); actions.appendChild(fork);
+    if(isCurrent){
+      const cur = document.createElement("span"); cur.className = "vr-size"; cur.textContent = t("versions.current");
+      actions.appendChild(cur);
+    }
+    row.appendChild(top); row.appendChild(prompt); row.appendChild(size); row.appendChild(actions);
+    listEl.appendChild(row);
+  }
+}
+function findVersionEntry(chat, versionId){
+  const pr = ensureProject(chat);
+  if(!pr) return { pr, entry: null };
+  const entry = (pr.history||[]).find(e => e && e.id === versionId) || null;
+  return { pr, entry };
+}
+function deskNote(chat, content){
+  if(!chat || !Array.isArray(chat.messages)) return;
+  chat.messages.push({ role:"system-note", content, time: Date.now() });
+}
+function reloadRunFromDesk(chat, path){
+  const pr = ensureProject(chat);
+  const file = pr && pr.files && pr.files[path || pr.currentFile || "index.html"];
+  const html = file ? (file.content||"") : "";
+  if(!html) return;
+  const name = (chat && chat.title && chat.title !== t("chat.new.default")) ? chat.title : (t("run.title.default") || "Micro-app");
+  currentRunHtml = normalizeRunHtml(html);
+  currentRunName = name;
+  const title = document.getElementById("runTitle");
+  if(title) title.textContent = currentRunName;
+  const frame = document.getElementById("runFrame");
+  if(frame) frame.srcdoc = currentRunHtml;
+}
+/* Reconstruct the file as it was BEFORE this history entry.
+   In-session rows still have `before`. Rows loaded from disk usually don't —
+   use the previous row's `after`, or "" for the first edit. */
+function versionBeforeContent(pr, entry){
+  if(!pr || !entry) return null;
+  if(entry.before != null && entry.before !== "") return String(entry.before);
+  if(entry.before === "") return "";
+  const hist = pr.history || [];
+  const idx = hist.findIndex(e => e && e.id === entry.id);
+  if(idx === 0) return "";
+  if(idx > 0){
+    const prev = hist[idx-1];
+    if(prev && prev.after != null) return String(prev.after);
+    if(prev && prev.before != null) return String(prev.before);
+  }
+  return null;
+}
+function restoreVersion(versionId){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat) return;
+  const { pr, entry } = findVersionEntry(chat, versionId);
+  if(!pr || !entry) return;
+  const path = entry.path || pr.currentFile || "index.html";
+  if(!pr.files[path]) pr.files[path] = { content:"", version:0 };
+  const file = pr.files[path];
+  const rolled = versionBeforeContent(pr, entry);
+  if(rolled == null){
+    flashStatus(t("versions.restore") + " — snapshot not on disk", 2400);
+    return;
+  }
+  const beforeRestore = file.content || "";
+  file.content = String(rolled);
+  file.version = (Number(file.version)||0) + 1;
+  editorSnapshot(pr, path, beforeRestore, file.content, { tool:"restore", userAt: entry.userAt||null, prompt:"Rollback → "+versionPrompt(entry) });
+  deskNote(chat, t("versions.restored", versionTimeText(entry.at)));
+  reloadRunFromDesk(chat, path);
+  if(typeof applyModeUI === "function") applyModeUI();
+  try{ saveState(); }catch(e){ console.warn(e); }
+  renderChatList(); renderMessages();
+  flashStatus(t("versions.restore") + " ✓", 1800);
+}
+function forkChatAtVersion(versionId){
+  const src = (typeof currentChat === "function") ? currentChat() : null;
+  if(!src) return;
+  const { pr, entry } = findVersionEntry(src, versionId);
+  if(!pr || !entry) return;
+  const rolled = versionBeforeContent(pr, entry);
+  if(rolled == null){
+    flashStatus(t("versions.fork") + " — snapshot not on disk", 2400);
+    return;
+  }
+  const path = entry.path || pr.currentFile || "index.html";
+  const clone = cloneChatForFork(src);
+  const npr = ensureProject(clone);
+  if(!npr.files[path]) npr.files[path] = { content:"", version:0 };
+  const file = npr.files[path];
+  file.content = String(rolled);
+  file.version = (Number(file.version)||0) + 1;
+  // Truncate history: keep entries up to and including the fork point.
+  const idx = (npr.history||[]).findIndex(e => e && e.id === versionId);
+  if(idx >= 0) npr.history = npr.history.slice(0, idx+1);
+  // Truncate messages to the one that produced this version.
+  const cutMsgIdx = versionProducerMessageIndex(src, entry);
+  const cut = (cutMsgIdx != null && cutMsgIdx >= 0) ? Math.min(cutMsgIdx+1, (clone.messages||[]).length) : (clone.messages||[]).length;
+  clone.messages = (clone.messages||[]).slice(0, cut);
+  deskNote(clone, t("versions.forked"));
+  switchToChat(clone);
+  try{ saveState(); }catch(e){ console.warn(e); }
+  renderChatList(); renderMessages(); updateTopBar(); updateNewChatBtnLabel(); populateModelSelect();
+  flashStatus(t("versions.forked"), 2000);
+}
+/* Index of the chat message that produced the version. Falls back to the last
+   user message at/before userAt, else the message nearest entry.at. Returns null
+   to mean "keep the whole transcript" (e.g. legacy seed). */
+function versionProducerMessageIndex(chat, entry){
+  const msgs = (chat && chat.messages) || [];
+  if(!msgs.length) return null;
+  const userAt = entry && entry.userAt;
+  if(userAt){
+    for(let i = msgs.length - 1; i >= 0; i--){
+      const m = msgs[i];
+      if(m && m.role === "user" && (m.time != null ? m.time <= userAt : true)) return i;
+    }
+  }
+  // nearest message to entry.at
+  const at = (entry && entry.at) || Date.now();
+  let best = -1, bestGap = Infinity;
+  for(let i = 0; i < msgs.length; i++){
+    const m = msgs[i];
+    if(!m || m.role === "divider" || m.role === "system-note") continue;
+    const t = m.time != null ? m.time : 0;
+    if(t <= at){ const gap = at - t; if(gap < bestGap){ bestGap = gap; best = i; } }
+  }
+  return best;
+}
+function cloneChatForFork(src){
+  const now = Date.now();
+  const mode = (src && src.mode) ? normalizeChatMode(src.mode) : "code";
+  const base = (src && src.title && src.title !== t("chat.new.default")) ? String(src.title) : t("chat.new.default");
+  const clone = {
+    id: uid(),
+    title: (base + " · fork").slice(0, 40),
+    model: (src && src.model) || "",
+    systemPrompt: (src && src.systemPrompt) || systemPromptForMode("code"),
+    mode: "code",
+    messages: JSON.parse(JSON.stringify((src && src.messages) || [])),
+    createdAt: now
+  };
+  if(src && src.cachePin) clone.cachePin = JSON.parse(JSON.stringify(src.cachePin));
+  if(src && src.fromPlanId) clone.fromPlanId = src.fromPlanId;
+  clone.project = JSON.parse(JSON.stringify(ensureProject(src)));
+  return clone;
+}
+function switchToChat(chat){
+  if(!chat) return;
+  state.chats.unshift(chat);
+  state.activeChatId = chat.id;
+  if(normalizeChatMode(chat.mode) === "code") state.activeCodeChatId = chat.id;
+  else if(normalizeChatMode(chat.mode) === "general") state.activeGeneralChatId = chat.id;
+  else state.activePlanChatId = chat.id;
+  setActiveIdForMode(normalizeChatMode(chat.mode), chat.id);
+  appMode = "code";
+  codeSubMode = "session";
+  if(typeof applyModeUI === "function") applyModeUI();
 }
 function openCli(){ /* CLI removed */ }
 const WEB_CLI_HELP_EN = ""; const WEB_CLI_HELP_ZH = "";
@@ -6347,7 +7498,23 @@ async function runKimiFormulaSearch(cfg, rawArgs){
   }catch{}
   return text;
 }
-async function resolveToolResult(kind, name, rawArgs, cfg){
+async function resolveToolResult(kind, name, rawArgs, cfg, chat){
+  // Phase 3 editor tools (first-class, desk-backed). Editor kind owns the loop;
+  // run_code stays available as the free-form escape hatch.
+  if(kind === "editor"){
+    if(name === "run_code"){
+      try{ return await executeRunCode(rawArgs); }
+      catch(e){ return "Error: code run failed: " + (e && e.message ? e.message : e); }
+    }
+    const handler = (typeof editorToolHandlers !== "undefined") ? editorToolHandlers[name] : null;
+    if(handler){
+      try{
+        const r = await handler(rawArgs, chat);
+        return (r === undefined) ? JSON.stringify({ ok:true }) : JSON.stringify(r);
+      }catch(e){ return JSON.stringify({ ok:false, error: String(e && e.message || e) }); }
+    }
+    return JSON.stringify({ ok:false, error:"unknown editor tool: "+name });
+  }
   if(name === "run_code" || kind === "harness"){
     try{ return await executeRunCode(rawArgs); }
     catch(e){ return "Error: code run failed: " + (e && e.message ? e.message : e); }
@@ -6376,12 +7543,27 @@ function bumpCacheEpoch(chat){
   chat.cacheEpoch = (Number(chat.cacheEpoch) || 0) + 1;
   chat.cachePin = null; // new window may pick new think/effort
 }
+/* Phase 6 — DeepSeek Flash tool-loop tuning. While the Code harness is ON the
+   request must be cheap and deterministic: thinking off + reasoning_effort low.
+   Harness OFF (draft / WYK build) keeps the user settings. Provider-agnostic:
+   applies to whichever model the user picked (Kimi etc. included). */
+function harnessOnForChat(chat){
+  if(typeof codeHarnessOn !== "function") return false;
+  const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+  if(!c) return false;
+  if((typeof normalizeChatMode === "function" ? normalizeChatMode(c.mode) : c.mode) !== "code") return false;
+  try{ return !!codeHarnessOn(c); }catch(e){ return false; }
+}
 function pinnedEffort(chat){
+  // Harness edit turns run at low reasoning effort regardless of the UI setting.
+  if(harnessOnForChat(chat)) return "low";
   const pin = chat && chat.cachePin;
   if(pin && (pin.effort === "low" || pin.effort === "high" || pin.effort === "max" || pin.effort === "")) return pin.effort;
   return reasoningEffortForMode(chat && chat.mode);
 }
 function pinnedThink(chat){
+  // Harness edit turns never pay for hidden chain-of-thought.
+  if(harnessOnForChat(chat)) return "off";
   const el = document.getElementById("effortSelect");
   if(el && el.value === "off") return "off";
   const pin = chat && chat.cachePin;
@@ -6391,8 +7573,9 @@ function pinnedThink(chat){
 function ensureCachePin(chat){
   if(!chat) return null;
   if(chat.cachePin && chat.cachePin.think) return chat.cachePin;
-  const think = thinkMode();
-  const effort = reasoningEffortForMode(chat.mode);
+  // Phase 6: record what will ACTUALLY be sent (harness-on edits force off/low).
+  const think = (typeof pinnedThink === "function") ? pinnedThink(chat) : thinkMode();
+  const effort = (typeof pinnedEffort === "function") ? pinnedEffort(chat) : reasoningEffortForMode(chat.mode);
   const ef = (effort === "low" || effort === "high" || effort === "max") ? effort : "high";
   chat.cachePin = {
     think,
@@ -6709,7 +7892,12 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   if(cfg.key) headers["Authorization"] = "Bearer "+cfg.key;
 
   let finish = "";
-  for(let round=0; round<8; round++){
+  // Phase 6: editor tool loops get up to 10 tool-call hops. Web-search loops keep
+  // the legacy 8. If 10 rounds still end on tool calls (model keeps asking), one
+  // final request WITHOUT tools forces a plain-text summary instead of looping.
+  const maxRounds = harnessPack ? 10 : 8;
+  let toolLimitHit = false;
+  for(let round=0; round<maxRounds; round++){
     core.messages = messages;
     const parser = makeThinkTagParser(onReasoning, onContent, onOrphanThink);
     const toolCalls = [];
@@ -6739,6 +7927,7 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     if(streamErr) throw streamErr;
     const calls = toolCalls.filter(tc => tc && (tc.function?.name || tc.function?.arguments));
     if(!calls.length) break;
+    if(round >= maxRounds - 1) toolLimitHit = true;   // one more round would exceed cap
     const assistantMsg = { role:"assistant", content: roundContent || "" };
     if(roundReasoning) assistantMsg.reasoning_content = roundReasoning;
     assistantMsg.tool_calls = calls.map(tc => {
@@ -6752,7 +7941,7 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     });
     messages.push(assistantMsg);
     for(const tc of assistantMsg.tool_calls){
-      const result = await resolveToolResult((harnessPack && harnessPack.kind) || (search && search.kind), tc.function.name, tc.function.arguments, cfg);
+      const result = await resolveToolResult((harnessPack && harnessPack.kind) || (search && search.kind), tc.function.name, tc.function.arguments, cfg, chat);
       const toolMsg = {
         role:"tool",
         tool_call_id: tc.id,
@@ -6761,6 +7950,36 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
       // Kimi K3 tokenizer rejects extra fields on $web_search tool results.
       if(!onKimi) toolMsg.name = tc.function.name;
       messages.push(toolMsg);
+    }
+  }
+  // Phase 6: if the model kept calling tools to the cap, do one final request
+  // WITHOUT tools so it must emit a plain-text answer (summary/stop condition).
+  if(toolLimitHit && harnessPack){
+    try{
+      const plainOptional = {};
+      for(const k of Object.keys(optional)){ if(k !== "tools") plainOptional[k] = optional[k]; }
+      const plainParser = makeThinkTagParser(onReasoning, onContent, onOrphanThink);
+      let plainErr = null;
+      const r2 = await postChatCompletions(url, headers, core, plainOptional, signal);
+      await readSSE(r2, (json)=>{
+        if(json.error){ plainErr = new Error(streamErrMessage(json.error)); return; }
+        if(json.usage){
+          const parsed = extractUsage(json);
+          if(parsed && typeof onUsage === "function") onUsage(parsed);
+        }
+        const choice = json.choices?.[0] || {};
+        const delta = choice.delta || {};
+        if(choice.finish_reason) finish = choice.finish_reason;
+        if(delta.reasoning_content){ onReasoning(delta.reasoning_content); }
+        if(delta.reasoning && typeof delta.reasoning === "string"){ onReasoning(delta.reasoning); }
+        if(delta.thinking){ onReasoning(delta.thinking); }
+        if(delta.content) plainParser(delta.content);
+      });
+      plainParser.flush();
+      if(plainErr) throw plainErr;
+    }catch(e){
+      // final fallback already failed: surface a short local note instead of nothing
+      try{ if(typeof onContent === "function") onContent("\n\n> ⚠️ " + (e && e.message ? e.message : String(e))); }catch(_){}
     }
   }
   if(finish === "length") onContent("\n\n> ⚠️ "+t("msg.truncated"));
@@ -6787,6 +8006,22 @@ function mergeAdjacentRoles(list, mergeInto){
 function openAIMessagesContainImages(messages){
   return messages.some(m => Array.isArray(m.content) && m.content.some(p => p?.type === "image_url"));
 }
+/* Phase 6 — Harness-on requests must NOT carry the full HTML document in the
+   transcript; the model reads the file with view_file. Replace any full-document
+   assistant payload (fence or raw) with a short marker so input tokens stay flat
+   regardless of app size. Harness-off (draft) turns keep the normal transcript. */
+function deskAssistantContentForModel(chat, m){
+  const content = (typeof assistantRequestContent === "function") ? assistantRequestContent(m) : (m ? String(m.content||"") : "");
+  if(!content) return "";
+  if(!chat || (typeof normalizeChatMode === "function" ? normalizeChatMode(chat.mode) : chat.mode) !== "code") return content;
+  if(typeof codeHarnessOn !== "function" || !codeHarnessOn(chat)) return content;
+  if(typeof editorDocSpan !== "function") return content;
+  const span = editorDocSpan(content);
+  if(!span) return content;
+  const lead = (content.slice(0, span.start) + " " + content.slice(span.end)).replace(/\s+/g," ").trim();
+  const marker = "[Full HTML is kept on the project desk as index.html — read it with view_file; it is not inlined here.]";
+  return (lead && lead.length <= 200) ? (lead + " " + marker) : marker;
+}
 function buildOpenAIMessages(chat, opts){
   opts = opts || {};
   const replayReasoning = !!opts.replayReasoning;
@@ -6797,7 +8032,9 @@ function buildOpenAIMessages(chat, opts){
   const allowAttach = computeAttachmentAllowSet(msgs);
   for(const m of msgs){
     if(m.role==="assistant"){
-      const content = assistantRequestContent(m);
+      // Harness-on edit turns: strip any full HTML document out of the assistant
+      // transcript (model must use view_file). Draft turns keep full content.
+      const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
       const reasoning = replayReasoning ? String(m.reasoning || m.reasoning_content || "").trim() : "";
       if(!content && !reasoning) continue;
       const msg = { role:"assistant", content: content || "" };
@@ -6871,7 +8108,7 @@ async function callOllamaNative({cfg, model, chat, signal, onContent, onReasonin
   const allowAttachO = computeAttachmentAllowSet(msgsO);
   for(const m of msgsO){
     if(m.role==="assistant"){
-      const content = assistantRequestContent(m);
+      const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
       if(content) messages.push({role:"assistant", content});
       continue;
     }
@@ -6952,7 +8189,7 @@ async function callClaude({cfg, model, chat, signal, onContent, onReasoning}){
   const allowAttachC = computeAttachmentAllowSet(msgs);
   for(const m of msgs){
     if(m.role==="assistant"){
-      const content = assistantRequestContent(m);
+      const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
       if(content) messages.push({role:"assistant", content});
       continue;
     }
@@ -7009,7 +8246,7 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning}){
   const allowAttachG = computeAttachmentAllowSet(msgs);
   for(const m of msgs){
     if(m.role==="assistant"){
-      const content = assistantRequestContent(m);
+      const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
       if(content) contents.push({role:"model", parts:[{text:content}]});
       continue;
     }
@@ -7096,7 +8333,7 @@ function lastN(messages, chat){
   for(let i=messages.length-1;i>=0;i--){
     if(messages[i].role === "divider"){ start = i+1; break; }
   }
-  const slice = messages.slice(start).filter(m=>m.role !== "divider");
+  const slice = messages.slice(start).filter(m => m.role !== "divider" && m.role !== "system-note");
   return fitTokenBudget(slice.slice(-n), chat);
 }
 
@@ -7209,6 +8446,8 @@ function openSettings(){
   if(hm) hm.value = codeHarnessMode();
   const sd = document.getElementById("cfg_stream_debug");
   if(sd) sd.checked = !!state.general.streamDebug;
+  const sdb = document.getElementById("cfg_save_debug");
+  if(sdb) sdb.checked = !!state.general.saveDebug;
   document.getElementById("cfg_tavily_key").value = state.general.tavilyKey || "";
   document.getElementById("cfg_num_ctx").value = state.general.numCtx ?? "";
   document.getElementById("cfg_top_p").value = state.general.topP ?? "";
@@ -7281,6 +8520,14 @@ function saveSettings(){
     state.general.streamDebug = !!sdSave.checked;
     if(!state.general.streamDebug && typeof hideStreamDebugHud === "function") hideStreamDebugHud();
   }
+  const sdbSave = document.getElementById("cfg_save_debug");
+  if(sdbSave){
+    state.general.saveDebug = !!sdbSave.checked;
+    if(!state.general.saveDebug) logSaveDebug("save diagnostics disabled", "warn");
+    else logSaveDebug("save diagnostics enabled", "ok");
+    renderSaveDebugPanel();
+    updateSettingsDebugCheckbox();
+  }
   state.general.tavilyKey = document.getElementById("cfg_tavily_key").value.trim();
   state.general.numCtx = cfgStr("cfg_num_ctx");
   state.general.topP = cfgStr("cfg_top_p");
@@ -7350,16 +8597,21 @@ function codeHarnessMode(){
   return m === "manual" ? "manual" : "auto";
 }
 function codeHarnessOn(chat, outgoingText){
+  // Manual: the gear latch is the only source of truth.
   if(codeHarnessMode() === "manual") return !!(state.general && state.general.codeHarness);
-  const live = ((document.getElementById("input")||{}).value || "");
-  const c0 = chat || ((typeof currentChat === "function") ? currentChat() : null);
-  const lastUser = c0 && (c0.messages||[]).slice().reverse().find(m => m && m.role === "user");
-  const box = outgoingText != null ? outgoingText : (live.trim() ? live : ((lastUser && lastUser.content) || ""));
-  if(hasWouldYouKindly(box)) return false;
+  // ---- AUTO ----
   const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
   if(!c || (typeof normalizeChatMode === "function" ? normalizeChatMode(c.mode) : c.mode) !== "code") return false;
-  const n = (c.messages||[]).filter(m => m && m.role === "user").length;
-  return n >= 2;
+  // In Auto the desk is the source of truth for the very first message, because a fresh
+  // Code chat has no file yet (desk empty -> harness off -> the model emits a full draft
+  // that Phase 1 commits to the desk). The moment content exists, later turns are edits
+  // and the harness is on. Nothing ever falls back to the transcript here.
+  const pr = (typeof ensureProject === "function") ? ensureProject(c) : null;
+  const file = pr && pr.files && pr.files[pr.currentFile];
+  // Content on the desk is the only auto trigger. A brand-new Code chat has no file,
+  // so its first (full-draft) message runs harness-off; once a build lands, the very
+  // next and every later turn are tool-edit turns (harness on). No message counting.
+  return !!(file && file.content && String(file.content).trim());
 }
 function updateSearchToggle(){
   const el = document.getElementById("webSearchBtn");
@@ -7367,15 +8619,18 @@ function updateSearchToggle(){
   const inCode = (typeof appMode !== "undefined" && appMode === "code");
   if(inCode){
     const on = codeHarnessOn();
-    el.textContent = "⚙";
-    el.classList.toggle("on", on);
     const auto = codeHarnessMode() === "auto";
-    el.classList.toggle("harness-auto", auto);
+    // Icon tells you the mode: a lightbulb in Auto (lit = on), a gear in Manual.
+    el.textContent = auto ? "💡" : "⚙";
+    el.classList.toggle("on", on);          // "on" = harness active (lightbulb lit / gear engaged)
     const composer = document.querySelector(".composer");
     if(composer) composer.classList.toggle("harness-on", on);
-    el.title = auto ? (t("harness.mode.auto") + (on ? " · on" : " · off")) : (on ? t("harness.toggle.on") : t("harness.toggle.off"));
-    el.setAttribute("data-i18n-title", "harness.toggle.title");
-    el.setAttribute("aria-label", t("harness.toggle.title"));
+    el.title = auto
+      ? (on ? t("harness.auto.on") : t("harness.auto.off"))
+      : (on ? t("harness.toggle.on") : t("harness.toggle.off"));
+    el.setAttribute("data-i18n-title", auto ? "harness.auto.title" : "harness.toggle.title");
+    el.setAttribute("aria-label", el.title);
+    el.setAttribute("aria-pressed", on ? "true" : "false");
   }else{
     const composer = document.querySelector(".composer");
     if(composer) composer.classList.remove("harness-on");
@@ -7556,6 +8811,8 @@ function importData(file){
       }else{
         state.chats = (s.chats||[]).concat(state.chats);
       }
+      // Ensure every Code chat (imported or pre-existing) carries a desk.
+      for(const c of (state.chats||[])){ try{ seedProjectDesk(c); }catch(e){} }
       saveState(); applyTheme(); applyI18n(); populateModelSelect(); renderChatList(); renderMessages(); updateTopBar();
     }catch(e){ alert(t("alert.importFailed")+e.message); }
   };
@@ -8544,6 +9801,7 @@ function init(){
   applyModeUI();
   renderChatList(); renderMessages(); updateTopBar();
   updateNewChatBtnLabel();
+  renderSaveDebugPanel();
 
   document.getElementById("newChatBtn").onclick = newChat;
   document.getElementById("newScenarioBtn").onclick = newScenarioChat;
@@ -8622,6 +9880,9 @@ function init(){
     if(frame && currentRunHtml) frame.srcdoc = currentRunHtml;
   });
   document.getElementById("runRotateBtn")?.addEventListener("click", toggleRunRotation);
+  document.getElementById("runVersionsBtn")?.addEventListener("click", ()=>versionsOpen());
+  document.getElementById("closeVersionsBtn")?.addEventListener("click", versionsClose);
+  document.getElementById("versionsDoneBtn")?.addEventListener("click", versionsClose);
   window.addEventListener("resize", ()=>{ if(codeSubMode === "run") layoutRunRotation(); }, {passive:true});
   document.getElementById("runSaveBtn")?.addEventListener("click", runSaveCurrent);
   document.getElementById("runLoadBtn")?.addEventListener("click", runLoadSelected);
@@ -8683,6 +9944,7 @@ async function handoffPlanToCode(){
     fromPlanId: chat.id,
     createdAt: Date.now()
   };
+  ensureProject(codeChat);
   state.chats.unshift(codeChat);
   state.activeCodeChatId = id;
   state.activeChatId = id;
@@ -8775,6 +10037,23 @@ async function handoffPlanToCode(){
   document.getElementById("cancelSettings").onclick = closeSettings;
   document.getElementById("saveSettings").onclick = saveSettings;
   document.getElementById("restorePromptsBtn").onclick = restoreDefaultSystemPrompts;
+  const dbClear = document.getElementById("saveDebugClear");
+  if(dbClear) dbClear.addEventListener("click", ()=>{
+    _saveDebugLog = [];
+    const box = document.getElementById("saveDebugLog");
+    if(box){ box.innerHTML = ""; box.dataset.initialized = ""; }
+  });
+  const dbTest = document.getElementById("saveDebugTest");
+  if(dbTest) dbTest.addEventListener("click", testLocalStorage);
+  const dbForce = document.getElementById("saveDebugForce");
+  if(dbForce) dbForce.addEventListener("click", forceSaveState);
+  const cfgSdb = document.getElementById("cfg_save_debug");
+  if(cfgSdb) cfgSdb.addEventListener("change", ()=>{
+    if(!state.general) state.general = {};
+    state.general.saveDebug = !!cfgSdb.checked;
+    renderSaveDebugPanel();
+    updateSettingsDebugCheckbox();
+  });
   // 模型列表：拉取 / 选择 / 应用 / 取消 / 全选
   document.querySelectorAll(".fetch-btn[data-fetch]").forEach(btn=>{
     btn.addEventListener("click", (e)=>{
@@ -8802,29 +10081,35 @@ async function handoffPlanToCode(){
   updateEffortSelect();
   document.getElementById("webSearchBtn").onclick = (e)=>{
     e.preventDefault(); e.stopPropagation();
-    if(typeof appMode !== "undefined" && appMode === "code"){
-      if(codeHarnessMode() === "auto"){
-        // Auto mode: the gear is not a manual switch — a single press does nothing.
-        // Pressing again shortly after hints the user to disable Auto in Settings.
-        const now = Date.now();
-        const last = window.__lastHarnessAutoPress || 0;
-        window.__lastHarnessAutoPress = now;
-        if(now - last < 1200){
-          flashStatus(t("harness.auto.pressHint"), 2200);
-        }
-        return; // do not escape Auto, do not toggle
-      }
-      state.general.codeHarness = !state.general.codeHarness;
+    const inCode = (typeof appMode !== "undefined" && appMode === "code");
+    const bumpAndFlash = (msg)=>{
       const liveChat = (typeof currentChat === "function") ? currentChat() : null;
       if(liveChat && typeof bumpCacheEpoch === "function"){
         bumpCacheEpoch(liveChat);
         liveChat.cachePin = null;
-        flashStatus(state.general.codeHarness ? t("harness.toggle.on") : t("harness.toggle.off"), 1800);
+      }
+      if(msg) flashStatus(msg, 1800);
+    };
+    if(inCode){
+      if(codeHarnessMode() === "auto"){
+        // Auto is on-screen (lightbulb): a tap hands control to Manual and keeps the
+        // harness in its current active state so nothing unexpectedly turns on/off.
+        const wasOn = codeHarnessOn();
+        state.general.codeHarnessMode = "manual";
+        state.general.codeHarness = wasOn;            // preserve the live state
+        saveState(); updateSearchToggle();
+        bumpAndFlash(wasOn ? t("harness.toManual") + " · " + t("harness.toggle.on") : t("harness.toManual") + " · " + t("harness.toggle.off"));
+      }else{
+        // Manual (gear): the button is the switch.
+        state.general.codeHarness = !state.general.codeHarness;
+        const on = state.general.codeHarness;
+        saveState(); updateSearchToggle();
+        bumpAndFlash(on ? t("harness.toggle.on") : t("harness.toggle.off"));
       }
     }else{
       state.general.webSearch = !state.general.webSearch;
+      saveState(); updateSearchToggle();
     }
-    saveState(); updateSearchToggle();
   };
   document.getElementById("effortSelect").onchange = ()=>{
     const v = document.getElementById("effortSelect").value || "";
@@ -8939,7 +10224,13 @@ async function handoffPlanToCode(){
 
   document.getElementById("modelSelect").addEventListener("change",(e)=>{
     const c = currentChat();
-    if(c){ c.model = e.target.value; }
+    if(c){
+      // Model/provider change invalidates the byte-aligned prompt-cache pin so the
+      // next request is built fresh for the new endpoint (DeepSeek <-> Kimi switch).
+      if(c.model !== e.target.value && typeof bumpCacheEpoch === "function") bumpCacheEpoch(c);
+      c.model = e.target.value;
+      c.cachePin = null;
+    }
     setLastModelForMode(e.target.value, currentModeKey());
     saveState();
   });
