@@ -413,8 +413,56 @@ html[data-theme="dark"] .run-frame{background:#111}
 .scroll-bottom-btn .new-dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--bg-2);display:none}
 .scroll-bottom-btn.has-new .new-dot{display:block}
 html[data-theme="dark"] .scroll-bottom-btn{box-shadow:0 2px 12px rgba(0,0,0,.4)}
-.composer{max-width:840px;margin:0 auto;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px}
+.composer{max-width:840px;margin:0 auto;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px;position:relative}
 .composer:focus-within{border-color:var(--accent)}
+html[data-app-mode="plan"] .composer:focus-within{border-color:#c26a12}
+html[data-app-mode="code"] .composer:focus-within{border-color:#1a7a3c}
+html[data-app-mode="code"] .composer.harness-on{
+  border-color:#3dba6a;
+  box-shadow:0 0 0 1px rgba(61,186,106,.28);
+}
+html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
+  border-color:#46ccbb;
+  box-shadow:0 0 0 1px rgba(70,204,187,.28);
+}
+
+@property --glitter-angle{
+  syntax:"<angle>";
+  initial-value:0deg;
+  inherits:false;
+}
+.composer.glitter-press{
+  border-color:transparent;
+  box-shadow:none;
+}
+.composer.glitter-press::after{
+  content:"";
+  position:absolute;
+  inset:-2px;
+  border-radius:inherit;
+  pointer-events:none;
+  z-index:2;
+  padding:2px;
+  background:conic-gradient(
+    from var(--glitter-angle),
+    transparent 0 68%,
+    #f0a24f 76%,
+    #fff6e8 82%,
+    #c26a12 88%,
+    transparent 94% 100%
+  );
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  animation:glitter-spin .9s linear infinite;
+}
+@keyframes glitter-spin{
+  to{ --glitter-angle:360deg; }
+}
+@media (prefers-reduced-motion:reduce){
+  .composer.glitter-press::after{ animation:none; background:#c26a12; }
+}
 .attach-strip{display:flex;flex-wrap:wrap;gap:6px;padding:4px}
 .attach-strip:empty{display:none}
 .attach-chip{background:var(--bg-3);border-radius:8px;padding:4px 8px;font-size:12px;display:flex;align-items:center;gap:6px;max-width:200px}
@@ -1512,6 +1560,8 @@ const I18N = {
     "run.delete":"🗑",
     "run.title.default":"Micro-app",
     "run.noHtml":"No HTML code block found in this chat. Ask the model to output a full HTML page inside a ```html fence.",
+    "run.empty.title":"Empty run stage",
+    "run.empty.body":"No HTML in this chat yet. Use Load to open a saved micro-app, or go back to Code and generate one.",
     "run.saved":"Saved",
     "run.enterName":"Name for this micro-app:",
     "run.confirmDelete":"Delete this saved micro-app?",
@@ -1519,6 +1569,7 @@ const I18N = {
 
     "plan.handoff.prompt":"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | text | vision.\nIf text or vision: require MicroApp.ai.complete (never vendor fetch / parent.state / user API keys). Vision photos use JPEG data URLs. Model ids come only from MicroApp.ai.models(); never hardcode one. Include a model <select> from MicroApp.ai.models().\n\n## Constraints\nPlatform: Xiaomi 14, Android 16, no root; customized Chromium WebView (HtmlShell) with typical Chrome browser restrictions lifted; Android OS and Chromium core still apply. Permissions, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.\n\nFILE LIBRARY (Run iframe; host writes under Download/OmniConduit/):\n- Saved app files live in Download/OmniConduit/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/OmniConduit/Drafts/.\n- Chat-uploaded photos go to Download/OmniConduit/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
     "plan.handoff.needChat":"Discuss your app idea in Plan mode first (at least one user message), then long-press Send to finalize specs.",
+    "plan.handoff.hold":"Keep holding to hand off Plan → Code…",
     "plan.handoff.ready":"Specs copied to Code mode — edit if needed, then press Send to generate the app.",
     "plan.handoff.running":"Finalizing specs with Code model…",
     "plan.handoff.failed":"Handoff failed: no usable summary from the model.",
@@ -1902,6 +1953,8 @@ const I18N = {
     "run.delete":"🗑",
     "run.title.default":"微应用",
     "run.noHtml":"当前对话里没有找到 HTML 代码块。请让模型用 ```html 围栏输出完整 HTML 页面。",
+    "run.empty.title":"空白运行台",
+    "run.empty.body":"当前对话还没有 HTML。点「Load」打开已保存的微应用，或返回 Code 模式生成一页。",
     "run.saved":"已保存",
     "run.enterName":"给这个微应用起个名字：",
     "run.confirmDelete":"删除这个已保存的微应用？",
@@ -1909,6 +1962,7 @@ const I18N = {
 
     "plan.handoff.prompt":"请把本次对话总结成一份可直接交给编程模型的 HTML 微应用规格说明。\n\n只输出以下章节（不要前言、不要元评论）：\n\n## 目标\n一段话说明要做什么。\n\n## 功能\n必须实现的功能列表。\n\n## UI / 交互\n布局、交互、移动端注意点。\n\n## Host AI\n填写 none | text | vision 之一。\n若为 text 或 vision：必须用 MicroApp.ai.complete，禁止自己 fetch 厂商、禁止读 parent.state、禁止向用户要 API key。看图用 JPEG data URL。模型 id 只能来自 MicroApp.ai.models()，不要写死某个 id。用 MicroApp.ai.models() 做模型下拉框。\n\n## 约束\n运行环境：小米 14、Android 16、无 root；定制 Chromium WebView（HtmlShell），Chrome 浏览器级限制已放开，Android OS / Chromium 核心限制仍在。权限、离线/在线、性能等。\n\n## 实现提示词\n一段可直接发送给编程模型的完整提示词，必须以精确短语 \"Would you kindly\" 开头，以便编程模型输出单个 ```html 围栏内的完整 HTML 文档。要具体、完整。若 Host AI 不是 none，提示词必须要求使用 MicroApp.ai.complete 和模型选择器。\n\nFILE LIBRARY (Run iframe; host writes under Download/OmniConduit/):\n- Saved app files live in Download/OmniConduit/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/OmniConduit/Drafts/.\n- Chat-uploaded photos go to Download/OmniConduit/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
     "plan.handoff.needChat":"请先在「规划」模式里讨论你的应用想法（至少一条用户消息），再长按发送以生成规格。",
+    "plan.handoff.hold":"继续按住以交接 规划 → 代码…",
     "plan.handoff.ready":"规格已复制到「代码」模式 — 可先编辑，再按发送生成应用。",
     "plan.handoff.running":"正在用代码模式模型整理规格…",
     "plan.handoff.failed":"交接失败：模型没有产出可用的规格摘要。",
@@ -5880,13 +5934,25 @@ function toggleRunRotation(){
   const stage = document.getElementById("runStage");
   setRunRotated(!(stage && stage.classList.contains("rot90")));
 }
+function blankRunHtml(){
+  const title = t("run.empty.title") || "Empty run stage";
+  const body = t("run.empty.body") || "No HTML in this chat yet. Use Load to open a saved micro-app.";
+  const bg = "#111";
+  const fg = "#c8c4bc";
+  const muted = "#8a8680";
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>
+html,body{margin:0;height:100%;background:${bg};color:${fg};font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif}
+.box{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 22px;text-align:center;box-sizing:border-box}
+h1{font-size:18px;font-weight:600;margin:0 0 10px;color:#eee}
+p{margin:0;max-width:28em;color:${muted}}
+kbd{font:12px ui-monospace,Menlo,Consolas,monospace;background:#2a2a2a;border:1px solid #444;border-radius:4px;padding:1px 6px;color:#ddd}
+</style></head><body><div class="box"><h1>${title}</h1><p>${body}</p></div></body></html>`;
+}
 function enterRunSession(html, name){
-  if(!html || !html.trim()){
-    alert(t("run.noHtml"));
-    return;
-  }
+  const raw = (html && String(html).trim()) ? html : blankRunHtml();
   currentRunName = name || currentRunName || "";
-  currentRunHtml = normalizeRunHtml(html);
+  currentRunHtml = normalizeRunHtml(raw);
   codeSubMode = "run";
   appMode = "code";
   applyModeUI();
@@ -6005,10 +6071,9 @@ async function runExportCurrent(){
 function runFromCurrentChat(){
   const chat = currentChat();
   const html = extractLatestHtml(chat);
-  if(!html){ alert(t("run.noHtml")); return; }
   let name = (chat && chat.title && chat.title !== t("chat.new.default")) ? chat.title : t("run.title.default");
   name = String(name||"").replace(/\s*\.code$/i, "").trim() || t("run.title.default");
-  enterRunSession(html, name);
+  enterRunSession(html || blankRunHtml(), html ? name : (t("run.empty.title") || "Empty run stage"));
 }
 function openCli(){ /* CLI removed */ }
 const WEB_CLI_HELP_EN = ""; const WEB_CLI_HELP_ZH = "";
@@ -7306,10 +7371,14 @@ function updateSearchToggle(){
     el.classList.toggle("on", on);
     const auto = codeHarnessMode() === "auto";
     el.classList.toggle("harness-auto", auto);
+    const composer = document.querySelector(".composer");
+    if(composer) composer.classList.toggle("harness-on", on);
     el.title = auto ? (t("harness.mode.auto") + (on ? " · on" : " · off")) : (on ? t("harness.toggle.on") : t("harness.toggle.off"));
     el.setAttribute("data-i18n-title", "harness.toggle.title");
     el.setAttribute("aria-label", t("harness.toggle.title"));
   }else{
+    const composer = document.querySelector(".composer");
+    if(composer) composer.classList.remove("harness-on");
     el.textContent = "🔍";
     el.classList.toggle("on", !!state.general.webSearch);
     el.title = state.general.webSearch ? t("search.toggle.on") : t("search.toggle.off");
@@ -8647,27 +8716,57 @@ async function handoffPlanToCode(){
   (function setupLongPressSend(){
     const btn = document.getElementById("sendBtn");
     if(!btn) return;
-    let timer = null, longFired = false;
+    let timer = null, longFired = false, holdingPlan = false;
+    const composer = ()=> document.querySelector(".composer");
+    const inputEmpty = ()=>{
+      const ta = document.getElementById("input");
+      return !(ta && ta.value.trim()) && (!window.pendingAttachments || !pendingAttachments.length);
+    };
+    const haptic = (pat)=>{
+      try{ if(navigator.vibrate) navigator.vibrate(pat); }catch{}
+    };
+    const stopGlitter = ()=>{
+      holdingPlan = false;
+      const box = composer();
+      if(box) box.classList.remove("glitter-press");
+    };
     const start = (e)=>{
       longFired = false;
+      stopGlitter();
+      if(timer){ clearTimeout(timer); timer=null; }
+      if(!inputEmpty()) return;
+      const planHold = (appMode === "plan" || appMode === "chat");
+      const codeHold = (appMode === "code" && codeSubMode === "session");
+      if(!planHold && !codeHold) return;
+      if(planHold){
+        holdingPlan = true;
+        const box = composer();
+        if(box) box.classList.add("glitter-press");
+        haptic(12);
+        flashStatus(t("plan.handoff.hold"), 2000);
+      }
+      const wait = planHold ? 2000 : 550;
       timer = setTimeout(()=>{
+        timer = null;
+        if(!inputEmpty()){ stopGlitter(); return; }
         longFired = true;
-        const ta = document.getElementById("input");
-        const empty = !(ta && ta.value.trim()) && (!window.pendingAttachments || !pendingAttachments.length);
-        if(!empty) return;
-        if(appMode === "code" && codeSubMode === "session"){
+        if(codeHold){
           runFromCurrentChat();
-        }else if(appMode === "plan" || appMode === "chat"){
+        }else if(planHold){
+          haptic([24, 40, 48]);
+          stopGlitter();
           handoffPlanToCode();
         }
-      }, 550);
+      }, wait);
     };
-    const cancel = ()=>{ if(timer){ clearTimeout(timer); timer=null; } };
+    const cancel = ()=>{
+      if(timer){ clearTimeout(timer); timer=null; }
+      if(!longFired) stopGlitter();
+    };
     btn.addEventListener("pointerdown", start);
     btn.addEventListener("pointerup", cancel);
     btn.addEventListener("pointerleave", cancel);
     btn.addEventListener("pointercancel", cancel);
-    // Prevent normal click if long-press already fired
     btn.addEventListener("click", (e)=>{
       if(longFired){ e.preventDefault(); e.stopImmediatePropagation(); longFired=false; }
     }, true);
