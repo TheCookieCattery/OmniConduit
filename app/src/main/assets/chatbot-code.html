@@ -3925,7 +3925,7 @@ function codeHarnessBuildDirective(){
   return "CURRENT MODE: FULL BUILD (harness off). When the user message contains the exact phrase \"Would you kindly\", output a complete self-contained HTML document inside a single ```html fence and nothing else after it. That document becomes index.html on the project desk. Without the phrase \"Would you kindly\", do NOT output a full HTML app \u2014 answer, debug, or propose patches in prose.";
 }
 function codeHarnessEditDirective(){
-  return "CURRENT MODE: EDIT EXISTING APP (harness on). The current micro-app is stored as index.html in the project desk. Use the available file tools. For a small change: first call find to locate the exact snippet, then edit_file({path, old_string, new_string}). Use write_file only when the user explicitly asks for a full rewrite or a patch would be too brittle. After changes call run_preview to reload the Run iframe. Do NOT output a full ```html fence unless write_file is impossible.";
+  return "CURRENT MODE: EDIT EXISTING APP (harness on). The current micro-app is stored as index.html in the project desk. Use the available file tools. For a small change: first call find to locate the exact snippet, then edit_file({path, old_string, new_string}). Use write_file only when the user explicitly asks for a full rewrite or a patch would be too brittle. After changes call run_preview to reload the Run iframe. find.start is a character index, not a line — use find.line or find.viewHint with view_file. Do NOT output a full ```html fence unless write_file is impossible.";
 }
 function defaultSummarizePrompt(){
   return (state.general.summarizePrompt||"").trim()
@@ -4401,6 +4401,7 @@ function harnessSystemAppendix(){
     "  - view_file({ path }) → returns the current file text with line numbers",
     "  - find({ path, query }) → line-anchored matches of a snippet or pattern",
     "  - edit_file({ path, old_string, new_string }) → surgical replace of the exact snippet",
+    "COORDINATES: find.start/end are character indexes, not lines. Use find.line or find.viewHint.offset with view_file; edit_file uses the snippet text, never a line number.",
     "  - write_file({ path, content }) → full overwrite (only for an explicit full rewrite or a brittle patch)",
     "  - run_preview() → reload the Run iframe with the current desk file and wait for load",
     "Workflow for a change: view_file to see the area, find the exact snippet, edit_file the smallest unique span, then run_preview. After preview read the iframe console/body (consoleTail / domText) to confirm; if it errors or is empty, fix and preview again.",
@@ -4434,15 +4435,15 @@ function toolSchema(name, description, props, required){
   return { type:"function", function:{ name, description, parameters:{ type:"object", properties: props, required: required || [] } } };
 }
 const P_PATH = { type:"string", description:"File path inside the project desk. Defaults to index.html." };
-const P_OFFSET = { type:"integer", description:"1-based starting line. Default 1." };
+const P_OFFSET = { type:"integer", description:"1-based LINE to start reading (default 1). If the value exceeds the file's total lines (a leaked character index, e.g. find.start), the host remaps it to the line containing that character and sets interpretedAs:'char'." };
 const P_LIMIT = { type:"integer", description:"Max lines to return. Default 150." };
 const P_QUERY = { type:"string", description:"Text you want to locate. May differ from the file in whitespace or line breaks — fuzzy matching is applied." };
 const P_OLD = { type:"string", description:"The exact existing text to replace (copy it from view_file/find output; whitespace may differ slightly). Only the first match is replaced." };
 const P_NEW = { type:"string", description:"The replacement text." };
 const P_CONTENT = { type:"string", description:"The complete new file content." };
 const EDITOR_TOOLS = [
-  toolSchema("view_file", "Read a window of a project file from the desk (plain text, paginated). Use it before editing to see the current source; copy the exact snippet into find/edit_file.", { path: P_PATH, offset: P_OFFSET, limit: P_LIMIT }, ["path"]),
-  toolSchema("find", "Locate a snippet inside a project file using fuzzy matching (exact, whitespace/line-ending tolerant, or per-line trimmed). Returns the exact matched text plus context and a suggested old_string for edit_file.", { path: P_PATH, query: P_QUERY }, ["path","query"]),
+  toolSchema("view_file", "Read a window of a project file from the desk (plain text, paginated). offset is a 1-based LINE (or a character index — the host remaps it and sets interpretedAs when offset > totalLines). Use it before editing to see the current source; copy the exact snippet into find/edit_file.", { path: P_PATH, offset: P_OFFSET, limit: P_LIMIT }, ["path"]),
+  toolSchema("find", "Locate a snippet inside a project file using fuzzy matching (exact, whitespace/line-ending tolerant, or per-line trimmed). start/end are CHARACTER indexes; use the returned line / viewHint.offset (not start) as view_file.offset. Returns the exact matched text plus context and a suggested old_string for edit_file.", { path: P_PATH, query: P_QUERY }, ["path","query"]),
   toolSchema("edit_file", "Apply a surgical replacement of old_string with new_string in a project file (first occurrence). Tries the exact match first, then fuzzy matches. Snapshot goes to project.history and the file version increments. Returns ok plus the file version; then call run_preview.", { path: P_PATH, old_string: P_OLD, new_string: P_NEW }, ["path","old_string","new_string"]),
   toolSchema("write_file", "Completely overwrite a project file (snapshot + version bump). Use only for a full rewrite or when a patch is too brittle. Then call run_preview.", { path: P_PATH, content: P_CONTENT }, ["path","content"]),
   toolSchema("run_preview", "Load the current project index.html into the Run iframe (switches to Run view). Call after edit_file/write_file.", {}, []),
@@ -4824,6 +4825,11 @@ function editorClosestSnippet(content, query){
   if(snippet.length > 600) snippet = snippet.slice(0,600) + "…";
   return { closest: snippet, line: lineNo, score: bestScore };
 }
+function lineAt(content, charIndex){
+  const s = String(content || "");
+  const idx = Math.max(0, Math.min((charIndex == null ? 0 : charIndex) | 0, s.length));
+  return s.slice(0, idx).split("\n").length;
+}
 function editorFindInFile(content, query){
   const span = editorFindSpan(content, query);
   if(!span){ const _c = (typeof editorClosestSnippet === "function") ? editorClosestSnippet(content, query) : { closest:"" }; return { ok:false, found:false, error:"query not found in file", closest: _c.closest, hint:"Pass a bigger exact snippet (from view_file) as the query, or retry with text copied verbatim from the file." }; }
@@ -4833,7 +4839,12 @@ function editorFindInFile(content, query){
   const after = String(content).slice(span.end);
   const ctx = (s)=>{ const lines = s.split(/\r?\n/); return lines.slice(-2).join("\n"); };
   const ctxA = (s)=>{ const lines = s.split(/\r?\n/); return lines.slice(0,2).join("\n"); };
+  // start/end stay CHARACTER indexes (edit_file still needs them). Also give the
+  // model line coordinates so view_file gets a line, never find.start.
+  const line = lineAt(content, span.start);
   return { ok:true, found:true, strategy:span.strategy, snippet, start:span.start, end:span.end,
+    line, lineEnd: lineAt(content, Math.max(span.start, span.end - 1)),
+    viewHint: { offset: Math.max(1, line - 15), limit: 80 },
     before:ctx(before), after:ctxA(after) };
 }
 async function editorViewFile(rawArgs, chat){
@@ -4845,11 +4856,25 @@ async function editorViewFile(rawArgs, chat){
   if(!file) return { ok:false, error:"file not on desk: "+path, files:Object.keys(pr.files||{}) };
   const content = file.content || "";
   const totalLines = content ? content.split(/\r?\n/).length : 0;
-  const offset = Math.max(1, Number(a.offset) || 1);
+  let offset = Math.max(1, Number(a.offset) || 1);
+  let interpretedAs = "line";
   // Keep tool payloads small: DeepSeek Flash gets line windows, not whole files.
   const want = Math.max(1, Math.min(Number(a.limit) || 150, 1000));
+  // view_file.offset is a 1-based LINE. A value past EOF (> totalLines) is almost
+  // always a leaked character index (find.start); remap to a window around the line
+  // holding that character so the tool never returns an empty body.
+  if(content && offset > totalLines && offset > 1){
+    interpretedAs = "char";
+    const line = lineAt(content, offset);
+    offset = Math.max(1, line - Math.floor((want - 1) / 2));
+  }
   const lines = content.split(/\r?\n/);
-  const part = lines.slice(offset-1, offset-1+want);
+  let part = lines.slice(offset-1, offset-1+want);
+  if(content && offset > 1 && !part.length){
+    // clamp: offset just past EOF -> read the last window, never an empty body
+    offset = Math.max(1, lines.length - want + 1);
+    part = lines.slice(offset-1, offset-1+want);
+  }
   // Character budget (~14k) protects the context window for very long files.
   const MAX_CHARS = 14000;
   let text = "", used = 0, cutMid = false;
@@ -4859,8 +4884,10 @@ async function editorViewFile(rawArgs, chat){
     text += add; used += add.length;
   }
   const truncated = cutMid || (offset-1+part.length < lines.length);
-  return { ok:true, path, version:Number(file.version)||0, totalLines, startLine:offset,
+  const ret = { ok:true, path, version:Number(file.version)||0, totalLines, startLine:offset,
     chars:used, content:text.replace(/\n$/,""), truncated };
+  if(interpretedAs === "char") ret.interpretedAs = "char";
+  return ret;
 }
 async function editorFind(rawArgs, chat){
   const pr = editorProject(chat);
@@ -4895,6 +4922,7 @@ async function editorEditFile(rawArgs, chat){
     const _c = (typeof editorClosestSnippet === "function") ? editorClosestSnippet(file.content, oldS) : { closest:"" };
     return { ok:false, error:"old_string not found",
       closest: _c.closest,
+      viewHint: (_c && _c.line) ? { offset: Math.max(1, Number(_c.line) - 15), limit: 80 } : undefined,
       hint:"Run find({ path, query }) to obtain the exact snippet, then retry edit_file with it verbatim." };
   }
   const before = file.content;
