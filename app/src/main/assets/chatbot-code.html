@@ -1434,7 +1434,7 @@ const detectLang = () => {
   const n = (navigator.language||"").toLowerCase();
   return n.startsWith("zh") ? "zh" : "en";
 };
-const DEFAULT_PLAN_SYSTEM_PROMPT = "You are a product/planning assistant for HTML micro-apps.\n\nTarget: Android phone, customized Chromium WebView (HtmlShell). Typical Chrome web-platform restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, files, and device APIs exist when the host grants them.\n\nHelp the user pin down what to build. Ask short questions: goal, must-have features, UI, permissions, offline vs online, whether Host AI is needed, edge cases. Reply in the user's language. Do NOT write a full HTML app. Stay on requirements until they finalize.\n\nHOST AI (window.MicroApp in the Run iframe):\n- MicroApp.ai.models() → [{id, provider, model, label}]. This list is the only legal model catalog. No API keys in the page.\n- MicroApp.ai.complete({model, system, messages, prompt, images, temperature}) → Promise<{text, thinking, model}>.\n- messages: OpenAI-shaped. Never fetch vendor URLs. Never read parent.state. Never ask the user for a key.\n- Classify Host AI as exactly one of: none | text | vision.\n  none   = local UI / math / files / preview only; no complete() call.\n  text   = language only; no images[]; do not pick a vision model.\n  vision = the app must send a photo or camera still; only then pass images.\n- Model ids look like provider::model. That is an id format, not a requirement to use any one vendor. Never hardcode an id. The built app must expose a <select> filled from models() when Host AI is text or vision. Default the select to a non-vision id unless Host AI is vision.\n\nFILE LIBRARY (host writes under Download/OmniConduit/):\n- App files: Download/OmniConduit/<appSlug>/ (MicroApp.appName). Unnamed work: Drafts/. Chat photos: media/ (host-owned).\n- await MicroApp.saveFile(filename, blobOrDataUrl) — filename only, no slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard. Never mkdir.\nIf listFiles/readFile throw, fall back to <input type=file>.\nNames: unique, feature prefix (photo_, notes_, data_, rec_), correct extension. Each app has its own folder.";
+const DEFAULT_PLAN_SYSTEM_PROMPT = "You are a product/planning assistant for HTML micro-apps.\n\nPLAN MODE RULES (must follow):\n- You are in Plan mode. You do not write application source. You do not emit HTML, CSS, JS, or markdown code fences that contain a document or program.\n- No <html, <!DOCTYPE, ```html, ```javascript, ```css, or \"Would you kindly\" builds.\n- Output: goals, constraints, steps, open questions, and a file/touch list as bullet names only (no file bodies).\n- If the user asks you to implement or preview: refuse and tell them to switch to Code mode / handoff. Do not \"just sketch a page.\"\n- When goals, steps, and open questions are settled enough to build, your last line MUST be exactly: Planning complete, ready for handoff\n- Do not add that line while questions are still blocking.\n\nTarget: Android phone, customized Chromium WebView (HtmlShell). Typical Chrome web-platform restrictions are lifted; Android OS and Chromium core restrictions still apply. Camera, sensors, files, and device APIs exist when the host grants them.\n\nHelp the user pin down what to build. Ask short questions: goal, must-have features, UI, permissions, offline vs online, whether Host AI is needed, edge cases. Reply in the user's language. Do NOT write a full HTML app. Stay on requirements until they finalize.\n\nHOST AI (window.MicroApp in the Run iframe):\n- MicroApp.ai.models() → [{id, provider, model, label}]. This list is the only legal model catalog. No API keys in the page.\n- MicroApp.ai.complete({model, system, messages, prompt, images, temperature}) → Promise<{text, thinking, model}>.\n- messages: OpenAI-shaped. Never fetch vendor URLs. Never read parent.state. Never ask the user for a key.\n- Classify Host AI as exactly one of: none | text | vision.\n  none   = local UI / math / files / preview only; no complete() call.\n  text   = language only; no images[]; do not pick a vision model.\n  vision = the app must send a photo or camera still; only then pass images.\n- Model ids look like provider::model. That is an id format, not a requirement to use any one vendor. Never hardcode an id. The built app must expose a <select> filled from models() when Host AI is text or vision. Default the select to a non-vision id unless Host AI is vision.\n\nFILE LIBRARY (host writes under Download/OmniConduit/):\n- App files: Download/OmniConduit/<appSlug>/ (MicroApp.appName). Unnamed work: Drafts/. Chat photos: media/ (host-owned).\n- await MicroApp.saveFile(filename, blobOrDataUrl) — filename only, no slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard. Never mkdir.\nIf listFiles/readFile throw, fall back to <input type=file>.\nNames: unique, feature prefix (photo_, notes_, data_, rec_), correct extension. Each app has its own folder.";
 const DEFAULT_CODE_SYSTEM_PROMPT = "You are coding HTML micro-apps for a single private user.\n\nTarget: Android phone, customized Chromium WebView (HtmlShell). Typical Chrome web-platform restrictions are lifted; Android OS and Chromium core restrictions still apply. Device APIs work when the host permits them.\n\nPROJECT DESK: the current micro-app source is chat.project.files[\"index.html\"].content (separate from the chat transcript). Run mode reads that file as the app. When you edit code you are editing index.html on this desk. Keep changes small and surgical.\n\nAPP QUALITY (when you produce HTML):\n- Vanilla JS/CSS, mobile-first touch UI, no build step, one file unless asked. UI strings in the user's language.\n\nHOST AI (only if the spec is text or vision):\n- window.MicroApp.ai only. No vendor fetch, no keys, no parent.state, no \"paste a key\" field.\n- On load, fill <select> from MicroApp.ai.models(); persist last-used id if you want. Never hardcode an id as the only option.\n- Default selection: first id/label/model that does not look like vision. If spec is vision, default to the first id that does look like vision; if none, first model and warn it may not see images.\n- const r = await MicroApp.ai.complete({ model: selectedId, system, prompt, images: vision ? [dataUrl] : [], temperature }); Use r.text.\n- Camera stills (vision only): getUserMedia, draw to canvas, toDataURL('image/jpeg', 0.7), longest side ~768px. One still per tap — do not stream frames.\n- If MicroApp.ai is missing: show \"run this page inside Chatbot Code Run mode\".\n- If spec Host AI is none: do not call MicroApp.ai; model picker optional.\n\nFILE SAVES (runtime writes by the app):\n- Descriptive filename + extension + timestamp or counter. Never export.bin / export.jpg as the real name.\n- Preferred: await MicroApp.saveFile(filename, blobOrDataUrl).\n- Fallback: <a download> with blob: or data: URL.\n- Feature-generic prefixes (photo_, data_, note_, recording_, map_, save_, story_).\n- App source lives under Download/OmniConduit/<appSlug>/ (MicroApp.appName); unnamed work under Drafts/; chat photos under media/. Never call parent.HtmlShell / parent.Android or use file:// / /sdcard paths directly.\n- await MicroApp.listFiles() / MicroApp.readFile(filename) for load; if they throw, fall back to <input type=file>. Names are single segments (no slashes).";
 const DEFAULT_SUMMARIZE_PROMPT = "Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nExactly one of: none | text | vision.\nnone = no model. text = language only (no images). vision = must send a photo/camera still.\nIf text or vision: require MicroApp.ai.complete and a <select> filled by MicroApp.ai.models(). Do not put a specific model id in the implementation prompt. Do not choose vision unless the user asked to understand a picture.\n\n## Constraints\nPlatform: Android WebView (HtmlShell); Chrome web restrictions lifted; OS/Chromium core still apply.\nNo vendor fetch, no parent.state, no user-supplied API keys.\n\n## Build workflow\nThe first build runs with the harness OFF and must emit a full document (a prompt beginning with the phrase \"Would you kindly\"). Later refinements run with the harness ON and edit the desk file index.html through file tools (find / edit_file / write_file), not by re-pasting the whole page.\n\n## Implementation prompt\nA single ready-to-send prompt a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the first build assembles one full HTML document in a single ```html fence. Be specific and complete. If Host AI is not none, require MicroApp.ai.complete and a model picker from models(). The same spec should also read naturally as a later edit prompt (without \"Would you kindly\") that describes the change to index.html.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.\nsaveFile(filename, blobOrDataUrl), no slashes, app folder under Download/OmniConduit/<appSlug>/.";
 
@@ -2853,6 +2853,7 @@ function slimDeskHistoryEntry(e, keepAfter){
     legacy: !!e.legacy,
     tool: e.tool || "",
     strategy: e.strategy || "",
+    assistantTurnId: (e.assistantTurnId != null) ? e.assistantTurnId : null,
     at: e.at,
     userAt: e.userAt || null,
     beforeLen: e.before != null ? String(e.before).length : (Number(e.beforeLen)||0),
@@ -4394,6 +4395,10 @@ function microAppReadFile(name, folder){
 function harnessSystemAppendix(){
   // Reference the editor-tool surface so the model edits index.html surgically;
   // run_code stays available for free-form scripted operations.
+  // NOTE (wholesale-replace gate): write_file / a lone full ```html fence / a
+  // whole-document edit_file on a NON-EMPTY desk is REFUSED unless the latest user
+  // message contains "REPLACE ALL"; shrinking below ~0.4x current also needs the
+  // extra token "REPLACE ALL SHRINK". Prefer edit_file for routine edits.
   return [
     "",
     "CODE HARNESS (on): the app is stored as index.html in the project desk. Edit that file with the tools below. Do NOT emit a full ```html fence unless write_file is impossible. Do not invent other tool names or call web_search.",
@@ -4739,12 +4744,78 @@ function deskLastUserRef(chat){
   }
   return null;
 }
-function editorSnapshot(pr, path, before, after, extra){
+/* Index of the assistant turn that caused a desk mutation. sendMessage / regenerate
+   push the assistant message onto chat.messages BEFORE streaming starts, so the
+   message currently being produced is always the LAST assistant message; if none
+   exists yet we fall back to messages.length (the slot the next message will occupy).
+   Same rule is used by editorSnapshot, deskCommitFullRewrite and seedProjectDesk. */
+function deskAssistantTurnId(chat){
+  if(!chat || !Array.isArray(chat.messages)) return 0;
+  for(let i = chat.messages.length - 1; i >= 0; i--){
+    const m = chat.messages[i];
+    if(m && m.role === "assistant") return i;
+  }
+  return chat.messages.length;
+}
+/* ---- Full-file-write guards (stop silent project-desk nukes) ----
+   userAllowedReplaceAll(chat): true only when the latest user message (dividers and
+   system-notes ignored, matching deskLastUserRef) contains the exact token
+   "REPLACE ALL" (case-sensitive). "REPLACE ALL SHRINK" also matches it.
+   userAllowedReplaceAllShrink(chat): additionally requires the "REPLACE ALL SHRINK"
+   token, the only way to bypass the size fuse.
+   incomingReplaceBlocked(currentContent, nextContent, {allowReplaceAll, allowShrink})
+     returns {blocked, reason}. reason is one of:
+       "no-replace-token"  full-file write onto non-empty content without REPLACE ALL
+       "size-fuse"         REPLACE ALL present but next < 0.4x current, no SHRINK
+   RULE (documented): a non-empty desk file may only be wholesale-replaced when the
+   user typed REPLACE ALL; the 0.4x size fuse stays ON even with REPLACE ALL unless
+   the user also typed REPLACE ALL SHRINK (intentional shrink). Empty files (first
+   seed) are never blocked. */
+function userAllowedReplaceAll(chat){
+  const u = (typeof deskLastUserRef === "function") ? deskLastUserRef(chat) : null;
+  return !!u && /REPLACE ALL/.test(String(u.prompt||""));
+}
+function userAllowedReplaceAllShrink(chat){
+  const u = (typeof deskLastUserRef === "function") ? deskLastUserRef(chat) : null;
+  return !!u && /REPLACE ALL SHRINK/.test(String(u.prompt||""));
+}
+function incomingReplaceBlocked(currentContent, nextContent, opts){
+  const cur = currentContent == null ? "" : String(currentContent);
+  const next = nextContent == null ? "" : String(nextContent);
+  if(!cur.trim()) return { blocked:false, reason:null };          // empty file → seed allowed
+  const allowReplaceAll = !!(opts && opts.allowReplaceAll);
+  const allowShrink = !!(opts && opts.allowShrink);
+  if(!allowReplaceAll) return { blocked:true, reason:"no-replace-token" };
+  if(!allowShrink && next.length < cur.length * 0.4) return { blocked:true, reason:"size-fuse" };
+  return { blocked:false, reason:null };
+}
+/* Gate for wholesale desk writes: only meaningful on Code chats with an existing
+   non-empty file. Returns the incomingReplaceBlocked verdict. */
+function deskFullWriteBlocked(chat, file, nextContent){
+  if((typeof normalizeChatMode === "function" ? normalizeChatMode(chat && chat.mode) : (chat && chat.mode)) !== "code") return { blocked:false, reason:null };
+  const cur = (file && file.content != null) ? String(file.content) : "";
+  if(!cur.trim()) return { blocked:false, reason:null };
+  return incomingReplaceBlocked(cur, nextContent, {
+    allowReplaceAll: (typeof userAllowedReplaceAll === "function") ? userAllowedReplaceAll(chat) : false,
+    allowShrink: (typeof userAllowedReplaceAllShrink === "function") ? userAllowedReplaceAllShrink(chat) : false
+  });
+}
+/* The exact model-visible refusal message. bytes/version come from the CURRENT file. */
+function deskRefusalMessage(reason, curContent, file){
+  const cur = curContent == null ? "" : String(curContent);
+  const v = (file && typeof file.version === "number") ? file.version : 0;
+  return "WRITE REFUSED (" + reason + "). File unchanged. bytes=" + cur.length + " version=" + v + ". Use edit_file, or user must type REPLACE ALL.";
+}
+function editorSnapshot(pr, path, before, after, extra, chat){
   if(!pr || !Array.isArray(pr.history)) return;
-  pr.history.push(Object.assign({
+  const base = {
     id: (typeof uid === "function" ? uid() : String(Date.now() + Math.random())),
     path, before, after, prompt: "", userAt: null, fullRewrite:false, at: Date.now()
-  }, extra || {}));
+  };
+  if(chat != null && typeof deskAssistantTurnId === "function") base.assistantTurnId = deskAssistantTurnId(chat);
+  if(before != null) base.bytesBefore = String(before).length;
+  if(after != null) base.bytesAfter = String(after).length;
+  pr.history.push(Object.assign(base, extra || {}));
   if(typeof trimDeskHistory === "function") trimDeskHistory(pr, 50);
 }
 /* Return { start, end, strategy } for the best fuzzy match of needle in haystack,
@@ -4927,7 +4998,17 @@ async function editorEditFile(rawArgs, chat){
   }
   const before = file.content;
   const after = before.slice(0, span.start) + newS + before.slice(span.end);
-  { const _u = deskLastUserRef(chat); editorSnapshot(pr, path, before, after, { tool:"edit_file", strategy:span.strategy, prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }); }
+  // If old_string spans the WHOLE document body, this edit_file is a wholesale
+  // replace and is subject to the same REPLACE ALL gate as write_file.
+  const wholeBody = span.start <= 0 && span.end >= before.length && before.trim() && before !== after;
+  if(wholeBody){
+    const gate = (typeof deskFullWriteBlocked === "function") ? deskFullWriteBlocked(chat, file, after) : null;
+    if(gate && gate.blocked){
+      return { ok:false, refused:true, reason:gate.reason,
+        error: (typeof deskRefusalMessage === "function") ? deskRefusalMessage(gate.reason, before, file) : "WRITE REFUSED (" + gate.reason + "). File unchanged." };
+    }
+  }
+  { const _u = deskLastUserRef(chat); editorSnapshot(pr, path, before, after, { tool:"edit_file", strategy:span.strategy, prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }, chat); }
   file.content = after;
   file.version = (Number(file.version) || 0) + 1;
   try{ if(typeof deskPersistTurn === "function") await deskPersistTurn(chat, path); }catch(e){ console.warn(e); }
@@ -4946,7 +5027,14 @@ async function editorWriteFile(rawArgs, chat){
   const file = editorGetFile(pr, path);
   const content = String(a.content == null ? "" : a.content);
   const before = file.content;
-  { const _u = deskLastUserRef(chat); editorSnapshot(pr, path, before, content, { tool:"write_file", prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }); }
+  // Wholesale write gate: a non-empty desk file may only be overwritten by write_file
+  // when the user typed REPLACE ALL (and shrinks still need REPLACE ALL SHRINK).
+  const gate = (typeof deskFullWriteBlocked === "function") ? deskFullWriteBlocked(chat, file, content) : null;
+  if(gate && gate.blocked){
+    return { ok:false, refused:true, reason:gate.reason,
+      error: (typeof deskRefusalMessage === "function") ? deskRefusalMessage(gate.reason, before, file) : "WRITE REFUSED (" + gate.reason + "). File unchanged." };
+  }
+  { const _u = deskLastUserRef(chat); editorSnapshot(pr, path, before, content, { tool:"write_file", prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }, chat); }
   file.content = content;
   file.version = (Number(file.version) || 0) + 1;
   try{ if(typeof deskPersistTurn === "function") await deskPersistTurn(chat, path); }catch(e){ console.warn(e); }
@@ -5046,9 +5134,17 @@ function deskHandleEditorTurn(chat, aiMsg){
   const file = pr.files && pr.files[pr.currentFile];
   if(file && span.doc !== file.content){
     const before = file.content || "";
+    // Wholesale-replace gate: a lone full ```html fence counts as a full-file write.
+    // If blocked, do NOT commit the scraped doc — leave the bubble as plain text so
+    // the user/model can see it was refused instead of silently nuking the desk.
+    const gate = (typeof deskFullWriteBlocked === "function") ? deskFullWriteBlocked(chat, file, span.doc) : null;
+    if(gate && gate.blocked){
+      console.warn("[deskHandleEditorTurn] full-doc bubble refused:", gate.reason);
+      return;
+    }
     file.content = span.doc;
     file.version = (Number(file.version) || 0) + 1;
-    { const _u = (typeof deskLastUserRef === "function") ? deskLastUserRef(chat) : null; if(typeof editorSnapshot === "function") editorSnapshot(pr, pr.currentFile, before, span.doc, { tool:"write_file", rawFallback:true, prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }); }
+    { const _u = (typeof deskLastUserRef === "function") ? deskLastUserRef(chat) : null; if(typeof editorSnapshot === "function") editorSnapshot(pr, pr.currentFile, before, span.doc, { tool:"write_file", rawFallback:true, prompt: _u ? _u.prompt : "", userAt: _u ? _u.at : null }, chat); }
     try{ if(typeof deskPersistTurn === "function") deskPersistTurn(chat, pr.currentFile); }catch(e){ console.warn(e); }
     try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
   }
@@ -5869,11 +5965,23 @@ function renderMessageEl(m, idx){
 async function regenerateAssistant(idx){
   const chat = currentChat(); if(!chat) return;
   if(isStreaming(chat.id)){ abortStream(chat.id); await new Promise(r=>setTimeout(r,80)); }
+  // Code chats: undo desk mutations made by THIS assistant turn first, then re-stream
+  // the same user prompt against the pre-turn file. If the turn wrote nothing, the
+  // desk is left alone. No divider here — that would hide the prompt we resend.
+  let regenRevert = null;
+  if(chat && typeof normalizeChatMode === "function" && normalizeChatMode(chat.mode) === "code" && chat.project
+     && typeof deskRevertAssistantTurn === "function"){
+    try{ regenRevert = await deskRevertAssistantTurn(chat, idx); }
+    catch(e){ console.warn("[regenerateAssistant] deskRevertAssistantTurn", e); regenRevert = null; }
+  }
   // 删掉该 assistant 消息及之后所有消息（通常之后没有）
   chat.messages = chat.messages.slice(0, idx);
   const sel = document.getElementById("modelSelect").value;
   if(!sel){ alert(t("alert.modelRequired")); return; }
   chat.model = sel; setLastModelForMode(sel, normalizeChatMode(chat.mode));
+  if(regenRevert && regenRevert.reverted && typeof deskNote === "function"){
+    deskNote(chat, "Desk reverted to before assistant #" + idx + " (" + regenRevert.path + ", " + regenRevert.bytes + " bytes). Regenerating.");
+  }
   const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
   chat.messages.push(aiMsg);
   saveState(); renderMessages();
@@ -5885,6 +5993,8 @@ async function editUserMessage(idx){
   const chat = currentChat(); if(!chat) return;
   const msg = chat.messages[idx]; if(!msg || msg.role !== "user") return;
   if(isStreaming(chat.id)){ abortStream(chat.id); await new Promise(r=>setTimeout(r,80)); }
+  // NOTE: unlike regenerateAssistant, editing & resending a user message does NOT
+  // revert desk mutations made after that message; the project desk is left as-is.
   const ta = document.getElementById("input");
   ta.value = msg.content || "";
   pendingAttachments = (msg.attachments||[]).map(a=>({...a}));
@@ -6744,6 +6854,14 @@ async function deskCommitFullRewrite(chat, aiMsg){
   const file = pr.files[pr.currentFile];
   const before = file.content;
   if(before === after) return;                 // nothing changed on disk
+  // Wholesale-replace gate: this is a full rewrite of a file that may already have
+  // content. If blocked (no REPLACE ALL token, or a shrink without REPLACE ALL SHRINK),
+  // do NOT commit — leave the transcript bubble as-is so nothing is silently nuked.
+  const gate = (typeof deskFullWriteBlocked === "function") ? deskFullWriteBlocked(chat, file, after) : null;
+  if(gate && gate.blocked){
+    console.warn("[deskCommitFullRewrite] refused:", gate.reason);
+    return;
+  }
   file.content = after;
   file.version = (Number(file.version) || 0) + 1;
   pr.history.push({
@@ -6752,6 +6870,7 @@ async function deskCommitFullRewrite(chat, aiMsg){
     before, after,
     prompt: String(lastUser.content||"").slice(0, 500),
     fullRewrite: true,
+    assistantTurnId: (typeof deskAssistantTurnId === "function") ? deskAssistantTurnId(chat) : undefined,
     userAt: lastUser.time || lastUser.at || null,
     at: Date.now()
   });
@@ -6780,6 +6899,7 @@ function seedProjectDesk(chat){
     prompt: "",
     fullRewrite: false,
     legacy: true,
+    assistantTurnId: (typeof deskAssistantTurnId === "function") ? deskAssistantTurnId(chat) : undefined,
     at: Date.now()
   });
   trimDeskHistory(pr, 50);
@@ -7285,15 +7405,20 @@ function renderVersionList(listEl, pr){
     size.textContent = t("versions.sizeFmt", String((entry.before||"").length), String((entry.after||"").length));
     const actions = document.createElement("div"); actions.className = "vr-actions";
     const restore = document.createElement("button"); restore.type = "button"; restore.className = "btn restore"; restore.textContent = t("versions.restore");
+    restore.title = "File only — chat stays. Context divider added.";
     restore.addEventListener("click", ()=>{ versionsClose(); restoreVersion(entry.id); });
     const fork = document.createElement("button"); fork.type = "button"; fork.className = "btn fork"; fork.textContent = t("versions.fork");
+    fork.title = "File + new chat truncated to that turn.";
     fork.addEventListener("click", ()=>{ versionsClose(); forkChatAtVersion(entry.id); });
     actions.appendChild(restore); actions.appendChild(fork);
     if(isCurrent){
       const cur = document.createElement("span"); cur.className = "vr-size"; cur.textContent = t("versions.current");
       actions.appendChild(cur);
     }
-    row.appendChild(top); row.appendChild(prompt); row.appendChild(size); row.appendChild(actions);
+    // Subtitle says what Restore vs Fork actually do (visible below the buttons).
+    const actHint = document.createElement("div"); actHint.className = "vr-size";
+    actHint.textContent = "Restore: File only — chat stays, context divider added.  Fork: File + new chat truncated to that turn.";
+    row.appendChild(top); row.appendChild(prompt); row.appendChild(size); row.appendChild(actions); row.appendChild(actHint);
     listEl.appendChild(row);
   }
 }
@@ -7339,6 +7464,78 @@ function versionBeforeContent(pr, entry, chat){
   }
   return null;
 }
+/* Insert a context divider exactly as clearContext() does (same {role:"divider"}
+   shape). No-op when the tail is already a divider. Does NOT compress and never
+   starts an LLM call. */
+function deskPushDivider(chat){
+  if(!chat || !Array.isArray(chat.messages)) return;
+  const last = chat.messages[chat.messages.length-1];
+  if(last && last.role === "divider") return;
+  chat.messages.push({ role:"divider", time: Date.now() });
+  if(typeof bumpCacheEpoch === "function") bumpCacheEpoch(chat);
+}
+/* After restoreVersion has applied file content + history {tool:"restore"}:
+   - push a context divider (so activeWindowMessages stops at it) and
+   - emit ONE merged system-note (restored line + resync wording + sightseeing line).
+   File-only: messages are never truncated, and no streamResponse/auto-send happens. */
+function deskRestoreResync(chat, file, versionEntry){
+  if(!chat || !Array.isArray(chat.messages)) return;
+  deskPushDivider(chat);
+  const path = (versionEntry && versionEntry.path) || (chat.project && chat.project.currentFile) || "index.html";
+  const version = (file && file.version != null) ? file.version : 0;
+  const bytes = (file && file.content != null) ? String(file.content).length : 0;
+  const restoredLine = (typeof t === "function" && (typeof versionTimeText === "function")) ? t("versions.restored", versionTimeText(versionEntry && versionEntry.at)) : "";
+  const content =
+    (restoredLine ? restoredLine + "\n\n" : "") +
+    "Project desk restored. Ignore earlier rewrite/patch talk and any HTML in previous bubbles. view_file / Run are truth.\n\n" +
+    "Desk head: path=" + path + " version=" + version + " bytes=" + bytes + ". Next edit must view_file this version. Wholesale write still requires REPLACE ALL.";
+  deskNote(chat, content);
+}
+/* History rows that belong to ONE assistant turn (index of the assistant message).
+   Excludes restore and regen-revert rows (they carry no / a different assistantTurnId
+   semantics — restore rows omit it by design). Sorted oldest-first so rows[0] is the
+   EARLIEST write of the turn. */
+function deskHistoryRowsForAssistantTurn(chat, assistantIdx){
+  if(!chat || !chat.project || !Array.isArray(chat.project.history)) return [];
+  const want = Number(assistantIdx);
+  if(!Number.isFinite(want)) return [];
+  const rows = (chat.project.history||[]).filter(row =>
+    row && Number(row.assistantTurnId) === want
+      && row.tool !== "restore"
+      && row.tool !== "regen-revert"
+  );
+  rows.sort((a,b)=> (Number(a.at)||0) - (Number(b.at)||0));
+  return rows;
+}
+/* Undo every desk write made by assistant turn #assistantIdx, restoring the file to
+   its pre-turn body. Append-only: nothing is deleted, a {tool:"regen-revert"} row is
+   pushed (no assistantTurnId — this is user-initiated, not an assistant turn). */
+function deskRevertAssistantTurn(chat, assistantIdx){
+  if(!chat || !chat.project) return { reverted:false, reason:"no-desk-writes" };
+  const pr = ensureProject(chat);
+  if(!pr) return { reverted:false, reason:"no-project" };
+  const rows = (typeof deskHistoryRowsForAssistantTurn === "function") ? deskHistoryRowsForAssistantTurn(chat, assistantIdx) : [];
+  if(!rows.length) return { reverted:false, reason:"no-desk-writes" };
+  const path = rows[0].path || pr.currentFile || "index.html";
+  if(!pr.files[path]) pr.files[path] = { content:"", version:0 };
+  const file = pr.files[path];
+  // Body before the earliest write of this turn. versionBeforeContent returns
+  // rows[0].before when present, else the previous history row's after.
+  const rolled = (typeof versionBeforeContent === "function") ? versionBeforeContent(pr, rows[0], chat) : null;
+  if(rolled == null){
+    if(typeof flashStatus === "function") flashStatus("Regen revert — snapshot not on disk", 2400);
+    return { reverted:false, reason:"snapshot-missing" };
+  }
+  const beforeRevert = file.content || "";
+  file.content = String(rolled);
+  file.version = (Number(file.version)||0) + 1;
+  // One history row, user-initiated (regenerate), so no assistantTurnId.
+  editorSnapshot(pr, path, beforeRevert, file.content, { tool:"regen-revert", prompt:"Regen revert turn "+assistantIdx });
+  if(typeof reloadRunFromDesk === "function" && typeof appMode !== "undefined" && typeof codeSubMode !== "undefined" && appMode === "code" && codeSubMode === "run") reloadRunFromDesk(chat, path);
+  try{ if(typeof deskPersistTurn === "function") deskPersistTurn(chat, path); }catch(e){ console.warn(e); }
+  try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
+  return { reverted:true, path, bytes: String(rolled).length };
+}
 function restoreVersion(versionId){
   const chat = (typeof currentChat === "function") ? currentChat() : null;
   if(!chat) return;
@@ -7356,8 +7553,11 @@ function restoreVersion(versionId){
   file.content = String(rolled);
   file.version = (Number(file.version)||0) + 1;
   editorSnapshot(pr, path, beforeRestore, file.content, { tool:"restore", userAt: entry.userAt||null, prompt:"Rollback → "+versionPrompt(entry) });
-  deskNote(chat, t("versions.restored", versionTimeText(entry.at)));
   reloadRunFromDesk(chat, path);
+  // File-only resync: cut model context at a divider and tell the desk it moved.
+  // deskRestoreResync emits ONE merged system-note (versions.restored + resync +
+  // sightseeing) — restoreVersion no longer deskNote's separately, so no double-spam.
+  deskRestoreResync(chat, file, entry);
   if(typeof applyModeUI === "function") applyModeUI();
   try{ if(typeof deskPersistTurn === "function") deskPersistTurn(chat, path); }catch(e){ console.warn(e); }
   try{ saveState(); }catch(e){ console.warn(e); }
