@@ -1160,7 +1160,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <span class="hint" data-i18n="general.harnessMode.hint">Auto: first Code prompt and any message containing “Would you kindly” stay off (handoff/assemble). Later debug turns turn ⚙ on. Manual: ⚙ is the only switch.</span>
         </div>
         <div class="form-row"><label><input id="cfg_stream_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.streamDebug.label">Show stream debug HUD</span></label>
-          <span class="hint" data-i18n="general.streamDebug.hint">Green overlay, upper right, while a reply streams (chars / paint ms). Off by default.</span>
+          <span class="hint" data-i18n="general.streamDebug.hint">Green overlay, upper right. Stays after the send with tool/DSML receipt. Off by default.</span>
         </div>
         <div class="form-row"><label><input id="cfg_save_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.saveDebug.label">Enable save diagnostics (on-screen debug panel)</span></label>
           <span class="hint" data-i18n="general.saveDebug.hint">Logs every save/load to a small bottom-left panel and adds explicit saves after key actions. Hidden until enabled; the setting survives app restarts.</span>
@@ -1271,6 +1271,12 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <b>Project</b>: <a href="https://github.com/lfbear/chatbox-lite" target="_blank" rel="noopener noreferrer">github.com/lfbear/chatbox-lite</a><br>
           <b>Author</b>: <a href="https://github.com/lfbear" target="_blank" rel="noopener noreferrer">lfbear (小飞熊)</a><br><br>
           <b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br>
+          <b style="color:var(--fg)">OmniConduit core 2026.09.08-e4</b><br>
+          2026-09-08 e4 · Code harness cap 16→32. Encore harvest unchanged. Prefix cache unaffected (hops are suffix).<br>
+          2026-09-08 e3 · Code harness cap 10→16. After cap, no-tools encore is paint-gated and DSML-harvested so a trailing edit_file still runs, then one with-tools wrap-up. HUD stop: cap-16 / cap-encore.<br>
+          2026-09-08 e2 · Stream debug HUD is a send receipt: official named tool_calls vs DSML seen/parsed vs dispatch vs stop reason. Tap overlay to copy. Settings → Show stream debug HUD. Does not change tool behavior.<br>
+          2026-09-08 e1 · DeepSeek Flash often writes tool calls as <code>&lt;|DSML|invoke&gt;</code> in content/CoT instead of <code>delta.tool_calls</code>. Host harvests those blocks (fullwidth <code>｜</code> and spaced ASCII pipes), runs <code>view_file</code>/<code>find</code>/<code>edit_file</code>, keeps the markup out of the bubble, and posts a desk note <code>DSML harvested: …</code>. Also in this line: frozen Code system prefix (BUILD/EDIT + reply length are user-message tags); <code>view_file</code> returns the whole desk file when ≤1500 lines and ≤100k chars.<br>
+          <i>Patch rule: bump <code>CORE_BUILD</code> and this About paragraph in the same change. Do not ship a silent core edit.</i><br><br>
           <i style="color:var(--fg-2)">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>
         </p>
       </div>
@@ -1423,7 +1429,14 @@ window.__pdfjsLib = pdfjsLib;
 <script>
 /* ============================================================
    Chatbox Lite — Single-file multi-provider chat UI
+   ============================================================
+   SIGHTSEEING / PATCH RULE
+   Any behavior change to this core MUST bump CORE_BUILD and the
+   Settings → About changelog (HTML fallback + I18N en/zh
+   "about.body") in the SAME edit. Silent core edits are not allowed.
    ============================================================ */
+const CORE_BUILD = "2026.09.08-e4";
+const CORE_BUILD_TITLE = "OmniConduit core " + CORE_BUILD;
 
 const LS_KEY = "chatbox_lite_v1";
 const detectLang = () => {
@@ -1712,7 +1725,7 @@ const I18N = {
     "general.harnessMode.manual":"Manual — only the ⚙ button",
     "general.harnessMode.hint":"Auto: first Code prompt and any “Would you kindly” stay off. Later turns on. Manual: ⚙ only.",
     "general.streamDebug.label":"Show stream debug HUD",
-    "general.streamDebug.hint":"Green overlay, upper right, while a reply streams. Off by default.",
+    "general.streamDebug.hint":"Green overlay, upper right. Stays after the send with tool/DSML receipt (named vs parsed vs dispatch). Off by default.",
     "general.saveDebug.label":"Enable save diagnostics (on-screen debug panel)",
     "general.saveDebug.hint":"Logs every save/load to a small bottom-left panel and adds explicit saves after key actions. Hidden until enabled; the setting survives app restarts.",
     "send.title":"Send",
@@ -1834,7 +1847,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.",
     "general.showThinking.label":"Enable and show model thinking",
     "general.showThinking.hint":"When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.08-e4</b><br>2026-09-08 e4 · Code harness cap 16→32. Encore harvest unchanged.<br>2026-09-08 e3 · Code harness cap 10→16. Cap encore harvests DSML edit_file and dispatches it, then one with-tools wrap-up.<br>2026-09-08 e2 · Stream debug HUD keeps a send receipt (named tool_calls vs DSML seen/parsed vs dispatch vs stop). Tap to copy. No change to tool behavior.<br>2026-09-08 e1 · DeepSeek Flash often writes tool calls as <code>&lt;|DSML|invoke&gt;</code> in content/CoT instead of <code>delta.tool_calls</code>. Host harvests those blocks (fullwidth bars and spaced ASCII pipes), runs <code>view_file</code>/<code>find</code>/<code>edit_file</code>, keeps the markup out of the bubble, and posts a desk note <code>DSML harvested: …</code>. Also in this line: frozen Code system prefix (BUILD/EDIT + reply length are user-message tags); <code>view_file</code> returns the whole desk file when ≤1500 lines and ≤100k chars.<br><i>Patch rule: bump CORE_BUILD and this About paragraph in the same change. Do not ship a silent core edit.</i><br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
     "modal.cancel":"Cancel",
     "modal.save":"Save",
     "drag.overlay":"🗎 Drop files to add to the conversation",
@@ -2129,7 +2142,7 @@ const I18N = {
     "general.harnessMode.manual":"手动 — 只看 ⚙",
     "general.harnessMode.hint":"自动：Code 第一条和带 Would you kindly 的发送保持关闭；之后打开。手动：只由 ⚙ 控制。",
     "general.streamDebug.label":"显示流式调试浮层",
-    "general.streamDebug.hint":"回复生成时右上角绿色浮层。默认关。",
+    "general.streamDebug.hint":"右上角绿色浮层。发送结束后仍保留工具/DSML 收据（官方 tool_calls / 解析 / 是否执行）。默认关。",
     "general.saveDebug.label":"启用保存诊断（屏幕内调试面板）",
     "general.saveDebug.hint":"把每次保存/加载记录到底部左侧小面板，并在关键操作后显式保存。默认隐藏；该设置可跨重启保留。",
     "send.title":"发送",
@@ -2251,7 +2264,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"对压缩出的长期记忆本身设置硬上限——每次压缩后都会强制截断到这个长度，记忆不会无限增长。记忆只存文字，绝不包含附件内容。",
     "general.showThinking.label":"启用并显示模型思考过程",
     "general.showThinking.hint":"关闭后：折叠面板不显示；对 Gemini 2.5 会请求 <code>thinkingBudget:0</code> 节省 token；DeepSeek-R1 的 <code>&lt;think&gt;</code> 段落仍会被剥离不外露。",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>本分叉 · HtmlShell / OmniConduit</b>：Henry（Henry_cattery）— Android WebView 壳、Plan → Code 微应用工坊、宿主文件库（<code>HtmlShell</code> / <code>MicroApp</code>），以及 Code 模式线束（用 <code>run_code</code> 读写 Drafts 真文件）。给自己手机用的手作工坊，不是通用产品。<br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>本分叉 · HtmlShell / OmniConduit</b>：Henry（Henry_cattery）— Android WebView 壳、Plan → Code 微应用工坊、宿主文件库（<code>HtmlShell</code> / <code>MicroApp</code>），以及 Code 模式线束（用 <code>run_code</code> 读写 Drafts 真文件）。给自己手机用的手作工坊，不是通用产品。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.08-e4</b><br>2026-09-08 e4 · Code 线束上限 16→32。触顶收割逻辑不变。<br>2026-09-08 e3 · Code 线束上限 10→16。触顶后的无工具续写会收割 DSML（例如 edit_file）并执行，再带工具收一轮。<br>2026-09-08 e2 · 流式调试浮层在发送结束后保留收据（官方 tool_calls / DSML 是否看见与解析 / 是否 dispatch / 停止原因）。点按复制。不改变工具行为。<br>2026-09-08 e1 · DeepSeek Flash 常把工具调用写成正文/思维里的 <code>&lt;|DSML|invoke&gt;</code>，而不是 <code>delta.tool_calls</code>。宿主会收割这些块（全角竖线与带空格的 ASCII 竖线），执行 <code>view_file</code>/<code>find</code>/<code>edit_file</code>，不把标记画进气泡，并写一条桌面备注 <code>DSML harvested: …</code>。同线还包括：冻结的 Code 系统前缀（BUILD/EDIT 与回复长度改挂在用户消息标签上）；<code>view_file</code> 在 ≤1500 行且 ≤100k 字符时返回整份 desk 文件。<br><i>补丁规则：改核心行为时必须同时改 CORE_BUILD 和本 About 段。禁止无声核心修改。</i><br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
     "modal.cancel":"取消",
     "modal.save":"保存",
     "drag.overlay":"🗎 拖放文件以添加到对话",
@@ -2576,21 +2589,71 @@ function paintStreamContent(contentEl, text){
   }
   return performance.now() - t0;
 }
-function updateStreamDebugHud(info){
+const toolDebug = { send: 0, chatTools: 0, last: null };
+function toolDebugBegin(chat){
+  toolDebug.send++;
+  const harness = (typeof codeHarnessOn === "function") ? !!codeHarnessOn(chat) : false;
+  toolDebug.last = {
+    build: (typeof CORE_BUILD === "string") ? CORE_BUILD : "?",
+    send: toolDebug.send,
+    chatTools: toolDebug.chatTools,
+    harness,
+    mode: chat && chat.mode ? String(chat.mode) : "",
+    rounds: 0,
+    named: 0,
+    namedNames: [],
+    dsmlSeen: false,
+    dsmlParsed: [],
+    dispatch: [],
+    stop: "",
+    finish: ""
+  };
+  toolDebugPaint();
+}
+function toolDebugPatch(partial){
+  if(!toolDebug.last) return;
+  Object.assign(toolDebug.last, partial || {});
+  toolDebugPaint();
+}
+function toolDebugPaint(){
   if(!streamDebugOn()) return;
   let el = document.getElementById("streamDebugHud");
   if(!el){
     el = document.createElement("div");
     el.id = "streamDebugHud";
-    el.style.cssText = "position:fixed;top:calc(8px + env(safe-area-inset-top,0));right:8px;z-index:9998;background:rgba(0,0,0,.72);color:#9f9;font:11px/1.35 ui-monospace,monospace;padding:6px 8px;border-radius:8px;pointer-events:none;max-width:46vw;white-space:pre";
+    el.style.cssText = "position:fixed;top:calc(8px + env(safe-area-inset-top,0));right:8px;z-index:9998;background:rgba(0,0,0,.78);color:#9f9;font:11px/1.35 ui-monospace,monospace;padding:6px 8px;border-radius:8px;pointer-events:auto;max-width:52vw;max-height:46vh;overflow:auto;white-space:pre-wrap;word-break:break-word";
+    el.title = "Tap to copy receipt";
+    el.addEventListener("click", ()=>{
+      try{ navigator.clipboard.writeText(el.textContent || ""); }catch(e){}
+    });
     document.body.appendChild(el);
   }
-  const c = info.chars|0, u = info.uiMs, n = info.uiN|0, r = info.reason|0;
-  const tail = info.tail != null ? info.tail : STREAM_TAIL_CHARS;
-  el.textContent = `chars ${c} (dom≤${tail})\nui ${u!=null?u.toFixed(1):"—"}ms ×${n}\nreason ${r}\nint ${info.interval|0}ms`;
+  const d = toolDebug.last;
+  const lines = [];
+  if(d){
+    lines.push(d.build + "  send#" + d.send);
+    lines.push("mode " + (d.mode || "?") + "  harness " + (d.harness ? "ON" : "OFF"));
+    lines.push("rounds " + d.rounds + "  finish " + (d.finish || "—"));
+    lines.push("named " + d.named + (d.namedNames.length ? " [" + d.namedNames.join(",") + "]" : ""));
+    lines.push("dsml seen " + (d.dsmlSeen ? "YES" : "no") + "  parsed " + d.dsmlParsed.length);
+    if(d.dsmlParsed.length) lines.push("  " + d.dsmlParsed.join(" | "));
+    lines.push("dispatch " + (d.dispatch.length ? d.dispatch.join(" | ") : "none"));
+    lines.push("stop " + (d.stop || "—") + "  chatTools " + d.chatTools);
+  }
+  el.textContent = lines.join("\n") || "HUD on — waiting for a send";
+  el.style.display = "";
+}
+function updateStreamDebugHud(info){
+  if(!streamDebugOn()) return;
+  toolDebugPaint();
+  const el = document.getElementById("streamDebugHud");
+  if(!el) return;
+  const c = info.chars|0, u = info.uiMs, n = info.uiN|0;
+  el.textContent = (el.textContent || "") + `\nchars ${c}  ui ${u!=null?u.toFixed(1):"—"}ms ×${n}`;
   el.style.display = "";
 }
 function hideStreamDebugHud(){
+  if(streamDebugOn() && toolDebug.last) return; // keep last receipt
   const el = document.getElementById("streamDebugHud");
   if(el) el.style.display = "none";
 }
@@ -3927,13 +3990,49 @@ function defaultCodeSystemPrompt(){
   // The user-editable Code base prompt (platform + desk rules, harness-neutral).
   return (state.general.codeSystemPrompt||"").trim() || DEFAULT_CODE_SYSTEM_PROMPT;
 }
-/* Harness-state directive appended by effectiveSystemPrompt so the model picks the
-   right path. Kept short: DeepSeek Flash follows crisp structure better than prose. */
-function codeHarnessBuildDirective(){
-  return "CURRENT MODE: FULL BUILD (harness off). When the user message contains the exact phrase \"Would you kindly\", output a complete self-contained HTML document inside a single ```html fence and nothing else after it. That document becomes index.html on the project desk. Without the phrase \"Would you kindly\", do NOT output a full HTML app \u2014 answer, debug, or propose patches in prose. If the spec needs live data (news, today, prices, real-time), the emitted page must include a Search UI that calls MicroApp.search(query) (alias Omni.search) and renders sources with createElement/textContent, never a vendor fetch, API keys, or parent.state; degrade to \"search unavailable\" when missing.";
+/* Legacy BUILD/EDIT fragments — kept so old callers do not throw. Slice A no
+   longer concatenates them into the system prefix (DeepSeek cache). Live mode
+   is the [HARNESS: BUILD|EDIT] tag on the user message. */
+function codeHarnessBuildDirective(){ return ""; }
+function codeHarnessEditDirective(){ return ""; }
+/* Constant Code-mode suffix. Same bytes for BUILD and EDIT so the system
+   prefix can cache across the harness flip. Tool schemas still attach only
+   when harness is on (one unavoidable miss on the flip). */
+function codeSessionStableDirective(){
+  return [
+    "",
+    "CODE SESSION (prefix-stable; live flag is the [HARNESS: BUILD] or [HARNESS: EDIT] tag on the user message, not this block):",
+    "The micro-app source is index.html on the project desk. Run mode loads that file.",
+    "When this request includes file tools (view_file, find, edit_file, write_file, run_preview, consoleTail, domText, run_code): use them for every code change. Workflow: view_file → find → edit_file on the smallest unique span → run_preview. find.start/end are character indexes — use find.line or find.viewHint.offset with view_file. Do NOT emit a full ```html fence unless write_file is required. Wholesale overwrite of a non-empty desk file needs the user to type REPLACE ALL (and REPLACE ALL SHRINK to shrink below ~0.4x). Preserve MicroApp.search / Omni.search unless the user asks to remove them.",
+    "When this request has no file tools: only emit a complete self-contained HTML document inside one ```html fence if the user message contains \"Would you kindly\"; otherwise answer in prose. Live-data apps must call MicroApp.search / Omni.search and render with createElement/textContent (no vendor fetch, keys, or parent.state).",
+    ""
+  ].join("\n");
 }
-function codeHarnessEditDirective(){
-  return "CURRENT MODE: EDIT EXISTING APP (harness on). The current micro-app is stored as index.html in the project desk. Use the available file tools. For a small change: first call find to locate the exact snippet, then edit_file({path, old_string, new_string}). Use write_file only when the user explicitly asks for a full rewrite or a patch would be too brittle. After changes call run_preview to reload the Run iframe. find.start is a character index, not a line — use find.line or find.viewHint with view_file. Do NOT output a full ```html fence unless write_file is impossible. Preserve any existing MicroApp.search / Omni.search call in the app unless the user explicitly asks to remove it.";
+function sessionControlTag(chat){
+  const mode = (chat && chat.mode)
+    ? (typeof normalizeChatMode === "function" ? normalizeChatMode(chat.mode) : chat.mode)
+    : (typeof currentModeKey === "function" ? currentModeKey() : "plan");
+  const lines = [];
+  if(mode === "code"){
+    const on = (typeof codeHarnessOn === "function") ? !!codeHarnessOn(chat) : false;
+    lines.push(on ? "[HARNESS: EDIT]" : "[HARNESS: BUILD]");
+  }
+  const len = (typeof replyLengthKey === "function") ? replyLengthKey(mode) : "normal";
+  if(len === "short") lines.push("[REPLY LENGTH: concise]");
+  else if(len === "detailed") lines.push("[REPLY LENGTH: detailed]");
+  if(!lines.length) return "";
+  return "\n\n---\n" + lines.join("\n");
+}
+function stampUserSessionTag(chat, userMsg){
+  if(!userMsg) return;
+  const tag = sessionControlTag(chat);
+  if(tag) userMsg.sessionTag = tag;
+}
+function applyStoredSessionTag(text, m, chat, isLatestUser){
+  const src = text == null ? "" : String(text);
+  if(src.includes("[HARNESS:") || src.includes("[REPLY LENGTH:")) return src;
+  const tag = (m && m.sessionTag) || (isLatestUser ? sessionControlTag(chat) : "");
+  return tag ? src + tag : src;
 }
 function defaultSummarizePrompt(){
   return (state.general.summarizePrompt||"").trim()
@@ -3964,38 +4063,25 @@ function replyLengthKey(mode){
   return lastReplyLengthForMode(mode || currentModeKey());
 }
 function replyLengthInstruction(mode){
-  const v = replyLengthKey(mode);
-  // "normal" and "code" add nothing — code means leave the mode system prompt alone.
-  if(v === "normal" || v === "code") return "";
-  if(v === "short"){
-    return "\n\nREPLY LENGTH: concise. Default to a few sentences or a short bullet list. No preamble, no recap.";
-  }
-  return "\n\nREPLY LENGTH: detailed. Cover steps, edge cases, and examples. Do not pad.";
+  // Slice A: length is a user-message tag, not a system suffix (prefix cache).
+  return "";
 }
 function effectiveSystemPrompt(chat){
   if(chat && chat.exactSystemPrompt != null){
     return String(chat.exactSystemPrompt);
   }
   if(chat && chat.kind === "scenario"){
-    return buildScenarioSystemPrompt(chat.scenario||{}, chat.contextSummary||"") + replyLengthInstruction("general");
+    return buildScenarioSystemPrompt(chat.scenario||{}, chat.contextSummary||"");
   }
   // Prefer chat.mode so a background stream in the other mode stays correct.
   const mode = chat && chat.mode ? normalizeChatMode(chat.mode)
     : (typeof appMode !== "undefined" ? currentModeKey() : "plan");
-  // Code mode: the model must get a base that matches the current harness state.
-  // General/Plan stay as before.
-  let base, stateDirective = "", toolAppendix = "";
+  // Code: one frozen prefix for BUILD and EDIT. Mode/length live on the user tag.
   if(mode === "code"){
-    base = defaultCodeSystemPrompt();                 // platform + desk rules (neutral)
-    const on = (typeof codeHarnessOn === "function" && codeHarnessOn(chat));
-    stateDirective = on ? codeHarnessEditDirective() : codeHarnessBuildDirective();
-    if(on) toolAppendix = (typeof harnessSystemAppendix === "function") ? harnessSystemAppendix() : "";
-  }else if(mode === "general"){
-    base = defaultGeneralSystemPrompt();
-  }else{
-    base = defaultPlanSystemPrompt();
+    return defaultCodeSystemPrompt() + codeSessionStableDirective();
   }
-  return base + replyLengthInstruction(mode) + stateDirective + toolAppendix;
+  if(mode === "general") return defaultGeneralSystemPrompt();
+  return defaultPlanSystemPrompt();
 }
 
 function buildScenarioSystemPrompt(scenario, summary){
@@ -4457,8 +4543,9 @@ function microAppReadFile(name, folder){
 
 
 function harnessSystemAppendix(){
-  // Reference the editor-tool surface so the model edits index.html surgically;
-  // run_code stays available for free-form scripted operations.
+  // Slice A: no longer concatenated into effectiveSystemPrompt (cache). Tool
+  // schemas plus codeSessionStableDirective() carry the editor contract.
+  // Left intact so any leftover caller still gets the old text.
   // NOTE (wholesale-replace gate): write_file / a lone full ```html fence / a
   // whole-document edit_file on a NON-EMPTY desk is REFUSED unless the latest user
   // message contains "REPLACE ALL"; shrinking below ~0.4x current also needs the
@@ -4505,15 +4592,15 @@ function toolSchema(name, description, props, required){
 }
 const P_PATH = { type:"string", description:"File path inside the project desk. Defaults to index.html." };
 const P_OFFSET = { type:"integer", description:"1-based LINE to start reading (default 1). If the value exceeds the file's total lines (a leaked character index, e.g. find.start), the host remaps it to the line containing that character and sets interpretedAs:'char'." };
-const P_LIMIT = { type:"integer", description:"Max lines to return. Default 150." };
+const P_LIMIT = { type:"integer", description:"Max lines to return. Omit with offset 1 (or omit offset) to receive the whole file when it is ≤1500 lines and ≤100k chars. Otherwise default window is 400 lines, hard cap 2000." };
 const P_QUERY = { type:"string", description:"Text you want to locate. May differ from the file in whitespace or line breaks — fuzzy matching is applied." };
 const P_OLD = { type:"string", description:"The exact existing text to replace (copy it from view_file/find output; whitespace may differ slightly). Only the first match is replaced." };
 const P_NEW = { type:"string", description:"The replacement text." };
 const P_CONTENT = { type:"string", description:"The complete new file content." };
 const EDITOR_TOOLS = [
-  toolSchema("view_file", "Read a window of a project file from the desk (plain text, paginated). offset is a 1-based LINE (or a character index — the host remaps it and sets interpretedAs when offset > totalLines). Use it before editing to see the current source; copy the exact snippet into find/edit_file.", { path: P_PATH, offset: P_OFFSET, limit: P_LIMIT }, ["path"]),
+  toolSchema("view_file", "Read a project file from the desk. With no offset/limit, returns the whole file when it is ≤1500 lines and ≤100k characters. Otherwise paginated: offset is a 1-based LINE (or a character index — the host remaps it and sets interpretedAs when offset > totalLines). Copy exact snippets into find/edit_file. After a successful edit_file, use the returned excerpt instead of viewing the whole file again.", { path: P_PATH, offset: P_OFFSET, limit: P_LIMIT }, ["path"]),
   toolSchema("find", "Locate a snippet inside a project file using fuzzy matching (exact, whitespace/line-ending tolerant, or per-line trimmed). start/end are CHARACTER indexes; use the returned line / viewHint.offset (not start) as view_file.offset. Returns the exact matched text plus context and a suggested old_string for edit_file.", { path: P_PATH, query: P_QUERY }, ["path","query"]),
-  toolSchema("edit_file", "Apply a surgical replacement of old_string with new_string in a project file (first occurrence). Tries the exact match first, then fuzzy matches. Snapshot goes to project.history and the file version increments. Returns ok plus the file version; then call run_preview.", { path: P_PATH, old_string: P_OLD, new_string: P_NEW }, ["path","old_string","new_string"]),
+  toolSchema("edit_file", "Apply a surgical replacement of old_string with new_string in a project file (first occurrence). Tries the exact match first, then fuzzy matches. Snapshot goes to project.history and the file version increments. Returns ok, version, byte delta, and an excerpt of the patched region — do not view_file the whole file again; then call run_preview.", { path: P_PATH, old_string: P_OLD, new_string: P_NEW }, ["path","old_string","new_string"]),
   toolSchema("write_file", "Completely overwrite a project file (snapshot + version bump). Use only for a full rewrite or when a patch is too brittle. Then call run_preview.", { path: P_PATH, content: P_CONTENT }, ["path","content"]),
   toolSchema("run_preview", "Load the current project index.html into the Run iframe (switches to Run view). Call after edit_file/write_file.", {}, []),
   toolSchema("consoleTail", "Last console/onerror lines from the Run iframe (after run_preview).", { n: { type:"integer", description:"Max lines (default 40)." } }, []),
@@ -4982,6 +5069,21 @@ function editorFindInFile(content, query){
     viewHint: { offset: Math.max(1, line - 15), limit: 80 },
     before:ctx(before), after:ctxA(after) };
 }
+const VIEW_WHOLE_MAX_LINES = 1500;
+const VIEW_WHOLE_MAX_CHARS = 100000;
+const VIEW_WINDOW_DEFAULT = 400;
+const VIEW_LIMIT_MAX = 2000;
+const VIEW_MAX_CHARS = 100000;
+function editorExcerptAround(content, start, end, radiusLines){
+  const src = String(content || "");
+  const lines = src.split(/\r?\n/);
+  const sl = (typeof lineAt === "function") ? lineAt(src, start) : 1;
+  const el = (typeof lineAt === "function") ? lineAt(src, Math.max(start, (end || start) - 1)) : sl;
+  const r = Math.max(0, Number(radiusLines) || 15);
+  const from = Math.max(1, sl - r);
+  const to = Math.min(lines.length, el + r);
+  return { startLine: from, endLine: to, patchLine: sl, patchLineEnd: el, text: lines.slice(from - 1, to).join("\n") };
+}
 async function editorViewFile(rawArgs, chat){
   const pr = editorProject(chat);
   if(!pr) return { ok:false, error:"not in a Code chat with a project desk" };
@@ -4991,10 +5093,12 @@ async function editorViewFile(rawArgs, chat){
   if(!file) return { ok:false, error:"file not on desk: "+path, files:Object.keys(pr.files||{}) };
   const content = file.content || "";
   const totalLines = content ? content.split(/\r?\n/).length : 0;
-  let offset = Math.max(1, Number(a.offset) || 1);
+  const hasLimit = a.limit != null && a.limit !== "" && Number.isFinite(Number(a.limit));
+  const rawOffset = Number(a.offset);
+  const offsetGiven = a.offset != null && a.offset !== "" && Number.isFinite(rawOffset);
+  let offset = Math.max(1, offsetGiven ? rawOffset : 1);
   let interpretedAs = "line";
-  // Keep tool payloads small: DeepSeek Flash gets line windows, not whole files.
-  const want = Math.max(1, Math.min(Number(a.limit) || 150, 1000));
+  const want = Math.max(1, Math.min(hasLimit ? Number(a.limit) : VIEW_WINDOW_DEFAULT, VIEW_LIMIT_MAX));
   // view_file.offset is a 1-based LINE. A value past EOF (> totalLines) is almost
   // always a leaked character index (find.start); remap to a window around the line
   // holding that character so the tool never returns an empty body.
@@ -5003,22 +5107,26 @@ async function editorViewFile(rawArgs, chat){
     const line = lineAt(content, offset);
     offset = Math.max(1, line - Math.floor((want - 1) / 2));
   }
+  const fileChars = content.length;
+  const wantWhole = !hasLimit && interpretedAs !== "char" && offset === 1
+    && totalLines <= VIEW_WHOLE_MAX_LINES && fileChars <= VIEW_WHOLE_MAX_CHARS;
+  if(wantWhole){
+    return { ok:true, path, version:Number(file.version)||0, totalLines, startLine:1,
+      chars:fileChars, content, truncated:false, whole:true };
+  }
   const lines = content.split(/\r?\n/);
   let part = lines.slice(offset-1, offset-1+want);
   if(content && offset > 1 && !part.length){
-    // clamp: offset just past EOF -> read the last window, never an empty body
     offset = Math.max(1, lines.length - want + 1);
     part = lines.slice(offset-1, offset-1+want);
   }
-  // Character budget (~14k) protects the context window for very long files.
-  const MAX_CHARS = 14000;
   let text = "", used = 0, cutMid = false;
   for(let li = 0; li < part.length; li++){
     const add = part[li] + "\n";
-    if(used + add.length > MAX_CHARS && used > 0){ cutMid = true; break; }
+    if(used + add.length > VIEW_MAX_CHARS && used > 0){ cutMid = true; break; }
     text += add; used += add.length;
   }
-  const truncated = cutMid || (offset-1+part.length < lines.length);
+  const truncated = cutMid || (offset-1+part.length < lines.length) || offset > 1;
   const ret = { ok:true, path, version:Number(file.version)||0, totalLines, startLine:offset,
     chars:used, content:text.replace(/\n$/,""), truncated };
   if(interpretedAs === "char") ret.interpretedAs = "char";
@@ -5077,10 +5185,15 @@ async function editorEditFile(rawArgs, chat){
   file.version = (Number(file.version) || 0) + 1;
   try{ if(typeof deskPersistTurn === "function") await deskPersistTurn(chat, path); }catch(e){ console.warn(e); }
   try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
+  const removed = before.length - after.length > 0 ? (before.length - after.length) : 0;
+  const added = after.length - before.length > 0 ? (after.length - before.length) : 0;
+  const excerpt = (typeof editorExcerptAround === "function")
+    ? editorExcerptAround(after, span.start, span.start + newS.length, 15)
+    : null;
   return { ok:true, path, version:file.version, strategy:span.strategy,
-    removed: before.length - after.length > 0 ? (before.length - after.length) : 0,
-    added: after.length - before.length > 0 ? (after.length - before.length) : 0,
-    next:"Call run_preview to reload the Run iframe." };
+    removed, added, bytesBefore: before.length, bytesAfter: after.length,
+    excerpt,
+    next:"File updated. Use excerpt for the patched region — do not view_file the whole file again. Call run_preview to reload the Run iframe." };
 }
 async function editorWriteFile(rawArgs, chat){
   const pr = editorProject(chat);
@@ -6224,6 +6337,7 @@ async function sendMessage(){
     attachments: pendingAttachments.slice(),
     time: Date.now()
   };
+  if(typeof stampUserSessionTag === "function") stampUserSessionTag(chat, userMsg);
   for(const a of userMsg.attachments){
     if(a && a.kind === "image" && a.dataUrl){
       try{ await persistChatImage(a); }catch(e){ console.warn(e); }
@@ -7930,6 +8044,122 @@ function applyReasoningParams(optional, cfg, think, effort){
   // Other OpenAI-compatible: send effort if set; 400 strip handles rejectors.
   if(hasEffort) optional.reasoning_effort = effort;
 }
+/* DeepSeek V4 / local endpoints often emit tool calls as DSML markup in
+   content or reasoning instead of delta.tool_calls. Left unparsed, the loop
+   sees zero calls and jams on the raw XML.
+   CORE_BUILD 2026.09.08-e2 — HUD receipt only this bump. If you change harvest/paint, bump
+   CORE_BUILD and Settings → About in the same commit. */
+function looksLikeDsmlToolMarkup(s){
+  const t = String(s||"");
+  return /DSML/i.test(t) || /invoke\s+name\s*=/i.test(t);
+}
+function normalizeDsmlText(s){
+  return String(s||"")
+    .replace(/\uFF5C/g, "|")
+    .replace(/<\s*\|\s*\|\s*DSML\s*\|\s*\|/gi, "<|DSML|")
+    .replace(/<\s*\|\s*DSML\s*\|/gi, "<|DSML|")
+    .replace(/<\/\s*\|\s*\|\s*DSML\s*\|\s*\|/gi, "</|DSML|")
+    .replace(/<\/\s*\|\s*DSML\s*\|/gi, "</|DSML|");
+}
+function parseDsmlParams(body){
+  const args = {};
+  const paramRe = /<[^>]*parameter\s+name\s*=\s*["']([^"']+)["']([^>]*)>([\s\S]*?)<\/[^>]*parameter>/gi;
+  let p;
+  while((p = paramRe.exec(body))){
+    const key = String(p[1]||"").trim();
+    if(!key) continue;
+    const attrs = p[2] || "";
+    let val = p[3];
+    const isString = /string\s*=\s*["']true["']/i.test(attrs);
+    if(!isString){
+      const trimmed = String(val||"").trim();
+      try{ val = JSON.parse(trimmed); }
+      catch{ val = trimmed; }
+    }
+    args[key] = val;
+  }
+  if(!Object.keys(args).length){
+    const jsonM = String(body||"").match(/\{[\s\S]*\}/);
+    if(jsonM){
+      try{ Object.assign(args, JSON.parse(jsonM[0])); }catch{}
+    }
+  }
+  return args;
+}
+function extractDsmlToolCalls(text){
+  const raw = String(text||"");
+  const src = normalizeDsmlText(raw);
+  const calls = [];
+  if(!src) return { calls, cleaned: raw };
+  const invokeRe = /<[^>]*invoke\s+name\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/[^>]*invoke>/gi;
+  let m;
+  while((m = invokeRe.exec(src))){
+    const name = String(m[1]||"").trim();
+    const args = parseDsmlParams(m[2] || "");
+    if(name) calls.push({ name, arguments: args });
+  }
+  if(!calls.length){
+    const loose = /invoke\s+name\s*=\s*["']([^"']+)["']([\s\S]*?)(?:<\/[^>]*invoke>|tool_calls>|function_calls>)/gi;
+    while((m = loose.exec(src))){
+      const name = String(m[1]||"").trim();
+      const args = parseDsmlParams(m[2] || "");
+      if(name && !calls.some(c => c.name === name && JSON.stringify(c.arguments) === JSON.stringify(args)))
+        calls.push({ name, arguments: args });
+    }
+  }
+  let cleaned = src
+    .replace(/<[^>]*(?:DSML[^>]*)?(?:tool_calls|function_calls)[^>]*>[\s\S]*?<\/[^>]*(?:tool_calls|function_calls)[^>]*>/gi, "")
+    .replace(/<[^>]*DSML[^>]*>[\s\S]*?<\/[^>]*DSML[^>]*>/gi, "")
+    .replace(/<[^>]*invoke\s+name[\s\S]*?<\/[^>]*invoke>/gi, "")
+    .replace(/<\/?[^>]*DSML[^>]*>/gi, "")
+    .replace(/invoke\s+name\s*=\s*["'][^"']+["'][\s\S]*?(?:tool_calls>|function_calls>)/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { calls, cleaned };
+}
+function makeDsmlPaintGate(emit){
+  let buf = "";
+  const maybeTagTail = /<\s*\|[^>]*$|<\s*$|<\/\s*$|DSML\s*$|invoke\s+name\s*=\s*["'][^"']*$/i;
+  function feed(chunk){
+    if(!chunk) return;
+    buf += chunk;
+    if(looksLikeDsmlToolMarkup(buf)){
+      const extracted = extractDsmlToolCalls(buf);
+      if(extracted.calls.length){
+        if(extracted.cleaned) emit(extracted.cleaned);
+        buf = "";
+      }
+      return;
+    }
+    if(maybeTagTail.test(buf)) return;
+    emit(buf);
+    buf = "";
+  }
+  function flush(){
+    if(!buf) return;
+    if(looksLikeDsmlToolMarkup(buf)){
+      const extracted = extractDsmlToolCalls(buf);
+      if(extracted.cleaned && !looksLikeDsmlToolMarkup(extracted.cleaned)) emit(extracted.cleaned);
+      buf = "";
+      return;
+    }
+    emit(buf);
+    buf = "";
+  }
+  return { feed, flush };
+}
+function mergeDsmlCallsIntoBucket(bucket, calls){
+  if(!calls || !calls.length) return;
+  const start = bucket.length;
+  calls.forEach((c, i)=>{
+    mergeToolCallDeltas(bucket, [{
+      index: start + i,
+      id: "dsml_"+Math.random().toString(36).slice(2, 10),
+      type: "function",
+      function: { name: c.name, arguments: JSON.stringify(c.arguments || {}) }
+    }]);
+  });
+}
 function mergeToolCallDeltas(bucket, deltas){
   if(!Array.isArray(deltas)) return;
   for(const tc of deltas){
@@ -8381,14 +8611,18 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   if(cfg.key) headers["Authorization"] = "Bearer "+cfg.key;
 
   let finish = "";
-  // Phase 6: editor tool loops get up to 10 tool-call hops. Web-search loops keep
-  // the legacy 8. If 10 rounds still end on tool calls (model keeps asking), one
-  // final request WITHOUT tools forces a plain-text summary instead of looping.
-  const maxRounds = harnessPack ? 10 : 8;
+  // Editor loops: 16 hops. Web-search stays at 8. On cap, one no-tools encore
+  // is harvested for DSML (Flash writes edit_file as markup when tools are gone)
+  // and those tools still run once; then one short with-tools follow-up.
+  const EDITOR_MAX_ROUNDS = 32;
+  const maxRounds = harnessPack ? EDITOR_MAX_ROUNDS : 8;
   let toolLimitHit = false;
+  if(typeof toolDebugBegin === "function") toolDebugBegin(chat);
   for(let round=0; round<maxRounds; round++){
     core.messages = messages;
-    const parser = makeThinkTagParser(onReasoning, onContent, onOrphanThink);
+    const paintC = makeDsmlPaintGate(onContent);
+    const paintR = makeDsmlPaintGate(onReasoning);
+    const parser = makeThinkTagParser(paintR.feed, paintC.feed, onOrphanThink);
     const toolCalls = [];
     let streamErr = null;
     let roundContent = "";
@@ -8404,18 +8638,58 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
       const choice = json.choices?.[0] || {};
       const delta = choice.delta || {};
       if(choice.finish_reason) finish = choice.finish_reason;
-      if(delta.reasoning_content){ roundReasoning += delta.reasoning_content; onReasoning(delta.reasoning_content); }
-      if(delta.reasoning && typeof delta.reasoning==="string"){ roundReasoning += delta.reasoning; onReasoning(delta.reasoning); }
-      if(delta.thinking){ roundReasoning += delta.thinking; onReasoning(delta.thinking); }
+      if(delta.reasoning_content){ roundReasoning += delta.reasoning_content; paintR.feed(delta.reasoning_content); }
+      if(delta.reasoning && typeof delta.reasoning==="string"){ roundReasoning += delta.reasoning; paintR.feed(delta.reasoning); }
+      if(delta.thinking){ roundReasoning += delta.thinking; paintR.feed(delta.thinking); }
       if(delta.content){ roundContent += delta.content; parser(delta.content); }
       if(delta.tool_calls) mergeToolCallDeltas(toolCalls, delta.tool_calls);
       const msgTool = choice.message && choice.message.tool_calls;
       if(msgTool) mergeToolCallDeltas(toolCalls, msgTool);
     });
     parser.flush();
+    paintC.flush();
+    paintR.flush();
     if(streamErr) throw streamErr;
+    const officialNamed = toolCalls.filter(tc => tc && tc.function && tc.function.name).map(tc => tc.function.name);
+    const dsmlBlob = (roundContent||"") + "\n" + (roundReasoning||"");
+    const dsmlSeenNow = (typeof looksLikeDsmlToolMarkup === "function") && looksLikeDsmlToolMarkup(dsmlBlob);
+    let dsmlProbe = [];
+    try{
+      if(typeof extractDsmlToolCalls === "function"){
+        dsmlProbe = extractDsmlToolCalls(roundContent).calls.concat(extractDsmlToolCalls(roundReasoning).calls);
+      }
+    }catch(e){}
+    if(typeof toolDebugPatch === "function"){
+      toolDebugPatch({
+        rounds: round + 1,
+        finish: finish || "",
+        named: officialNamed.length,
+        namedNames: officialNamed.slice(),
+        dsmlSeen: !!(toolDebug.last && toolDebug.last.dsmlSeen) || !!dsmlSeenNow,
+        dsmlParsed: dsmlProbe.map(c => (c.name || "?") + "(" + Object.keys(c.arguments || {}).join(",") + ")")
+      });
+    }
+    const haveNamed = toolCalls.some(tc => tc && tc.function && tc.function.name);
+    if(!haveNamed && typeof extractDsmlToolCalls === "function" && looksLikeDsmlToolMarkup(dsmlBlob)){
+      const fromText = extractDsmlToolCalls(roundContent);
+      const fromThink = extractDsmlToolCalls(roundReasoning);
+      const harvested = fromText.calls.concat(fromThink.calls);
+      if(harvested.length){
+        mergeDsmlCallsIntoBucket(toolCalls, harvested);
+        if(looksLikeDsmlToolMarkup(roundContent)) roundContent = fromText.cleaned;
+        if(looksLikeDsmlToolMarkup(roundReasoning)) roundReasoning = fromThink.cleaned;
+        try{
+          if(typeof deskNote === "function"){
+            deskNote(chat, "DSML harvested: " + harvested.map(c => c.name + "(" + Object.keys(c.arguments||{}).join(",") + ")").join(", "));
+          }
+        }catch(e){}
+      }
+    }
     const calls = toolCalls.filter(tc => tc && (tc.function?.name || tc.function?.arguments));
-    if(!calls.length) break;
+    if(!calls.length){
+      if(typeof toolDebugPatch === "function") toolDebugPatch({ stop: "no-calls" });
+      break;
+    }
     if(round >= maxRounds - 1) toolLimitHit = true;   // one more round would exceed cap
     const assistantMsg = { role:"assistant", content: roundContent || "" };
     if(roundReasoning) assistantMsg.reasoning_content = roundReasoning;
@@ -8431,6 +8705,16 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     messages.push(assistantMsg);
     for(const tc of assistantMsg.tool_calls){
       const result = await resolveToolResult((harnessPack && harnessPack.kind) || (search && search.kind), tc.function.name, tc.function.arguments, cfg, chat);
+      try{
+        toolDebug.chatTools = (toolDebug.chatTools || 0) + 1;
+        const failed = result && typeof result === "object" && result.ok === false;
+        const bit = (tc.function.name || "?") + (failed ? " FAIL" : " ok") + (failed && result.error ? " " + String(result.error).slice(0, 48) : "");
+        if(toolDebug.last){
+          toolDebug.last.dispatch = (toolDebug.last.dispatch || []).concat([bit]);
+          toolDebug.last.chatTools = toolDebug.chatTools;
+        }
+        if(typeof toolDebugPaint === "function") toolDebugPaint();
+      }catch(e){}
       const toolMsg = {
         role:"tool",
         tool_call_id: tc.id,
@@ -8441,13 +8725,24 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
       messages.push(toolMsg);
     }
   }
-  // Phase 6: if the model kept calling tools to the cap, do one final request
-  // WITHOUT tools so it must emit a plain-text answer (summary/stop condition).
+  if(typeof toolDebugPatch === "function" && toolDebug.last && !toolDebug.last.stop){
+    toolDebugPatch({ stop: toolLimitHit ? ("cap-" + maxRounds) : "after-tools" });
+  }
+  // Cap encore: Flash often emits DSML edit_file when tools are stripped.
+  // Paint-gate the markup, harvest it, dispatch once, then one with-tools wrap-up.
   if(toolLimitHit && harnessPack){
+    let encoreContent = "";
+    let encoreReason = "";
     try{
+      const paintC2 = (typeof makeDsmlPaintGate === "function") ? makeDsmlPaintGate(onContent) : null;
+      const paintR2 = (typeof makeDsmlPaintGate === "function") ? makeDsmlPaintGate(onReasoning) : null;
       const plainOptional = {};
       for(const k of Object.keys(optional)){ if(k !== "tools") plainOptional[k] = optional[k]; }
-      const plainParser = makeThinkTagParser(onReasoning, onContent, onOrphanThink);
+      const plainParser = makeThinkTagParser(
+        paintR2 ? paintR2.feed : onReasoning,
+        paintC2 ? paintC2.feed : onContent,
+        onOrphanThink
+      );
       let plainErr = null;
       const r2 = await postChatCompletions(url, headers, core, plainOptional, signal);
       await readSSE(r2, (json)=>{
@@ -8459,16 +8754,80 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
         const choice = json.choices?.[0] || {};
         const delta = choice.delta || {};
         if(choice.finish_reason) finish = choice.finish_reason;
-        if(delta.reasoning_content){ onReasoning(delta.reasoning_content); }
-        if(delta.reasoning && typeof delta.reasoning === "string"){ onReasoning(delta.reasoning); }
-        if(delta.thinking){ onReasoning(delta.thinking); }
-        if(delta.content) plainParser(delta.content);
+        if(delta.reasoning_content){ encoreReason += delta.reasoning_content; if(paintR2) paintR2.feed(delta.reasoning_content); else onReasoning(delta.reasoning_content); }
+        if(delta.reasoning && typeof delta.reasoning === "string"){ encoreReason += delta.reasoning; if(paintR2) paintR2.feed(delta.reasoning); else onReasoning(delta.reasoning); }
+        if(delta.thinking){ encoreReason += delta.thinking; if(paintR2) paintR2.feed(delta.thinking); else onReasoning(delta.thinking); }
+        if(delta.content){ encoreContent += delta.content; plainParser(delta.content); }
+        if(delta.tool_calls) mergeToolCallDeltas([], delta.tool_calls);
       });
       plainParser.flush();
+      if(paintC2) paintC2.flush();
+      if(paintR2) paintR2.flush();
       if(plainErr) throw plainErr;
     }catch(e){
-      // final fallback already failed: surface a short local note instead of nothing
       try{ if(typeof onContent === "function") onContent("\n\n> ⚠️ " + (e && e.message ? e.message : String(e))); }catch(_){}
+    }
+    let encoreCalls = [];
+    try{
+      if(typeof extractDsmlToolCalls === "function"){
+        encoreCalls = extractDsmlToolCalls(encoreContent).calls.concat(extractDsmlToolCalls(encoreReason).calls);
+      }
+    }catch(e){}
+    if(encoreCalls.length){
+      if(typeof toolDebugPatch === "function"){
+        toolDebugPatch({
+          dsmlSeen: true,
+          dsmlParsed: encoreCalls.map(c => (c.name||"?") + "(" + Object.keys(c.arguments||{}).join(",") + ")"),
+          stop: "cap-encore"
+        });
+      }
+      const assistantMsg = { role:"assistant", content: (typeof extractDsmlToolCalls === "function" ? extractDsmlToolCalls(encoreContent).cleaned : "") || "" };
+      assistantMsg.tool_calls = encoreCalls.map(c => ({
+        id: "dsml_"+Math.random().toString(36).slice(2, 10),
+        type: "function",
+        function: { name: c.name, arguments: JSON.stringify(c.arguments || {}) }
+      }));
+      messages.push(assistantMsg);
+      for(const tc of assistantMsg.tool_calls){
+        const result = await resolveToolResult(harnessPack.kind, tc.function.name, tc.function.arguments, cfg, chat);
+        try{
+          toolDebug.chatTools = (toolDebug.chatTools || 0) + 1;
+          const failed = result && typeof result === "object" && result.ok === false;
+          const bit = (tc.function.name || "?") + (failed ? " FAIL" : " ok") + (failed && result.error ? " " + String(result.error).slice(0, 48) : "");
+          if(toolDebug.last){
+            toolDebug.last.dispatch = (toolDebug.last.dispatch || []).concat([bit]);
+            toolDebug.last.chatTools = toolDebug.chatTools;
+          }
+          if(typeof toolDebugPaint === "function") toolDebugPaint();
+        }catch(e){}
+        const toolMsg = { role:"tool", tool_call_id: tc.id, content: typeof result === "string" ? result : JSON.stringify(result) };
+        if(!onKimi) toolMsg.name = tc.function.name;
+        messages.push(toolMsg);
+      }
+      try{
+        core.messages = messages;
+        const wrapC = (typeof makeDsmlPaintGate === "function") ? makeDsmlPaintGate(onContent) : null;
+        const wrapR = (typeof makeDsmlPaintGate === "function") ? makeDsmlPaintGate(onReasoning) : null;
+        const wrapParser = makeThinkTagParser(wrapR ? wrapR.feed : onReasoning, wrapC ? wrapC.feed : onContent, onOrphanThink);
+        const r3 = await postChatCompletions(url, headers, core, optional, signal);
+        await readSSE(r3, (json)=>{
+          if(json.usage){
+            const parsed = extractUsage(json);
+            if(parsed && typeof onUsage === "function") onUsage(parsed);
+          }
+          const choice = json.choices?.[0] || {};
+          const delta = choice.delta || {};
+          if(choice.finish_reason) finish = choice.finish_reason;
+          if(delta.reasoning_content){ if(wrapR) wrapR.feed(delta.reasoning_content); else onReasoning(delta.reasoning_content); }
+          if(delta.reasoning && typeof delta.reasoning === "string"){ if(wrapR) wrapR.feed(delta.reasoning); else onReasoning(delta.reasoning); }
+          if(delta.content) wrapParser(delta.content);
+        });
+        wrapParser.flush();
+        if(wrapC) wrapC.flush();
+        if(wrapR) wrapR.flush();
+      }catch(e){
+        try{ if(typeof onContent === "function") onContent("\n\n> ⚠️ " + (e && e.message ? e.message : String(e))); }catch(_){}
+      }
     }
   }
   if(finish === "length") onContent("\n\n> ⚠️ "+t("msg.truncated"));
@@ -8519,7 +8878,10 @@ function buildOpenAIMessages(chat, opts){
   if(sys) out.push({role:"system", content:sys});
   const msgs = lastN(chat.messages, chat);
   const allowAttach = computeAttachmentAllowSet(msgs);
-  for(const m of msgs){
+  let lastUserIdx = -1;
+  for(let i=0;i<msgs.length;i++){ if(msgs[i] && msgs[i].role==="user") lastUserIdx = i; }
+  for(let mi=0; mi<msgs.length; mi++){
+    const m = msgs[mi];
     if(m.role==="assistant"){
       // Harness-on edit turns: strip any full HTML document out of the assistant
       // transcript (model must use view_file). Draft turns keep full content.
@@ -8536,6 +8898,7 @@ function buildOpenAIMessages(chat, opts){
     // user
     const parts = [];
     let txt = m.content||"";
+    if(typeof applyStoredSessionTag === "function") txt = applyStoredSessionTag(txt, m, chat, mi===lastUserIdx);
     const attachments = allowAttach.has(m) ? (m.attachments||[]) : [];
     if(typeof ensureImagesDataUrl === "function") ensureImagesDataUrl(attachments);
     const fileTexts = attachments.filter(a=>a.kind==="file" && a.text);
@@ -8596,13 +8959,17 @@ async function callOllamaNative({cfg, model, chat, signal, onContent, onReasonin
   if(sysO) messages.push({role:"system", content:sysO});
   const msgsO = lastN(chat.messages, chat);
   const allowAttachO = computeAttachmentAllowSet(msgsO);
-  for(const m of msgsO){
+  let lastUserIdxO = -1;
+  for(let i=0;i<msgsO.length;i++){ if(msgsO[i] && msgsO[i].role==="user") lastUserIdxO = i; }
+  for(let mi=0; mi<msgsO.length; mi++){
+    const m = msgsO[mi];
     if(m.role==="assistant"){
       const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
       if(content) messages.push({role:"assistant", content});
       continue;
     }
     let txt = m.content||"";
+    if(typeof applyStoredSessionTag === "function") txt = applyStoredSessionTag(txt, m, chat, mi===lastUserIdxO);
     const attachments = allowAttachO.has(m) ? (m.attachments||[]) : [];
     if(typeof ensureImagesDataUrl === "function") ensureImagesDataUrl(attachments);
     const fileTexts = attachments.filter(a=>a.kind==="file" && a.text);
@@ -8678,7 +9045,10 @@ async function callClaude({cfg, model, chat, signal, onContent, onReasoning}){
   const messages = [];
   const msgs = lastN(chat.messages, chat);
   const allowAttachC = computeAttachmentAllowSet(msgs);
-  for(const m of msgs){
+  let lastUserIdxC = -1;
+  for(let i=0;i<msgs.length;i++){ if(msgs[i] && msgs[i].role==="user") lastUserIdxC = i; }
+  for(let mi=0; mi<msgs.length; mi++){
+    const m = msgs[mi];
     if(m.role==="assistant"){
       const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
       if(content) messages.push({role:"assistant", content});
@@ -8686,6 +9056,7 @@ async function callClaude({cfg, model, chat, signal, onContent, onReasoning}){
     }
     const blocks = [];
     let txt = m.content||"";
+    if(typeof applyStoredSessionTag === "function") txt = applyStoredSessionTag(txt, m, chat, mi===lastUserIdxC);
     const attachmentsC = allowAttachC.has(m) ? (m.attachments||[]) : [];
     if(typeof ensureImagesDataUrl === "function") ensureImagesDataUrl(attachmentsC);
     const fileTexts = attachmentsC.filter(a=>a.kind==="file" && a.text);
@@ -8736,7 +9107,10 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning}){
   const contents = [];
   const msgs = lastN(chat.messages, chat);
   const allowAttachG = computeAttachmentAllowSet(msgs);
-  for(const m of msgs){
+  let lastUserIdxG = -1;
+  for(let i=0;i<msgs.length;i++){ if(msgs[i] && msgs[i].role==="user") lastUserIdxG = i; }
+  for(let mi=0; mi<msgs.length; mi++){
+    const m = msgs[mi];
     if(m.role==="assistant"){
       const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
       if(content) contents.push({role:"model", parts:[{text:content}]});
@@ -8744,6 +9118,7 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning}){
     }
     const parts = [];
     let txt = m.content||"";
+    if(typeof applyStoredSessionTag === "function") txt = applyStoredSessionTag(txt, m, chat, mi===lastUserIdxG);
     const attachmentsG = allowAttachG.has(m) ? (m.attachments||[]) : [];
     if(typeof ensureImagesDataUrl === "function") ensureImagesDataUrl(attachmentsG);
     const fileTexts = attachmentsG.filter(a=>a.kind==="file" && a.text);
@@ -9156,8 +9531,7 @@ function setReplyLength(next){
   const mode = currentModeKey();
   const cur = replyLengthKey(mode);
   if(cur === next){ updateLengthBtn(); return; }
-  const liveChat = (typeof currentChat === "function") ? currentChat() : null;
-  if(liveChat && normalizeChatMode(liveChat.mode) === mode) bumpCacheEpoch(liveChat);
+  // Length is a user-suffix tag, not part of the system prefix — do not bump cache.
   setLastReplyLengthForMode(next, mode);
   saveState();
   updateLengthBtn();
@@ -10407,6 +10781,7 @@ async function handoffPlanToCode(){
   flashStatus(t("plan.handoff.running"));
   const prompt = defaultSummarizePrompt();
   const userMsg = { role:"user", content:prompt, time:Date.now(), isHandoff:true };
+  if(typeof stampUserSessionTag === "function") stampUserSessionTag(chat, userMsg);
   chat.messages.push(userMsg);
   const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
   chat.messages.push(aiMsg);
