@@ -966,8 +966,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div class="alert" data-i18n-html="settings.providers.alert">⚠️ All API keys are saved only in your browser's localStorage — do not use on public computers. Some providers (e.g., Anthropic, OpenAI) require direct browser access; the corresponding headers are added automatically. For local models (Ollama), set <code>OLLAMA_ORIGINS=*</code> before launch to allow cross-origin requests.</div>
 
         <div class="provider-block">
-          <h4 data-i18n="providers.openai.title">🟢 OpenAI compatible (incl. DeepSeek / SiliconFlow / OpenRouter / LM Studio / vLLM)</h4>
-          <div class="form-row"><label data-i18n="providers.baseUrl">Base URL</label><input id="cfg_openai_base" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
+          <h4 data-i18n="providers.openai.title">🟢 DeepSeek</h4>
+          <div class="form-row"><label data-i18n="providers.baseUrl">Base URL</label><input id="cfg_openai_base" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://api.deepseek.com/v1" /></div>
           <div class="form-row"><label data-i18n="providers.apiKey">API Key</label><input id="cfg_openai_key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="sk-..." /></div>
           <div class="form-row">
             <label class="model-label">
@@ -1056,6 +1056,31 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <textarea id="cfg_gemini_models" placeholder="gemini-2.0-flash-exp&#10;gemini-1.5-pro&#10;gemini-1.5-flash"></textarea>
           </div>
         </div>
+
+        <div class="provider-block" data-compat-idx="0">
+          <h4 data-i18n="providers.compat.title">🟢 OpenAI compatible (SiliconFlow / OpenRouter / LM Studio / vLLM)</h4>
+          <div class="form-row"><label data-i18n="providers.baseUrl">Base URL</label><input id="cfg_compat0_base" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
+          <div class="form-row"><label data-i18n="providers.apiKey">API Key</label><input id="cfg_compat0_key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="sk-..." /></div>
+          <div class="form-row">
+            <label class="model-label">
+              <span data-i18n="providers.modelList.withComment">Model list (one per line, # for comments)</span>
+              <button type="button" class="fetch-btn" data-fetch="compat0" data-i18n="providers.fetch">🔄 Fetch model list</button>
+            </label>
+            <div class="model-picker" id="picker_compat0" style="display:none">
+              <div class="picker-header">
+                <input class="picker-filter" data-i18n-placeholder="picker.filter.placeholder" placeholder="Search filter…" />
+                <span class="picker-count"></span>
+                <button type="button" class="btn ghost picker-toggle-all" data-i18n="picker.toggleAll">Toggle all</button>
+                <button type="button" class="btn primary picker-apply" data-i18n="picker.apply">Apply</button>
+                <button type="button" class="btn ghost picker-cancel" data-i18n="picker.cancel">Cancel</button>
+              </div>
+              <div class="picker-list"></div>
+            </div>
+            <textarea id="cfg_compat0_models" placeholder="gpt-4o-mini&#10;qwen2.5-72b-instruct"></textarea>
+          </div>
+        </div>
+        <div id="compatExtraList"></div>
+        <button type="button" class="new-chat scenario" id="addCompatProviderBtn" data-i18n="providers.compat.add" style="margin:0 0 10px;width:100%">＋ Add OpenAI compatible provider</button>
 
         <div class="provider-block">
           <h4 data-i18n="providers.ollama.title">🟠 Local models (Ollama / llama.cpp / LM Studio)</h4>
@@ -1468,7 +1493,8 @@ const DEFAULT_STATE = {
     kimi: { base:"https://api.moonshot.cn/v1", key:"", models:"kimi-k3\nkimi-k2.5" },
     claude: { base:"https://api.anthropic.com/v1", key:"", models:"claude-opus-4-5\nclaude-sonnet-4-5\nclaude-haiku-4-5" },
     gemini: { base:"https://generativelanguage.googleapis.com/v1beta", key:"", models:"gemini-2.0-flash-exp\ngemini-1.5-pro\ngemini-1.5-flash" },
-    ollama: { base:"http://localhost:11434", key:"", models:"llama3.2\nqwen2.5:7b\nllava\ndeepseek-r1:7b", protocol:"auto" }
+    ollama: { base:"", key:"", models:"llama3.2\nqwen2.5:7b\nllava\ndeepseek-r1:7b", protocol:"auto" },
+    compat: [{ base:"", key:"", models:"" }]
   },
   general: {
     systemPrompt:"You are a helpful assistant. Answer in the user's language.", // legacy; migrated → planSystemPrompt
@@ -1755,7 +1781,11 @@ const I18N = {
     "costs.ds.pro.off":"V4 Pro · off-peak miss / hit / output",
     "costs.ds.pro.peak":"V4 Pro · peak miss / hit / output",
     "settings.providers.alert":"⚠️ All API keys are saved only in your browser's localStorage — do not use on public computers. Some providers (e.g., Anthropic, OpenAI) require direct browser access; the corresponding headers are added automatically. For local models (Ollama), set <code>OLLAMA_ORIGINS=*</code> before launch to allow cross-origin requests.",
-    "providers.openai.title":"🟢 OpenAI compatible (incl. DeepSeek / SiliconFlow / OpenRouter / LM Studio / vLLM)",
+    "providers.openai.title":"🟢 DeepSeek",
+    "providers.compat.title":"🟢 OpenAI compatible (SiliconFlow / OpenRouter / LM Studio / vLLM)",
+    "providers.compat.add":"＋ Add OpenAI compatible provider",
+    "providers.compat.remove":"Remove",
+    "providers.compat.n":"🟢 OpenAI compatible #{n}",
     "providers.kimi.title":"🌙 Kimi / Moonshot",
     "providers.claude.title":"🟣 Anthropic Claude",
     "effort.select.title":"Reasoning effort (Kimi / DeepSeek)",
@@ -2172,7 +2202,11 @@ const I18N = {
     "costs.ds.pro.off":"V4 Pro · 谷时 未命中 / 命中 / 输出",
     "costs.ds.pro.peak":"V4 Pro · 峰时 未命中 / 命中 / 输出",
     "settings.providers.alert":"⚠️ 所有 API Key 仅保存在你浏览器本地的 localStorage，请勿在公共电脑上使用。某些供应商（如 Anthropic、OpenAI）需要在浏览器端直接访问 API，下方已自动添加相应 header。本地模型（Ollama）需要在启动时设置 <code>OLLAMA_ORIGINS=*</code> 以允许跨域。",
-    "providers.openai.title":"🟢 OpenAI 兼容（含 DeepSeek / 硅基流动 / OpenRouter / LM Studio / vLLM 等）",
+    "providers.openai.title":"🟢 DeepSeek",
+    "providers.compat.title":"🟢 OpenAI 兼容（硅基流动 / OpenRouter / LM Studio / vLLM 等）",
+    "providers.compat.add":"＋ 添加 OpenAI 兼容供应商",
+    "providers.compat.remove":"删除",
+    "providers.compat.n":"🟢 OpenAI 兼容 #{n}",
     "providers.kimi.title":"🌙 Kimi / Moonshot",
     "effort.select.title":"思考强度（Kimi / DeepSeek）",
     "providers.claude.title":"🟣 Anthropic Claude",
@@ -2391,7 +2425,8 @@ const WELCOME_SUGGESTIONS = ["welcome.q1","welcome.q2","welcome.q3","welcome.q4"
 const WELCOME_TIP_KEYS = ["welcome.tip.1","welcome.tip.2","welcome.tip.3","welcome.tip.4","welcome.tip.5"];
 function hasConfiguredLLM(){
   const cfg = state && state.config; if(!cfg) return false;
-  return ["openai","kimi","claude","gemini","ollama"].some(p => {
+  const names = ["openai","kimi","claude","gemini","ollama"].concat(compatProviderIds());
+  return names.some(p => {
     try{ return isProviderUsable(p); }catch{ return false; }
   });
 }
@@ -4233,7 +4268,7 @@ function updateScenarioUI(){
 async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
   opts = opts || {};
   const [provider, model] = (modelId||"").split("::");
-  const cfg = state.config[provider];
+  const cfg = getProviderCfg(provider);
   if(!cfg) throw new Error("No provider configured");
   if(opts.noStream && provider !== "ollama" && provider !== "claude" && provider !== "gemini"){
     const url = normalizeBase(cfg.base, provider) + "/chat/completions";
@@ -4270,7 +4305,7 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
     const useNative = await pickLocalProtocol(cfg);
     if(useNative) await callOllamaNative({cfg, model, chat:tmpChat, signal, onContent, onReasoning});
     else await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider:"ollama"});
-  }else if(provider==="openai" || provider==="kimi"){ await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider}); }
+  }else if(isOpenAICompatProvider(provider)){ await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider}); }
   else if(provider==="claude"){ await callClaude({cfg, model, chat:tmpChat, signal, onContent, onReasoning}); }
   else if(provider==="gemini"){ await callGemini({cfg, model, chat:tmpChat, signal, onContent, onReasoning}); }
   else throw new Error("Unknown provider: " + provider);
@@ -4380,7 +4415,7 @@ async function microAppAiComplete(opts){
   const modelId = resolveMicroAppModelId(opts.model, hasImages);
   if(!modelId) throw new Error("MicroApp.ai: no model configured in Settings");
   const [provider, model] = modelId.split("::");
-  const cfg = state.config[provider];
+  const cfg = getProviderCfg(provider);
   if(!cfg) throw new Error("MicroApp.ai: unknown provider "+provider);
   if(provider!=="ollama" && !(cfg.key||"").trim()) throw new Error("MicroApp.ai: no API key for "+provider);
   const system = (opts.system!=null && String(opts.system).trim())
@@ -4402,7 +4437,7 @@ async function microAppAiComplete(opts){
     const useNative = await pickLocalProtocol(cfg);
     if(useNative) await callOllamaNative({cfg, model, chat:tmpChat, signal, onContent, onReasoning});
     else await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider:"ollama"});
-  }else if(provider==="openai" || provider==="kimi"){
+  }else if(isOpenAICompatProvider(provider)){
     await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider});
   }else if(provider==="claude"){
     await callClaude({cfg, model, chat:tmpChat, signal, onContent, onReasoning});
@@ -4430,7 +4465,7 @@ async function microAppOmniSearch(query, opts){
     // Same model->provider->cfg path microAppAiComplete uses (code-mode default when no model given).
     const modelId = resolveMicroAppModelId((opts && (opts.model || opts.modelId)) || undefined, false);
     const provider = String(modelId || "").split("::")[0];
-    if(provider && state.config && state.config[provider]) cfg = state.config[provider];
+    if(provider && getProviderCfg(provider)) cfg = getProviderCfg(provider);
   }catch(e){ cfg = null; }
   const pack = cfg ? pickSearchTools(cfg) : null;
   if(!cfg || !pack){
@@ -5618,6 +5653,29 @@ async function maybeAutoCompress(chat){
 function parseModelLines(text){
   return (text||"").split("\n").map(l=>l.replace(/#.*$/,"").trim()).filter(Boolean);
 }
+function isCompatProvider(provider){
+  return /^compat\d+$/.test(String(provider||""));
+}
+function isOpenAICompatProvider(provider){
+  return provider==="openai" || provider==="kimi" || isCompatProvider(provider);
+}
+function ensureCompatProviders(){
+  if(!state.config) state.config = {};
+  if(!Array.isArray(state.config.compat) || !state.config.compat.length){
+    state.config.compat = [{ base:"", key:"", models:"" }];
+  }
+  return state.config.compat;
+}
+function compatProviderIds(){
+  return ensureCompatProviders().map((_,i)=>"compat"+i);
+}
+function getProviderCfg(provider){
+  if(isCompatProvider(provider)){
+    const list = ensureCompatProviders();
+    return list[Number(String(provider).slice(6))] || null;
+  }
+  return state && state.config ? state.config[provider] : null;
+}
 // 已知服务商的展示名（大小写美化）；其它情况直接从 host 派生
 const KNOWN_VENDORS = {
   "openai":"OpenAI", "deepseek":"DeepSeek", "moonshot":"Moonshot",
@@ -5652,7 +5710,7 @@ function openaiVendorLabel(base){
 }
 /* A provider is listed in the model dropdown only when it can actually be called. */
 function isProviderUsable(provider){
-  const cfg = state && state.config && state.config[provider];
+  const cfg = getProviderCfg(provider);
   if(!cfg) return false;
   const key = (cfg.key || "").trim();
   const base = (cfg.base || "").trim();
@@ -5681,6 +5739,12 @@ function getAllModels(){
   if(isProviderUsable("gemini")){
     parseModelLines(cfg.gemini.models).forEach(m=>list.push({id:`gemini::${m}`, provider:"gemini", model:m, label:m}));
   }
+  ensureCompatProviders().forEach((slot, i)=>{
+    const pid = "compat"+i;
+    if(isProviderUsable(pid)){
+      parseModelLines(slot.models).forEach(m=>list.push({id:`${pid}::${m}`, provider:pid, model:m, label:m}));
+    }
+  });
   if(isProviderUsable("ollama")){
     parseModelLines(cfg.ollama.models).forEach(m=>list.push({id:`ollama::${m}`, provider:"ollama", model:m, label:m}));
   }
@@ -6541,7 +6605,7 @@ function isRetryableLLM(err){
 async function streamResponse(chat, aiMsg, modelId){
   const [provider, model] = modelId.split("::");
   aiMsg.modelId = modelId;
-  const cfg = state.config[provider];
+  const cfg = getProviderCfg(provider);
   const chatId = chat.id;
   // 本次请求是否携带了图片（用于在 400 时提示"该模型/服务可能不支持视觉"）
   const _allowImg = computeAttachmentAllowSet(lastN(chat.messages, chat));
@@ -6713,7 +6777,7 @@ async function streamResponse(chat, aiMsg, modelId){
     runOnce = useNative
       ? (signal)=>callOllamaNative({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink})
       : (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider:"ollama"});
-  }else if(provider==="openai" || provider==="kimi"){
+  }else if(isOpenAICompatProvider(provider)){
     runOnce = (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider});
   }else if(provider==="claude"){
     runOnce = (signal)=>callClaude({cfg, model, chat, signal, onContent, onReasoning});
@@ -7851,7 +7915,7 @@ function normalizeBase(base, provider){
   if(provider==="ollama" && !/\/v\d+$/.test(b)) b += "/v1";
   // 本机/内网的 OpenAI 兼容服务同样挂在 /v1 下（LM Studio / llama.cpp / vLLM），
   // 用户常只填到端口就结束 → 直接 404。远端地址不猜，交给 404 兜底重试。
-  if((provider==="openai" || provider==="kimi") && !/\/v\d+(\/|$)/.test(b) && isLocalHost(b)) b += "/v1";
+  if(isOpenAICompatProvider(provider) && !/\/v\d+(\/|$)/.test(b) && isLocalHost(b)) b += "/v1";
   return b;
 }
 /* 温度：尊重显式的 0（`Number(x)||0.7` 会把 0 误判为 0.7），
@@ -9281,6 +9345,74 @@ function applyTheme(){
   document.documentElement.dataset.theme = state.theme;
 }
 
+function compatBlockHtml(idx){
+  const pid = "compat"+idx;
+  const title = idx === 0
+    ? t("providers.compat.title")
+    : t("providers.compat.n").replace("{n}", String(idx+1));
+  const remove = idx === 0 ? "" : `<button type="button" class="btn ghost compat-remove" data-compat-remove="${idx}" style="margin-left:auto;padding:4px 10px;font-size:12px">${t("providers.compat.remove")}</button>`;
+  return `<div class="provider-block" data-compat-idx="${idx}">
+    <h4 style="display:flex;align-items:center;gap:8px">${title}${remove}</h4>
+    <div class="form-row"><label>${t("providers.baseUrl")}</label><input id="cfg_${pid}_base" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
+    <div class="form-row"><label>${t("providers.apiKey")}</label><input id="cfg_${pid}_key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="sk-..." /></div>
+    <div class="form-row">
+      <label class="model-label">
+        <span>${t("providers.modelList.withComment")}</span>
+        <button type="button" class="fetch-btn" data-fetch="${pid}">${t("providers.fetch")}</button>
+      </label>
+      <div class="model-picker" id="picker_${pid}" style="display:none">
+        <div class="picker-header">
+          <input class="picker-filter" placeholder="${t("picker.filter.placeholder")}" />
+          <span class="picker-count"></span>
+          <button type="button" class="btn ghost picker-toggle-all">${t("picker.toggleAll")}</button>
+          <button type="button" class="btn primary picker-apply">${t("picker.apply")}</button>
+          <button type="button" class="btn ghost picker-cancel">${t("picker.cancel")}</button>
+        </div>
+        <div class="picker-list"></div>
+      </div>
+      <textarea id="cfg_${pid}_models" placeholder="gpt-4o-mini"></textarea>
+    </div>
+  </div>`;
+}
+function renderCompatProviderFields(){
+  const list = ensureCompatProviders();
+  const host = document.getElementById("compatExtraList");
+  if(!host) return;
+  host.innerHTML = list.slice(1).map((_,i)=>compatBlockHtml(i+1)).join("");
+  list.forEach((slot, i)=>{
+    const set = (suf, val)=>{ const el = document.getElementById(`cfg_compat${i}_${suf}`); if(el) el.value = val || ""; };
+    set("base", slot.base);
+    set("key", slot.key);
+    set("models", slot.models);
+    const picker = document.getElementById(`picker_compat${i}`); if(picker) picker.style.display = "none";
+  });
+}
+function collectCompatProviderFields(){
+  const out = [];
+  for(let i=0;;i++){
+    const baseEl = document.getElementById(`cfg_compat${i}_base`);
+    if(!baseEl) break;
+    out.push({
+      base: baseEl.value.trim(),
+      key: (document.getElementById(`cfg_compat${i}_key`)||{}).value.trim() || "",
+      models: (document.getElementById(`cfg_compat${i}_models`)||{}).value || ""
+    });
+  }
+  state.config.compat = out.length ? out : [{ base:"", key:"", models:"" }];
+}
+function addCompatProvider(){
+  collectCompatProviderFields();
+  ensureCompatProviders().push({ base:"", key:"", models:"" });
+  renderCompatProviderFields();
+}
+function removeCompatProvider(idx){
+  collectCompatProviderFields();
+  const list = ensureCompatProviders();
+  if(idx <= 0 || idx >= list.length) return;
+  list.splice(idx, 1);
+  renderCompatProviderFields();
+}
+
 /* settings modal */
 function openSettings(){
   document.getElementById("settingsModal").classList.remove("hide");
@@ -9292,6 +9424,7 @@ function openSettings(){
     document.getElementById(`cfg_${p}_models`).value = c[p].models;
     const picker = document.getElementById(`picker_${p}`); if(picker) picker.style.display = "none";
   }
+  renderCompatProviderFields();
   document.getElementById("cfg_ollama_protocol").value = c.ollama.protocol || "auto";
   const cfgGen = document.getElementById("cfg_general_system"); if(cfgGen) cfgGen.value = state.general.generalSystemPrompt || state.general.systemPrompt || "";
   populateTitleModelSelect();
@@ -9361,6 +9494,7 @@ function saveSettings(){
     c[p].key = document.getElementById(`cfg_${p}_key`).value.trim();
     c[p].models = document.getElementById(`cfg_${p}_models`).value;
   }
+  collectCompatProviderFields();
   c.ollama.protocol = document.getElementById("cfg_ollama_protocol").value;
   _localProtocolCache.clear();
   const cfgGenSave = document.getElementById("cfg_general_system");
@@ -9544,7 +9678,7 @@ async function fetchProviderModels(provider){
   const key = (keyEl.value || "").trim();
   if(!base) throw new Error(t("alert.baseUrlRequired"));
 
-  if(provider === "openai" || provider === "kimi"){
+  if(provider === "openai" || provider === "kimi" || isCompatProvider(provider)){
     const r = await fetch(base+"/models", {headers: key ? {"Authorization":"Bearer "+key} : {}});
     if(!r.ok) throw new Error(`HTTP ${r.status} ${r.statusText}: ${await r.text().catch(()=>"")}`);
     const j = await r.json();
@@ -10935,6 +11069,46 @@ async function handoffPlanToCode(){
     panel.querySelector(".picker-cancel").addEventListener("click", (e)=>{ e.preventDefault(); panel.style.display = "none"; });
     panel.querySelector(".picker-toggle-all").addEventListener("click", (e)=>{ e.preventDefault(); toggleAllPicker(provider); });
   });
+  const addCompatBtn = document.getElementById("addCompatProviderBtn");
+  if(addCompatBtn) addCompatBtn.addEventListener("click", (e)=>{ e.preventDefault(); addCompatProvider(); });
+  const settingsModal = document.getElementById("settingsModal");
+  if(settingsModal && !settingsModal.dataset.compatBound){
+    settingsModal.dataset.compatBound = "1";
+    settingsModal.addEventListener("click", (e)=>{
+      const fetchBtn = e.target.closest(".fetch-btn[data-fetch]");
+      if(fetchBtn && isCompatProvider(fetchBtn.dataset.fetch) && Number(String(fetchBtn.dataset.fetch).slice(6))>0){
+        e.preventDefault();
+        handleFetchModels(fetchBtn.dataset.fetch, fetchBtn);
+        return;
+      }
+      const apply = e.target.closest(".picker-apply");
+      if(apply){
+        const panel = apply.closest(".model-picker");
+        if(panel && /^picker_compat\d+$/.test(panel.id) && panel.id !== "picker_compat0"){
+          e.preventDefault(); applyModelPicker(panel.id.replace(/^picker_/, "")); return;
+        }
+      }
+      const cancel = e.target.closest(".picker-cancel");
+      if(cancel){
+        const panel = cancel.closest(".model-picker");
+        if(panel && /^picker_compat\d+$/.test(panel.id) && panel.id !== "picker_compat0"){
+          e.preventDefault(); panel.style.display = "none"; return;
+        }
+      }
+      const tog = e.target.closest(".picker-toggle-all");
+      if(tog){
+        const panel = tog.closest(".model-picker");
+        if(panel && /^picker_compat\d+$/.test(panel.id) && panel.id !== "picker_compat0"){
+          e.preventDefault(); toggleAllPicker(panel.id.replace(/^picker_/, "")); return;
+        }
+      }
+      const rm = e.target.closest("[data-compat-remove]");
+      if(rm){
+        e.preventDefault();
+        removeCompatProvider(Number(rm.getAttribute("data-compat-remove")));
+      }
+    });
+  }
   document.getElementById("exportBtn").onclick = exportData;
   document.getElementById("importBtn").onclick = ()=>document.getElementById("importFileInput").click();
   document.getElementById("importFileInput").onchange = (e)=>{ const f = e.target.files[0]; if(f) importData(f); e.target.value=""; };
