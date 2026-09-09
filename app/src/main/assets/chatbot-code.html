@@ -4040,6 +4040,7 @@ function codeSessionStableDirective(){
     "The micro-app source is index.html on the project desk. Run mode loads that file.",
     "When this request includes file tools (view_file, find, edit_file, write_file, run_preview, consoleTail, domText, run_code): use them for every code change. Workflow: view_file → find → edit_file on the smallest unique span → run_preview. find.start/end are character indexes — use find.line or find.viewHint.offset with view_file. Do NOT emit a full ```html fence unless write_file is required. Wholesale overwrite of a non-empty desk file needs the user to type REPLACE ALL (and REPLACE ALL SHRINK to shrink below ~0.4x). Preserve MicroApp.search / Omni.search unless the user asks to remove them.",
     "When this request has no file tools: only emit a complete self-contained HTML document inside one ```html fence if the user message contains \"Would you kindly\"; otherwise answer in prose. Live-data apps must call MicroApp.search / Omni.search and render with createElement/textContent (no vendor fetch, keys, or parent.state).",
+    "FINISHED-PAGE LIVE WEB (rules for the HTML you emit, not this host):\n- Live facts (news, today, prices) come ONLY from MicroApp.search(query) (alias Omni.search) -> { query, answer, sources:[{title,url,snippet}] }; render with createElement/textContent.\n- DeepSeek MicroApp.ai.complete already carries hosted web_search inside that same turn. Do NOT wrap it and do NOT add a second model or search client; just call complete({model,system,prompt,images,temperature}).\n- Never put API keys in generated micro-app HTML. Never fetch()/XHR arbitrary URLs — the WebView allowlist blocks them; route network through MicroApp only.\n- Do not reference Tavily (or any external search vendor) in new code. Keep this host's stable system/tool text intact; do not reorder or rewrite it.",
     ""
   ].join("\n");
 }
@@ -4438,7 +4439,25 @@ async function microAppAiComplete(opts){
     if(useNative) await callOllamaNative({cfg, model, chat:tmpChat, signal, onContent, onReasoning});
     else await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider:"ollama"});
   }else if(isOpenAICompatProvider(provider)){
-    await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider});
+    // DeepSeek native browse on MicroApp.ai.complete: mirror the chat dispatcher's dsNative
+    // gate (:6834-6837) so a real DeepSeek turn carries the same hosted web_search the chat
+    // core sends. callDeepSeekResponses always attaches tools:[{type:"web_search"}] and the
+    // API executes search/open_page server-side inside the same /responses turn — no device
+    // fetcher, no second client, no Tavily. Native search is enabled only when the host
+    // webSearch toggle is OFF (vendor-native engine). When webSearch is ON (Tavily mode) we
+    // DO NOT route here and we do not stub a tool — plain Chat Completions is used instead,
+    // so a micro-app never pulls a Tavily keyed tool onto the device. Kimi (provider "kimi",
+    // openai-compat) keeps flowing through callOpenAICompat, which already attaches the
+    // kimi-formula native pack when webSearch is OFF.
+    const dsNative =
+      (typeof isDeepSeekEndpoint === "function" && isDeepSeekEndpoint(cfg.base)) &&
+      !state.general.webSearch;
+    if(dsNative && typeof callDeepSeekResponses === "function"){
+      try{ if(typeof console !== "undefined" && console.debug) console.debug("[MicroApp.ai.complete] DeepSeek native web_search attached (provider="+provider+" model="+model+") -> /responses"); }catch(e){}
+      await callDeepSeekResponses({cfg, model, chat:tmpChat, signal, onContent, onReasoning});
+    }else{
+      await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider});
+    }
   }else if(provider==="claude"){
     await callClaude({cfg, model, chat:tmpChat, signal, onContent, onReasoning});
   }else if(provider==="gemini"){
@@ -4454,31 +4473,80 @@ async function microAppAiComplete(opts){
 }
 
 /* Page-level web search for Run-mode micro-apps (window.MicroApp.search / Omni.search).
-   Runs entirely on the HOST: same backend + keys as chat (pickSearchTools/resolveToolResult),
-   never inside the iframe. Mirrors microAppAiComplete's provider resolution so the route
-   follows the endpoint the host is already using: Moonshot -> Kimi Formula, others -> Tavily. */
+   Runs entirely on the HOST: same native backend + keys as chat, never inside the iframe,
+   and NEVER via Tavily. Provider is chosen the way chat chooses it — by the endpoint base of
+   the resolved model's provider config, not by the provider label (DeepSeek models live under
+   the "openai" provider whose base is api.deepseek.com):
+     api.deepseek.com/*  -> DeepSeek native  (callDeepSeekResponses /responses + web_search)
+     moonshot/kimi.*     -> Kimi native      (runKimiFormulaSearch, same call chat uses)
+     anything else       -> { ok:false, error:"native search not enabled for this provider" }
+   Return shape is stable for the iframe: { ok, answer?, sources:[{url,title?,snippet?}], provider }
+   (+ query). DeepSeek hosted search returns a grounded answer, not a client SERP, so sources:[]
+   is returned for deepseek and the grounded text goes in answer — assistant prose is never
+   scraped into fake hits. */
 async function microAppOmniSearch(query, opts){
   opts = opts || {};
   const q = String(query == null ? "" : query).slice(0, 500);
-  let cfg = null;
+  if(!q.trim()) return { ok:false, error:"empty query", query:q, answer:"", sources:[], provider:"" };
+  let provider = "", model = "", cfg = null;
   try{
-    // Same model->provider->cfg path microAppAiComplete uses (code-mode default when no model given).
     const modelId = resolveMicroAppModelId((opts && (opts.model || opts.modelId)) || undefined, false);
-    const provider = String(modelId || "").split("::")[0];
+    const parts = String(modelId || "").split("::");
+    provider = parts[0] || "";
+    model = parts[1] || "";
     if(provider && getProviderCfg(provider)) cfg = getProviderCfg(provider);
   }catch(e){ cfg = null; }
-  const pack = cfg ? pickSearchTools(cfg) : null;
-  if(!cfg || !pack){
-    // webSearch toggle off, no Tavily key, or no resolvable provider route.
-    return { error:"search unavailable", query:q, answer:"", sources:[] };
+  if(!cfg || !String(cfg.base || "").trim() || !String(cfg.key || "").trim()){
+    return { ok:false, error:"search unavailable: no configured provider/key", query:q, answer:"", sources:[], provider };
   }
-  let out;
-  try{
-    out = await resolveToolResult(pack.kind, "web_search", JSON.stringify({ query:q }), cfg, {});
-  }catch(e){
-    return { error: String(e && e.message ? e.message : e), query:q, answer:"", sources:[] };
+  if(isDeepSeekEndpoint(cfg.base)){
+    if(!model){
+      // pick a non-vision default from this provider's configured model list
+      const lines = String(cfg.models || "").split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+      model = lines.find(m => !/vision|vl\b|llava/i.test(m)) || lines[0] || "";
+    }
+    if(!model) return { ok:false, error:"no deepseek model configured", query:q, answer:"", sources:[], provider };
+    const ctrl = new AbortController();
+    const timer = setTimeout(()=>{ try{ ctrl.abort(); }catch(e){} }, 90000);
+    const tmpChat = {
+      id:"search-"+Date.now(),
+      mode:"general",
+      exactSystemPrompt:"You are a concise research assistant. Use the attached web_search tool to answer the query with current facts, and name the source you used. Do not invent sources you did not see.",
+      messages:[{ role:"user", content:q, time:Date.now() }]
+    };
+    let answer = "", reasoning = "";
+    let ok = false, errMsg = "";
+    try{
+      await callDeepSeekResponses({
+        cfg, model, chat:tmpChat, signal:ctrl.signal,
+        onContent:(d)=>{ answer += d; },
+        onReasoning:(d)=>{ reasoning += d; },
+        onUsage:()=>{}
+      });
+      ok = true;
+    }catch(e){
+      errMsg = String(e && e.message ? e.message : e);
+    }finally{
+      clearTimeout(timer);
+    }
+    answer = (answer || "").trim().replace(/<think>[\s\S]*?<\/think>/gi,"").replace(/<thinking>[\s\S]*?<\/thinking>/gi,"").trim();
+    if(ok && !answer) ok = false, errMsg = "search returned no answer";
+    return ok
+      ? { ok:true, answer: answer.slice(0,4000), sources:[], provider:"deepseek", query:q }
+      : { ok:false, error:errMsg.slice(0,600), answer:"", sources:[], provider:"deepseek", query:q };
   }
-  return parseOmniSearchOut(out, q);
+  if(isMoonshotEndpoint(cfg.base)){
+    try{
+      const text = await runKimiFormulaSearch(cfg, JSON.stringify({ query:q }));
+      const n = parseOmniSearchOut(text, q);
+      if(n.error) return { ok:false, error:String(n.error).slice(0,600), answer:"", sources:[], provider:"kimi", query:q };
+      return { ok:true, answer:(n.answer||"").slice(0,4000), sources:n.sources, provider:"kimi", query:q };
+    }catch(e){
+      const m = String(e && e.message ? e.message : e);
+      return { ok:false, error:m.slice(0,600), answer:"", sources:[], provider:"kimi", query:q };
+    }
+  }
+  return { ok:false, error:"native search not enabled for this provider", query:q, answer:"", sources:[], provider };
 }
 function parseOmniSearchOut(out, query){
   const r = { query, answer:"", sources:[] };
