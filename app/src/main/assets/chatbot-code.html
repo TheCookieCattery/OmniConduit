@@ -8154,6 +8154,31 @@ const TAVILY_FETCH_TOOL = {
 };
 /* Retained legacy constants/routes (not offered in Tavily ON-mode any more). */
 const KIMI_FORMULA_WEB_SEARCH = "moonshot/web-search:latest";
+const KIMI_FORMULA_FETCH = "moonshot/fetch:latest";
+/* Vendor-native OFF-mode (webSearch false) schemas for Moonshot/Kimi. Deliberately
+   SEPARATE objects from TAVILY_TOOL / TAVILY_FETCH_TOOL: those descriptions name the
+   Tavily engine, and these calls are executed by Moonshot Formula /fibers on the host.
+   The model sees only the function schema — never the Moonshot key.
+   Hand-written rather than a GET of the formula tools endpoint, because
+   pickSearchTools is synchronous (called inline in callOpenAICompat); a /tools
+   round-trip would force an async refactor.
+   resolveToolResult also accepts the official bare name `fetch`. */
+const KIMI_SEARCH_TOOL = {
+  type:"function",
+  function:{
+    name:"web_search",
+    description:"Search the live public web (Moonshot web-search formula). The host executes this tool; never call any vendor API or use an API key yourself.",
+    parameters:{ type:"object", properties:{ query:{ type:"string", description:"Search query" } }, required:["query"] }
+  }
+};
+const KIMI_FETCH_TOOL = {
+  type:"function",
+  function:{
+    name:"web_fetch",
+    description:"Fetch one web page and extract its full content as Markdown (Moonshot fetch formula). Use to open a page or URL from web_search, or one the user pasted. The host executes this tool; never call any vendor API or use an API key yourself.",
+    parameters:{ type:"object", properties:{ url:{ type:"string", description:"Absolute http(s) URL of the page to fetch and extract" } }, required:["url"] }
+  }
+};
 /* Kimi-only live-retrieval rider, injected as one extra system message on Moonshot
    turns. Kept OUT of the shared DEFAULT_* prompts on purpose. */
 const KIMI_LIVE_RIDER = "Host date is authoritative. web_search / web_fetch / Formula output is live retrieval. If years, product names, or model names disagree with your training memory, trust the tool and cite URLs. Do not label live hits as fictional or hallucinated only because the year is later than your training memory cutoff or names are new.";
@@ -8164,9 +8189,9 @@ function pickSearchTools(cfg){
   if(on && hasKey){
     return { kind:"tavily", tools:[TAVILY_TOOL, TAVILY_FETCH_TOOL] };
   }
-  // 2) OFF + Moonshot/Kimi → native Kimi Formula web_search (search only).
+  // 2) OFF + Moonshot/Kimi → native Kimi Formula: web-search + page fetch.
   if(!on && isMoonshotEndpoint(cfg.base)){
-    return { kind:"kimi-formula", tools:[TAVILY_TOOL] };
+    return { kind:"kimi-formula", tools:[KIMI_SEARCH_TOOL, KIMI_FETCH_TOOL] };
   }
   // 3) Otherwise (ON without key, OFF non-Kimi) → no search tools.
   return null;
@@ -8476,6 +8501,38 @@ async function runKimiFormulaSearch(cfg, rawArgs){
   if(res.enc) return res.text;                        // encrypted blob verbatim, untagged
   return (res.live && isMoonshotEndpoint(cfg.base) ? liveWebTag() : "") + res.text;
 }
+/* Vendor-native OFF-mode page fetch: the same Formula /fibers contract against
+   moonshot/fetch:latest. The FIBER name is the URI's official function name "fetch"
+   — the same pattern as moonshot/web-search:latest → "web_search". The model-facing
+   tool stays attached as web_fetch; resolveToolResult routes web_fetch | fetch |
+   extract here. Forwarding the attached tool name ("web_fetch") as the fiber name
+   400s, because Moonshot fibers reject an unknown name. Mirrors
+   runKimiFormulaSearch: same base resolution, same header/key handling, same parser.
+   `arguments` is a JSON STRING (verbatim when it already carries a url), never an
+   object. Never Tavily, never the caller's raw args, never a fake success. */
+async function runKimiFormulaFetch(cfg, rawArgs){
+  const argsStr = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {});
+  let url = "";
+  try{ url = (JSON.parse(argsStr)||{}).url || ""; }catch{ url = argsStr; }
+  const fiberName = "fetch";   // official Formula function name for moonshot/fetch:latest
+  const base = normalizeBase(cfg.base, "kimi").replace(/\/+$/,"");
+  const r = await fetch(base + "/formulas/" + KIMI_FORMULA_FETCH + "/fibers", {
+    method:"POST",
+    headers:{
+      "Content-Type":"application/json",
+      ...(cfg.key ? { Authorization:"Bearer "+cfg.key } : {})
+    },
+    body: JSON.stringify({ name: fiberName, arguments: argsStr.includes("url") ? argsStr : JSON.stringify({ url: url || argsStr }) })
+  });
+  const text = await r.text();
+  if(!r.ok) throw new Error("Kimi formula fetch "+r.status+": "+text.slice(0,400));
+  const res = parseKimiFormulaResult(text, r.status);
+  // Protected Formula output: the encrypted blob is the real payload and must be handed
+  // back verbatim (same rule as web-search) — it is not a failure and never Tavily.
+  if(res.enc) return res.text;
+  if(!res.live) return "Fetch failed: Kimi Formula fetch returned no readable output (status " + r.status + ").";
+  return (isMoonshotEndpoint(cfg.base) ? liveWebTag() : "") + res.text;
+}
 /* LIVE_WEB tag prefix applied to Kimi tool-result content so the model knows the text
    below is fresh retrieval (per-turn only, never persisted). Applied only when the
    active endpoint is Moonshot/Kimi. */
@@ -8509,32 +8566,32 @@ async function resolveToolResult(kind, name, rawArgs, cfg, chat){
     // a clear failure instead of silently echoing the caller's args back as a result.
     return "[web search not executed] $web_search is a server-side native built-in. Use the registered web_search (or web_fetch when available) tool instead.";
   }
-  if(name === "web_fetch" || name === "extract"){
+  // Vendor-native OFF-mode Kimi Formula. /fibers carries the Moonshot key on the host,
+  // so OFF mode never reaches Tavily — no runTavilySearch / runTavilyExtract fallback.
+  if(kind === "kimi-formula" && name === "web_search"){
+    try{ return await runKimiFormulaSearch(cfg, rawArgs); }
+    catch(formulaErr){ return "Search failed: "+(formulaErr.message||formulaErr); }
+  }
+  if(kind === "kimi-formula" && (name === "web_fetch" || name === "fetch" || name === "extract")){
+    try{ return await runKimiFormulaFetch(cfg, rawArgs); }
+    catch(e){ return "Fetch failed: "+(e.message||e); }
+  }
+  // Tavily extract is the ON-mode (kind "tavily") fetch only.
+  if(kind === "tavily" && (name === "web_fetch" || name === "extract")){
     try{
       const t = await runTavilyExtract(rawArgs);
       return (isMoonshotEndpoint(cfg.base)) ? liveWebTag() + t : t;
     }
     catch(e){ return "Fetch failed: "+(e.message||e); }
   }
-  if(kind === "kimi-formula" && name === "web_search"){
-    try{ return await runKimiFormulaSearch(cfg, rawArgs); }
-    catch(formulaErr){
-      // Only a genuine HTTP/fiber failure lands here (never just-encrypted output).
-      if((state.general.tavilyKey||"").trim()){
-        try{ return "ENGINE=tavily_fallback\n" + liveWebTag() + (await runTavilySearch(rawArgs)); }
-        catch(e){ return "Search failed: formula="+formulaErr.message+"; tavily="+(e.message||e); }
-      }
-      return "Search failed: "+(formulaErr.message||formulaErr);
-    }
-  }
-  if(kind === "tavily" || name === "web_search"){
+  if(kind === "tavily" && name === "web_search"){
     try{
       const t = await runTavilySearch(rawArgs);
       return (isMoonshotEndpoint(cfg.base)) ? liveWebTag() + t : t;
     }
     catch(e){ return "Search failed: "+(e.message||e); }
   }
-  return rawArgs;
+  return "[tool not executed] unknown tool: " + (name || "(unnamed)");
 }
 function bumpCacheEpoch(chat){
   if(!chat) return;
