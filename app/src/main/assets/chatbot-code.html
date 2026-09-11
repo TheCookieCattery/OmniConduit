@@ -462,8 +462,21 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
 @keyframes glitter-spin{
   to{ --glitter-angle:360deg; }
 }
+/* Chat Debug Mode hold (general appMode only): same glitter sweep, distinct colour.
+   Reuses glitter-spin — do not fork the keyframes. */
+.composer.glitter-press.glitter-debug::after{
+  background:conic-gradient(
+    from var(--glitter-angle),
+    transparent 0 68%,
+    #4fd1c5 76%,
+    #e6fffb 82%,
+    #1d8f85 88%,
+    transparent 94% 100%
+  );
+}
 @media (prefers-reduced-motion:reduce){
   .composer.glitter-press::after{ animation:none; background:#c26a12; }
+  .composer.glitter-press.glitter-debug::after{ animation:none; background:#1d8f85; }
 }
 .attach-strip{display:flex;flex-wrap:wrap;gap:6px;padding:4px}
 .attach-strip:empty{display:none}
@@ -554,6 +567,37 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .search-hit .sh-meta{font-size:11px;color:var(--fg-2);margin-bottom:6px}
 .search-hit mark{background:color-mix(in srgb,var(--accent) 28%,transparent);color:inherit;padding:0 2px;border-radius:3px}
 .search-empty{color:var(--fg-2);font-size:13px;padding:20px 8px;text-align:center}
+
+/* ------- Chat Debug Mode (general mode only) -------
+   Full-screen overlay, same conventions as .search-overlay. Scroll is contained
+   inside #chatDebugBody so the page behind never scrolls. */
+.chat-debug-overlay{position:fixed;inset:0;z-index:160;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);touch-action:manipulation}
+.chat-debug-overlay.hide{display:none}
+.chat-debug-top{flex-shrink:0;display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border)}
+.chat-debug-title{flex:1;min-width:0;font-size:15px;font-weight:600;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-debug-close{display:inline-flex;align-items:center;gap:4px;padding:8px 14px;border-radius:8px;color:var(--fg-2);font-size:13px;flex-shrink:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.chat-debug-close:hover{background:var(--bg-3);color:var(--fg)}
+.chat-debug-pickers{flex-shrink:0;display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.chat-debug-pickers label{font-size:11px;color:var(--fg-2)}
+.chat-debug-pickers select{font-size:12px;max-width:44vw}
+.chat-debug-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:10px 14px 40px}
+.cdb-sec{margin:0 0 14px;border:1px solid var(--border);border-radius:10px;background:var(--bg-2);overflow:hidden}
+.cdb-sec-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border);font-size:12px;font-weight:600;color:var(--fg-2);cursor:pointer}
+.cdb-sec-head .cdb-copy{margin-left:auto;font-weight:400;font-size:11px;color:var(--accent)}
+.cdb-sec-body{padding:8px 12px}
+.cdb-kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px}
+.cdb-kv .k{color:var(--fg-2)}
+.cdb-kv .v{color:var(--fg);word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
+.cdb-code{margin:0;padding:4px 0;font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:var(--fg)}
+.cdb-code .dl{padding:0 4px;border-radius:3px}
+.cdb-code .dl[data-t="add"]{background:rgba(47,158,85,.18)}
+.cdb-code .dl[data-t="del"]{background:rgba(200,60,60,.18)}
+.cdb-code .dl[data-t="hunk"]{color:var(--fg-2);opacity:.75}
+.cdb-prefix{padding:8px 12px;font-size:12px;color:var(--fg-2)}
+.cdb-prefix.same{color:#2f9e55}
+.cdb-prefix.diff{color:#c26a12}
+.cdb-empty{color:var(--fg-2);font-size:13px;padding:26px 8px;text-align:center}
+.cdb-sub{font-size:11px;color:var(--fg-2);padding:0 0 6px}
 
 @keyframes npSlideIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .notepad-topbar{display:flex;align-items:center;gap:14px;padding:12px 20px;padding-top:max(12px,env(safe-area-inset-top));border-bottom:1px solid var(--border);flex-shrink:0}
@@ -1296,7 +1340,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <b>Project</b>: <a href="https://github.com/lfbear/chatbox-lite" target="_blank" rel="noopener noreferrer">github.com/lfbear/chatbox-lite</a><br>
           <b>Author</b>: <a href="https://github.com/lfbear" target="_blank" rel="noopener noreferrer">lfbear (小飞熊)</a><br><br>
           <b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br>
-          <b style="color:var(--fg)">OmniConduit core 2026.09.08-e4</b><br>
+          <b style="color:var(--fg)">OmniConduit core 2026.09.08-e5</b><br>
+          2026-09-08 e5 · Chat Debug Mode: in Chat (general) mode, long-press empty Send for 2s to inspect the last outbound body, cache-prefix hash, and a diff vs the previous turn. Display-only; no send/serialize change.<br>
           2026-09-08 e4 · Code harness cap 16→32. Encore harvest unchanged. Prefix cache unaffected (hops are suffix).<br>
           2026-09-08 e3 · Code harness cap 10→16. After cap, no-tools encore is paint-gated and DSML-harvested so a trailing edit_file still runs, then one with-tools wrap-up. HUD stop: cap-16 / cap-encore.<br>
           2026-09-08 e2 · Stream debug HUD is a send receipt: official named tool_calls vs DSML seen/parsed vs dispatch vs stop reason. Tap overlay to copy. Settings → Show stream debug HUD. Does not change tool behavior.<br>
@@ -1432,6 +1477,20 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   </div>
 </div>
 
+<div class="chat-debug-overlay hide" id="chatDebugOverlay">
+  <div class="chat-debug-top">
+    <span class="chat-debug-title" data-i18n="chatdebug.title">Chat Debug Mode</span>
+    <button type="button" class="chat-debug-close" id="chatDebugClose" data-i18n-title="chatdebug.close.title" title="Close" data-i18n-aria="chatdebug.close.title" aria-label="Close"><span aria-hidden="true">✕</span><span data-i18n="chatdebug.close">Close</span></button>
+  </div>
+  <div class="chat-debug-pickers" id="chatDebugPickers">
+    <label for="chatDebugPickA" data-i18n="chatdebug.pick.a">Diff A (older)</label>
+    <select id="chatDebugPickA"></select>
+    <label for="chatDebugPickB" data-i18n="chatdebug.pick.b">Diff B (newer)</label>
+    <select id="chatDebugPickB"></select>
+  </div>
+  <div class="chat-debug-body" id="chatDebugBody"></div>
+</div>
+
 <div class="drag-overlay hide" id="dragOverlay" data-i18n="drag.overlay">🗎 Drop files to add to the conversation</div>
 
 <input type="file" id="importFileInput" accept="application/json" style="display:none" />
@@ -1460,7 +1519,7 @@ window.__pdfjsLib = pdfjsLib;
    Settings → About changelog (HTML fallback + I18N en/zh
    "about.body") in the SAME edit. Silent core edits are not allowed.
    ============================================================ */
-const CORE_BUILD = "2026.09.08-e4";
+const CORE_BUILD = "2026.09.08-e5";
 const CORE_BUILD_TITLE = "OmniConduit core " + CORE_BUILD;
 
 const LS_KEY = "chatbox_lite_v1";
@@ -1877,7 +1936,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.",
     "general.showThinking.label":"Enable and show model thinking",
     "general.showThinking.hint":"When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.08-e4</b><br>2026-09-08 e4 · Code harness cap 16→32. Encore harvest unchanged.<br>2026-09-08 e3 · Code harness cap 10→16. Cap encore harvests DSML edit_file and dispatches it, then one with-tools wrap-up.<br>2026-09-08 e2 · Stream debug HUD keeps a send receipt (named tool_calls vs DSML seen/parsed vs dispatch vs stop). Tap to copy. No change to tool behavior.<br>2026-09-08 e1 · DeepSeek Flash often writes tool calls as <code>&lt;|DSML|invoke&gt;</code> in content/CoT instead of <code>delta.tool_calls</code>. Host harvests those blocks (fullwidth bars and spaced ASCII pipes), runs <code>view_file</code>/<code>find</code>/<code>edit_file</code>, keeps the markup out of the bubble, and posts a desk note <code>DSML harvested: …</code>. Also in this line: frozen Code system prefix (BUILD/EDIT + reply length are user-message tags); <code>view_file</code> returns the whole desk file when ≤1500 lines and ≤100k chars.<br><i>Patch rule: bump CORE_BUILD and this About paragraph in the same change. Do not ship a silent core edit.</i><br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.08-e5</b><br>2026-09-08 e5 · Chat Debug Mode: in Chat (general) mode, long-press empty Send for 2s to inspect the last outbound body, cache-prefix hash, and a diff vs the previous turn. Display-only; no send/serialize change.<br>2026-09-08 e4 · Code harness cap 16→32. Encore harvest unchanged.<br>2026-09-08 e3 · Code harness cap 10→16. Cap encore harvests DSML edit_file and dispatches it, then one with-tools wrap-up.<br>2026-09-08 e2 · Stream debug HUD keeps a send receipt (named tool_calls vs DSML seen/parsed vs dispatch vs stop). Tap to copy. No change to tool behavior.<br>2026-09-08 e1 · DeepSeek Flash often writes tool calls as <code>&lt;|DSML|invoke&gt;</code> in content/CoT instead of <code>delta.tool_calls</code>. Host harvests those blocks (fullwidth bars and spaced ASCII pipes), runs <code>view_file</code>/<code>find</code>/<code>edit_file</code>, keeps the markup out of the bubble, and posts a desk note <code>DSML harvested: …</code>. Also in this line: frozen Code system prefix (BUILD/EDIT + reply length are user-message tags); <code>view_file</code> returns the whole desk file when ≤1500 lines and ≤100k chars.<br><i>Patch rule: bump CORE_BUILD and this About paragraph in the same change. Do not ship a silent core edit.</i><br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
     "modal.cancel":"Cancel",
     "modal.save":"Save",
     "drag.overlay":"🗎 Drop files to add to the conversation",
@@ -1899,6 +1958,43 @@ const I18N = {
     "empty.prompt.4.text":"Give me a compact 5-day itinerary for Tokyo.",
     "msg.copy":"Copy",
     "msg.copied":"Copied",
+    "chatdebug.title":"Chat Debug Mode",
+    "chatdebug.close":"Close",
+    "chatdebug.close.title":"Close debug panel",
+    "chatdebug.hold":"Keep holding for Chat Debug…",
+    "chatdebug.pick.a":"Diff A (older)",
+    "chatdebug.pick.b":"Diff B (newer)",
+    "chatdebug.empty":"No request yet. Send a message in Chat mode, then long-press empty Send again.",
+    "chatdebug.pick.empty":"— none —",
+    "chatdebug.sec.meta":"Meta",
+    "chatdebug.sec.headers":"Headers (redacted)",
+    "chatdebug.sec.body":"Request body (pretty)",
+    "chatdebug.sec.prefix":"Cacheable prefix",
+    "chatdebug.sec.diff":"Diff",
+    "chatdebug.copy":"Tap to copy",
+    "chatdebug.kv.time":"Time",
+    "chatdebug.kv.chat":"Chat",
+    "chatdebug.kv.provider":"Provider",
+    "chatdebug.kv.model":"Model",
+    "chatdebug.kv.method":"Method",
+    "chatdebug.kv.attempt":"Attempt",
+    "chatdebug.kv.cachekey":"Cache key",
+    "chatdebug.kv.epoch":"Cache epoch",
+    "chatdebug.kv.pin":"Cache pin",
+    "chatdebug.attempt.first":"first body of turn",
+    "chatdebug.attempt.retry400":"retry (400 unknown arg)",
+    "chatdebug.attempt.retry404":"retry (404 → /v1)",
+    "chatdebug.attempt.toolFollowup":"tool-loop follow-up",
+    "chatdebug.attempt.other":"other",
+    "chatdebug.prefix.same":"Prefix identical — {0} lines, hash {1}",
+    "chatdebug.prefix.diff":"Prefix changed — {0} common lines, hash {1} → {2}",
+    "chatdebug.prefix.none":"No earlier request in this chat to compare.",
+    "chatdebug.diff.need":"Need another send — a diff compares two sends in the same chat.",
+    "chatdebug.diff.same":"Identical bodies — no differences.",
+    "chatdebug.diff.summary":"{0} lines  ·  +{1} added  ·  −{2} removed",
+    "chatdebug.diff.hunk":"⋯ {0} unchanged lines ⋯",
+    "chatdebug.diff.note":"Default pair: first body of turn N vs first body of turn N-1 in this chat.",
+    "chatdebug.default":"Default",
     "time.justNow":"just now",
     "time.minAgo":"{0} min ago",
     "time.hourAgo":"{0}h ago",
@@ -2298,7 +2394,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"对压缩出的长期记忆本身设置硬上限——每次压缩后都会强制截断到这个长度，记忆不会无限增长。记忆只存文字，绝不包含附件内容。",
     "general.showThinking.label":"启用并显示模型思考过程",
     "general.showThinking.hint":"关闭后：折叠面板不显示；对 Gemini 2.5 会请求 <code>thinkingBudget:0</code> 节省 token；DeepSeek-R1 的 <code>&lt;think&gt;</code> 段落仍会被剥离不外露。",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>本分叉 · HtmlShell / OmniConduit</b>：Henry（Henry_cattery）— Android WebView 壳、Plan → Code 微应用工坊、宿主文件库（<code>HtmlShell</code> / <code>MicroApp</code>），以及 Code 模式线束（用 <code>run_code</code> 读写 Drafts 真文件）。给自己手机用的手作工坊，不是通用产品。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.08-e4</b><br>2026-09-08 e4 · Code 线束上限 16→32。触顶收割逻辑不变。<br>2026-09-08 e3 · Code 线束上限 10→16。触顶后的无工具续写会收割 DSML（例如 edit_file）并执行，再带工具收一轮。<br>2026-09-08 e2 · 流式调试浮层在发送结束后保留收据（官方 tool_calls / DSML 是否看见与解析 / 是否 dispatch / 停止原因）。点按复制。不改变工具行为。<br>2026-09-08 e1 · DeepSeek Flash 常把工具调用写成正文/思维里的 <code>&lt;|DSML|invoke&gt;</code>，而不是 <code>delta.tool_calls</code>。宿主会收割这些块（全角竖线与带空格的 ASCII 竖线），执行 <code>view_file</code>/<code>find</code>/<code>edit_file</code>，不把标记画进气泡，并写一条桌面备注 <code>DSML harvested: …</code>。同线还包括：冻结的 Code 系统前缀（BUILD/EDIT 与回复长度改挂在用户消息标签上）；<code>view_file</code> 在 ≤1500 行且 ≤100k 字符时返回整份 desk 文件。<br><i>补丁规则：改核心行为时必须同时改 CORE_BUILD 和本 About 段。禁止无声核心修改。</i><br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>本分叉 · HtmlShell / OmniConduit</b>：Henry（Henry_cattery）— Android WebView 壳、Plan → Code 微应用工坊、宿主文件库（<code>HtmlShell</code> / <code>MicroApp</code>），以及 Code 模式线束（用 <code>run_code</code> 读写 Drafts 真文件）。给自己手机用的手作工坊，不是通用产品。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.08-e5</b><br>2026-09-08 e5 · 聊天调试模式：「聊天」(general) 模式下长按空发送键 2 秒，查看最近一次实际发出的请求体、可缓存前缀哈希，以及与上一轮的差异。仅展示，不改变发送与序列化。<br>2026-09-08 e4 · Code 线束上限 16→32。触顶收割逻辑不变。<br>2026-09-08 e3 · Code 线束上限 10→16。触顶后的无工具续写会收割 DSML（例如 edit_file）并执行，再带工具收一轮。<br>2026-09-08 e2 · 流式调试浮层在发送结束后保留收据（官方 tool_calls / DSML 是否看见与解析 / 是否 dispatch / 停止原因）。点按复制。不改变工具行为。<br>2026-09-08 e1 · DeepSeek Flash 常把工具调用写成正文/思维里的 <code>&lt;|DSML|invoke&gt;</code>，而不是 <code>delta.tool_calls</code>。宿主会收割这些块（全角竖线与带空格的 ASCII 竖线），执行 <code>view_file</code>/<code>find</code>/<code>edit_file</code>，不把标记画进气泡，并写一条桌面备注 <code>DSML harvested: …</code>。同线还包括：冻结的 Code 系统前缀（BUILD/EDIT 与回复长度改挂在用户消息标签上）；<code>view_file</code> 在 ≤1500 行且 ≤100k 字符时返回整份 desk 文件。<br><i>补丁规则：改核心行为时必须同时改 CORE_BUILD 和本 About 段。禁止无声核心修改。</i><br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
     "modal.cancel":"取消",
     "modal.save":"保存",
     "drag.overlay":"🗎 拖放文件以添加到对话",
@@ -2320,6 +2416,43 @@ const I18N = {
     "empty.prompt.4.text":"给我一份去东京 5 天的紧凑行程",
     "msg.copy":"复制",
     "msg.copied":"已复制",
+    "chatdebug.title":"聊天调试模式",
+    "chatdebug.close":"关闭",
+    "chatdebug.close.title":"关闭调试面板",
+    "chatdebug.hold":"继续按住进入聊天调试…",
+    "chatdebug.pick.a":"对比 A（较早）",
+    "chatdebug.pick.b":"对比 B（较新）",
+    "chatdebug.empty":"还没有请求。先在「聊天」模式发送一条消息，再次长按空发送键。",
+    "chatdebug.pick.empty":"— 无 —",
+    "chatdebug.sec.meta":"基本信息",
+    "chatdebug.sec.headers":"请求头（已脱敏）",
+    "chatdebug.sec.body":"请求体（格式化）",
+    "chatdebug.sec.prefix":"可缓存前缀",
+    "chatdebug.sec.diff":"差异对比",
+    "chatdebug.copy":"点击复制",
+    "chatdebug.kv.time":"时间",
+    "chatdebug.kv.chat":"会话",
+    "chatdebug.kv.provider":"服务商",
+    "chatdebug.kv.model":"模型",
+    "chatdebug.kv.method":"方法",
+    "chatdebug.kv.attempt":"请求类型",
+    "chatdebug.kv.cachekey":"缓存键",
+    "chatdebug.kv.epoch":"缓存代次",
+    "chatdebug.kv.pin":"缓存固定参数",
+    "chatdebug.attempt.first":"本轮首个请求体",
+    "chatdebug.attempt.retry400":"重试（400 未知参数）",
+    "chatdebug.attempt.retry404":"重试（404 → /v1）",
+    "chatdebug.attempt.toolFollowup":"工具循环后续请求",
+    "chatdebug.attempt.other":"其他",
+    "chatdebug.prefix.same":"前缀完全一致 — {0} 行，哈希 {1}",
+    "chatdebug.prefix.diff":"前缀已变化 — 共同 {0} 行，哈希 {1} → {2}",
+    "chatdebug.prefix.none":"本会话没有更早的请求可供比较。",
+    "chatdebug.diff.need":"需要再发送一次 — 差异对比针对同一会话的两次发送。",
+    "chatdebug.diff.same":"请求体完全相同 — 没有差异。",
+    "chatdebug.diff.summary":"共 {0} 行  ·  新增 {1}  ·  删除 {2}",
+    "chatdebug.diff.hunk":"⋯ 未变化的 {0} 行 ⋯",
+    "chatdebug.diff.note":"默认对比：本轮首个请求体 vs 本轮之前首次出现的请求体。",
+    "chatdebug.default":"默认",
     "time.justNow":"刚刚",
     "time.minAgo":"{0} 分钟前",
     "time.hourAgo":"{0} 小时前",
@@ -3938,6 +4071,8 @@ function switchChat(id){
   syncComposerUI(); // 切换会话后，按目标会话是否在流式中刷新发送/停止按钮
   if(appMode === "cli") cliRenderTranscript();
   closeMobileSidebar();
+  // Debug panel is per-chat: drop the stale selection, keep the in-memory ring.
+  chatDebugResetView();
   queueDiagnosticSave("switchChat");
 }
 
@@ -6676,6 +6811,9 @@ async function streamResponse(chat, aiMsg, modelId){
   aiMsg.modelId = modelId;
   const cfg = getProviderCfg(provider);
   const chatId = chat.id;
+  // Debug: mark the start of this logical turn so every HTTP body it issues can
+  // be tagged first / retry / tool-loop follow-up.
+  chatDebugBegin(chat);
   // 本次请求是否携带了图片（用于在 400 时提示"该模型/服务可能不支持视觉"）
   const _allowImg = computeAttachmentAllowSet(lastN(chat.messages, chat));
   const sentImages = [..._allowImg].some(m => (m.attachments||[]).some(a=>a.kind==="image"));
@@ -7369,6 +7507,8 @@ function setAppMode(mode){
   if(sel) sel.value = currentChat()?.model || lastModelForMode(currentModeKey()) || "";
   syncComposerUI();
   saveState();
+  // Leaving/entering a tab invalidates the debug selection (panel is per-mode/per-chat).
+  chatDebugResetView();
   // Do not focus the composer on tab switch — pops the mobile keyboard.
 }
 
@@ -8047,21 +8187,319 @@ function isContextOverflow(err){
 }
 /* 非标字段被端点拒绝时的报文特征。 */
 const UNKNOWN_ARG_RE = /unrecogni[sz]ed|unknown (field|argument|parameter)|unsupported (field|argument|parameter)|unexpected keyword|extra_forbidden|extra fields|not permitted|invalid[_ ]?(request[_ ]?)?(argument|parameter|field)/i;
+/* ===== Chat Debug Mode — data layer (general appMode only) ======================
+   Display-only observer. Nothing here mutates a request, the chat store, or
+   localStorage. The ring lives in memory and dies on reload by design. */
+const CHAT_DEBUG_RING_K = 10;
+const chatDebug = { seq:0, turn:null, ring:[] };
+
+/* Redact a secret VALUE while keeping the surrounding wire shape readable.
+   Handles the real secret carriers: Authorization, x-api-key, and the Gemini
+   `?key=` query (a header-only redactor misses that one).
+   Deliberately narrow: a bare `key=` substitution would also mangle legitimate
+   body fields such as DeepSeek's `prompt_cache_key`, so that is left alone. */
+function redactSecretValue(s){
+  let out = String(s == null ? "" : s);
+  out = out.replace(/(x-api-key"\s*:\s*")([^"]*)(")/gi, "$1‹redacted›$3");
+  out = out.replace(/("Authorization"\s*:\s*")([^"]*)(")/gi, "$1‹redacted›$3");
+  out = out.replace(/^(Bearer\s+).+/i, "$1‹redacted›");
+  return out;
+}
+function debugRedactUrl(u){
+  if(!u) return "";
+  // Gemini puts the API key in the query string: ?alt=sse&key=AIza...
+  return String(u).replace(/([?&]key=)[^&\s]*/gi, "$1‹redacted›");
+}
+function debugRedactHeaders(h){
+  const out = {};
+  for(const k of Object.keys(h || {})){
+    const v = String(h[k] == null ? "" : h[k]);
+    if(/authorization/i.test(k)){
+      // Keep the scheme readable: "Bearer ‹redacted›"
+      out[k] = redactSecretValue(v);
+    }else if(/x-api-key|api-key|^key$/i.test(k)){
+      // Bare secret in the value — the whole value goes.
+      out[k] = "‹redacted›";
+    }else{
+      out[k] = v;
+    }
+  }
+  return out;
+}
+/* Images are inline base64 data URLs in messages[].content[].image_url.url —
+   multi-megabyte, always identical between turns, and they would freeze both the
+   viewer and the diff. Replace with a short marker inside the COPY only; the ring
+   never stores these, so the wire string stays byte-exact for hashing. */
+const DEBUG_DATA_URL_RE = /^data:([\w.+-]+\/[\w.+-]+);base64,/;
+function debugTruncateImages(x, depth){
+  if(x == null || (depth|0) > 6) return x;
+  if(typeof x === "string"){
+    if(x.length > 96 && DEBUG_DATA_URL_RE.test(x)){
+      const m = DEBUG_DATA_URL_RE.exec(x);
+      return "‹" + m[1] + " base64 · " + x.length + " chars · truncated›";
+    }
+    return x;
+  }
+  if(Array.isArray(x)) return x.map(v=>debugTruncateImages(v, (depth|0)+1));
+  if(typeof x === "object"){
+    const o = {};
+    for(const k of Object.keys(x)) o[k] = debugTruncateImages(x[k], (depth|0)+1);
+    return o;
+  }
+  return x;
+}
+/* FNV-1a 32-bit over the cacheable prefix. Display identity only, not security. */
+function debugFnv1a(str){
+  let h = 0x811c9dc5;
+  for(let i=0;i<str.length;i++){
+    h ^= str.charCodeAt(i);
+    h = (h + ((h<<1) + (h<<4) + (h<<7) + (h<<8) + (h<<24))) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+/* The cacheable prefix = system + tools + the message stream up to and including
+   the last user message, with the volatile live date stamp stripped from every
+   message.
+   Why every message: appendLiveStampToLatestUser() injects
+   "Current date/time (this browser): …" onto the latest user message of each
+   request. That stamped text is never persisted — the stamp is re-injected fresh
+   on the next turn. So the previous turn's stamped tail would otherwise become
+   this turn's "immutable" history and dirty the prefix once per turn. Stripping
+   it everywhere makes the hash describe the cacheable content rather than the
+   clock. Only the trailing stamp block is removed; user-typed text and all
+   assistant replies are preserved.
+   Providers differ in shape: DeepSeek Responses uses instructions/input, Claude
+   puts the system prompt top-level, Gemini nests it in systemInstruction. */
+const DEBUG_STAMP_MARKER = "Current date/time";
+function debugStripLiveStamp(s){
+  const txt = String(s == null ? "" : s);
+  const i = txt.lastIndexOf(DEBUG_STAMP_MARKER);
+  if(i < 0) return txt;
+  // Only treat it as the injected stamp when it opens its own trailing block.
+  return txt.slice(0, i).replace(/\s+$/, "");
+}
+function debugStripStampIn(v){
+  if(typeof v === "string") return debugStripLiveStamp(v);
+  if(Array.isArray(v)){
+    return v.map(part => {
+      if(part && part.type === "text" && typeof part.text === "string"){
+        return Object.assign({}, part, { text: debugStripLiveStamp(part.text) });
+      }
+      return part;
+    });
+  }
+  return v;
+}
+function debugPrefixParts(b, provider, opts){
+  const parts = [];
+  const push = (v)=>{ if(v !== undefined && v !== null && v !== "") parts.push(v); };
+  const lastUserIdx = (arr)=>{
+    if(!Array.isArray(arr)) return -1;
+    for(let i=arr.length-1;i>=0;i--){
+      if(arr[i] && arr[i].role === "user") return i;
+    }
+    return -1;
+  };
+  const stripAll = (arr)=> arr.map(m => {
+    if(!m || typeof m !== "object") return m;
+    return Object.assign({}, m, { content: debugStripStampIn(m.content) });
+  });
+  const upToLastUser = (arr)=>{
+    if(!Array.isArray(arr)) return null;
+    const cut = lastUserIdx(arr);
+    if(cut < 0) return stripAll(arr);
+    return stripAll(arr.slice(0, cut + 1));
+  };
+  const body = b || {};
+  const o = opts || {};
+  if(Array.isArray(body.instructions)) push("instructions:\n" + body.instructions.join("\n"));
+  if(typeof body.system === "string") push("system:\n" + body.system);
+  else if(body.system) push("system:\n" + JSON.stringify(body.system));
+  if(body.systemInstruction) push("systemInstruction:\n" + JSON.stringify(body.systemInstruction));
+  if(Array.isArray(body.messages)) push("messages:\n" + JSON.stringify(upToLastUser(body.messages)));
+  if(Array.isArray(body.contents)) push("contents:\n" + JSON.stringify(upToLastUser(body.contents)));
+  if(Array.isArray(body.input)) push("input:\n" + JSON.stringify(upToLastUser(body.input)));
+  // Tools are part of the cached prefix but live in the non-standard field set.
+  if(Array.isArray(o.tools)) push("tools:\n" + JSON.stringify(o.tools));
+  else if(Array.isArray(body.tools)) push("tools:\n" + JSON.stringify(body.tools));
+  return parts;
+}
+function debugPrefixHash(b, provider, opts){
+  const joined = debugPrefixParts(b, provider, opts).join("\n");
+  return { hash: debugFnv1a(joined), chars: joined.length };
+}
+/* Per-turn marker. A logical send can issue many HTTP bodies (tool loop, plus
+   the 400/404 self-heal retries), so the FIRST body of a turn is the one worth
+   diffing against the first body of the previous turn. */
+function chatDebugBegin(chat){
+  const modelId = (chat && chat.model) || "";
+  const sp = String(modelId).split("::");
+  chatDebug.turn = {
+    chatId: (chat && chat.id) || null,
+    provider: sp[0] || "",
+    model: sp[1] || modelId || "",
+    seen: false,
+    n: 0,
+    at: Date.now()
+  };
+}
+/* Capture the body that is literally JSON.stringify'd into fetch(). `merged` is
+   the already-merged {core, optional} object, so `wire` is byte-identical to the
+   bytes on the wire (tasks must never re-serialize with a different key order). */
+function chatDebugAttach({url, method, headers, merged, wire, opts}){
+  try{
+    if(!chatDebug.turn) return;
+    const turn = chatDebug.turn;
+    if(!turn.seen){ turn.seen = true; chatDebug.seq++; }
+    turn.n++;
+    const attemptKind = turn.n === 1 ? "first"
+      : (turn._retry === "400" || turn._retry === "404") ? ("retry" + turn._retry)
+      : "toolFollowup";
+    turn._retry = "";
+    const chatId = turn.chatId;
+    const provider = turn.provider;
+    const src = (merged && typeof merged === "object") ? merged : {};
+    if(wire == null) wire = JSON.stringify(src);
+    const pretty = JSON.stringify(debugTruncateImages(src, 0), null, 2) || "";
+    const cached = debugPrefixHash(src, provider, opts);
+    const entry = {
+      seq: chatDebug.seq,
+      at: Date.now(),
+      chatId, provider, model: turn.model,
+      url: debugRedactUrl(url),
+      method: (method || "POST").toUpperCase(),
+      headersRedacted: debugRedactHeaders(headers),
+      wire: wire.slice(0, 1000000),
+      pretty: pretty.slice(0, 400000),
+      attemptKind,
+      promptCacheKey: "",
+      cachePin: null,
+      cacheEpoch: 0,
+      hashPrefix: cached.hash,
+      prefixChars: cached.chars
+    };
+    // Cache identity lives on the chat object; read defensively (never write).
+    try{
+      const c = (state.chats || []).find(x => x.id === chatId);
+      if(c){
+        entry.cacheEpoch = Number(c.cacheEpoch) || 0;
+        entry.cachePin = c.cachePin ? JSON.parse(JSON.stringify(c.cachePin)) : null;
+        if(typeof promptCacheKeyFor === "function") entry.promptCacheKey = promptCacheKeyFor(c) || "";
+      }
+    }catch(e){}
+    // Common-prefix line count vs the previous first-of-turn in the same chat.
+    entry.commonPrefixLines = 0;
+    try{
+      const prev = chatDebug.firstOfTurnBefore(entry);
+      if(prev && prev.pretty && entry.pretty){
+        const A = prev.pretty.split("\n"), B = entry.pretty.split("\n");
+        const n = Math.min(A.length, B.length);
+        let i = 0;
+        while(i < n && A[i] === B[i]) i++;
+        entry.commonPrefixLines = i;
+      }
+    }catch(e){}
+    chatDebug.ring.push(entry);
+    while(chatDebug.ring.length > CHAT_DEBUG_RING_K) chatDebug.ring.shift();
+    if(chatDebugView.open) chatDebugPanelRender();
+  }catch(e){ /* Debug must never break a send. */ }
+}
+function chatDebugFirstOfTurn(chatId){
+  if(chatId == null) return [];
+  return chatDebug.ring.filter(e => e && e.chatId === chatId && e.attemptKind === "first");
+}
+chatDebug.firstOfTurnBefore = function(entry){
+  const list = chatDebugFirstOfTurn(entry.chatId);
+  const i = list.findIndex(e => e.seq === entry.seq);
+  return i > 0 ? list[i-1] : null;
+};
+function chatDebugCanArm(){
+  try{
+    if(typeof appMode === "undefined" || appMode !== "general") return false;
+    if(state && state.activeChatId && typeof isStreaming === "function" && isStreaming(state.activeChatId)) return false;
+    return true;
+  }catch(e){ return false; }
+}
+function chatDebugTotalBytes(){
+  return chatDebug.ring.reduce((n,e)=>n + (e.wire ? e.wire.length : 0), 0);
+}
+
+/* line diff: common-prefix/suffix trim, then LCS over the middle only. */
+const CHAT_DEBUG_DIFF_LIMIT = 2000;
+function debugLineDiff(aLines, bLines){
+  const A = aLines || [], B = bLines || [];
+  if(A.length > CHAT_DEBUG_DIFF_LIMIT || B.length > CHAT_DEBUG_DIFF_LIMIT){
+    return { hunks:[{ t:"meta", text:"body too large to diff line-by-line" }], trunc:true };
+  }
+  let p = 0;
+  const maxP = Math.min(A.length, B.length);
+  while(p < maxP && A[p] === B[p]) p++;
+  let s = 0;
+  const maxS = Math.min(A.length, B.length) - p;
+  while(s < maxS && A[A.length-1-s] === B[B.length-1-s]) s++;
+  const midA = A.slice(p, A.length - s);
+  const midB = B.slice(p, B.length - s);
+  const hunks = [];
+  if(midA.length === 0 && midB.length === 0 && p > 0){
+    return { hunks, trunc:false, identical:true };
+  }
+  // Token-index mapping keeps the DP on SmallInts rather than strings.
+  const ids = new Map();
+  const idOf = (v)=>{ let i = ids.get(v); if(i === undefined){ i = ids.size + 1; ids.set(v, i); } return i; };
+  const ai = midA.map(idOf), bi = midB.map(idOf);
+  const n = ai.length, m = bi.length;
+  const W = m + 1;
+  const dp = new Int32Array((n + 1) * W);
+  for(let i=n-1;i>=0;i--){
+    for(let j=m-1;j>=0;j--){
+      dp[i*W+j] = (ai[i] === bi[j])
+        ? dp[(i+1)*W + (j+1)] + 1
+        : Math.max(dp[(i+1)*W + j], dp[i*W + (j+1)]);
+    }
+  }
+  let i = 0, j = 0;
+  const push = (t, text)=>{ const last = hunks[hunks.length-1]; if(last && last.t === t) last.text += "\n" + text; else hunks.push({ t, text }); };
+  while(i < n && j < m){
+    if(ai[i] === bi[j]){ push("same", midA[i]); i++; j++; }
+    else if(dp[(i+1)*W + j] >= dp[i*W + (j+1)]){ push("del", midA[i]); i++; }
+    else { push("add", midB[j]); j++; }
+  }
+  while(i < n){ push("del", midA[i]); i++; }
+  while(j < m){ push("add", midB[j]); j++; }
+  return {
+    hunks,
+    trunc:false,
+    prefixLines:p,
+    suffixLines:s,
+    added: midB.length ? hunks.reduce((k,h)=> h.t === "add" ? k + h.text.split("\n").length : k, 0) : 0,
+    removed: midA.length ? hunks.reduce((k,h)=> h.t === "del" ? k + h.text.split("\n").length : k, 0) : 0
+  };
+}
+
+
 /* 发 chat/completions，并对两类常见的"端点差异"各自愈一次：
    1) 400 + 未知参数 → 剥掉全部非标字段重发（Azure / 严格网关）；
    2) 404 且 URL 里没有 /vN 段 → 补 /v1 重发（本地服务最常见的填法错误）。 */
 async function postChatCompletions(url, headers, core, optional, signal){
-  const send = (u, b)=>fetch(u,{method:"POST", headers, body:JSON.stringify(b), signal});
+  /* Debug observes the exact serialized body here — including the two self-heal
+     retries below, which is why the hook is on `send` and not on the caller. */
+  const send = (u, b, retry)=>{
+    if(chatDebug.turn && retry) chatDebug.turn._retry = retry;
+    // Same string is handed to fetch below, so the snapshot is byte-exact.
+    const wire = JSON.stringify(b);
+    chatDebugAttach({ url:u, method:"POST", headers, merged:b, wire, opts:optional });
+    return fetch(u,{method:"POST", headers, body:wire, signal});
+  };
   let r = await send(url, {...core, ...optional});
   if(r.ok) return r;
   if(r.status === 400 && Object.keys(optional).length){
     const e = await httpError(r);
     if(!UNKNOWN_ARG_RE.test(e.message)) throw e;
-    r = await send(url, core);
+    r = await send(url, core, "400");
     if(r.ok) return r;
   }
   if(r.status === 404 && !/\/v\d+\/chat\/completions$/.test(url)){
-    const r2 = await send(url.replace(/\/chat\/completions$/, "/v1/chat/completions"), {...core, ...optional});
+    const r2 = await send(url.replace(/\/chat\/completions$/, "/v1/chat/completions"), {...core, ...optional}, "404");
     if(r2.ok) return r2;
   }
   throw await httpError(r);
@@ -8955,6 +9393,7 @@ async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onRea
     if(think === "off" && typeof llmTemp === "function") body.temperature = llmTemp();
 
     const attempt = async (url)=>{
+      chatDebugAttach({ url, method:"POST", headers, merged:body, opts:{ tools: body.tools } });
       return fetch(url, { method:"POST", headers, body: JSON.stringify(body), signal });
     };
     let r = await attempt(candidates[0]);
@@ -9514,6 +9953,7 @@ async function callOllamaNative({cfg, model, chat, signal, onContent, onReasonin
   if(state.general.keepAlive) body.keep_alive = state.general.keepAlive;
   const headers = {"Content-Type":"application/json"};
   if(cfg.key) headers["Authorization"] = "Bearer "+cfg.key;
+  chatDebugAttach({ url, method:"POST", headers, merged:body, opts:null });
   const r = await fetch(url,{method:"POST", headers, body:JSON.stringify(body), signal});
   if(!r.ok) throw await httpError(r);
   // Ollama 用 NDJSON 流式（每行一个 JSON）
@@ -9596,6 +10036,7 @@ async function callClaude({cfg, model, chat, signal, onContent, onReasoning}){
     "anthropic-version":"2023-06-01",
     "anthropic-dangerous-direct-browser-access":"true"
   };
+  chatDebugAttach({ url, method:"POST", headers, merged:body, opts:null });
   const r = await fetch(url,{method:"POST",headers,body:JSON.stringify(body),signal});
   if(!r.ok) throw await httpError(r);
   let streamErr = null, stopReason = "";
@@ -9657,6 +10098,7 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning}){
   };
   const sysG = effectiveSystemPrompt(chat);
   if(sysG) body.systemInstruction = {parts:[{text:sysG}]};
+  chatDebugAttach({ url, method:"POST", headers:{"Content-Type":"application/json"}, merged:body, opts:null });
   const r = await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal});
   if(!r.ok) throw await httpError(r);
   let streamErr = null, finish = "";
@@ -11209,6 +11651,218 @@ function setupServiceWorker(){
   });
 }
 
+/* ===== Chat Debug Mode — panel (slice 3) ========================================
+   Observes only. Reads the ring; never writes chat state or localStorage. */
+const chatDebugView = { open:false, pickA:null, pickB:null, renderN:0 };
+function chatDebugEsc(s){ return (typeof escapeHtml === "function") ? escapeHtml(String(s == null ? "" : s)) : String(s == null ? "" : s); }
+function chatDebugTime(ms){
+  try{ const d = new Date(ms); const p = (n)=>(n<10?"0":"")+n;
+    return p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds()); }catch(e){ return String(ms); }
+}
+function chatDebugLabel(e){
+  const kind = t("chatdebug.attempt." + e.attemptKind);
+  return "#" + e.seq + " · " + chatDebugTime(e.at) + " · "
+    + ((kind && kind.indexOf("chatdebug.") !== 0) ? kind : e.attemptKind)
+    + " · " + (e.model || "?");
+}
+function chatDebugCopyBtn(getText){
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "cdb-copy";
+  b.textContent = t("chatdebug.copy");
+  b.addEventListener("click",(ev)=>{
+    ev.preventDefault(); ev.stopPropagation();
+    try{ navigator.clipboard.writeText(String(getText() || "")); }catch(e){}
+    b.textContent = t("msg.copied");
+    setTimeout(()=>{ b.textContent = t("chatdebug.copy"); }, 1200);
+  });
+  return b;
+}
+/* Collapsible section; `wire` is copied verbatim (so that is what a bug report
+   should contain). `kind` renders a diff as coloured lines. */
+function chatDebugSection(titleKey, wire, kind, noteEl){
+  const d = document.createElement("details");
+  d.className = "cdb-sec";
+  d.open = true;
+  const sum = document.createElement("summary");
+  sum.className = "cdb-sec-head";
+  const label = document.createElement("span");
+  label.textContent = t(titleKey);
+  sum.appendChild(label);
+  sum.appendChild(chatDebugCopyBtn(()=>wire));
+  d.appendChild(sum);
+  const box = document.createElement("div");
+  box.className = "cdb-sec-body";
+  if(noteEl) box.appendChild(noteEl);
+  if(kind === "diff"){
+    const pre = document.createElement("pre");
+    pre.className = "cdb-code";
+    for(const h of (wire.hunks || [])){
+      const sp = document.createElement("span");
+      sp.className = "dl";
+      sp.dataset.t = h.t === "same" ? "hunk" : h.t;
+      sp.textContent = (h.t === "add" ? "+ " : h.t === "del" ? "− " : "  ") + h.text + "\n";
+      pre.appendChild(sp);
+    }
+    box.appendChild(pre);
+  }else{
+    const pre = document.createElement("pre");
+    pre.className = "cdb-code";
+    pre.textContent = wire || "";
+    box.appendChild(pre);
+  }
+  d.appendChild(box);
+  return d;
+}
+function chatDebugMetaEl(e){
+  const rows = [
+    [t("chatdebug.kv.time"), new Date(e.at).toLocaleString()],
+    [t("chatdebug.kv.chat"), e.chatId || "—"],
+    [t("chatdebug.kv.provider"), e.provider || "—"],
+    [t("chatdebug.kv.model"), e.model || "—"],
+    [t("chatdebug.kv.method"), e.method || "POST"],
+    [t("chatdebug.kv.attempt"), t("chatdebug.attempt." + e.attemptKind)],
+    ["URL", e.url || ""],
+    [t("chatdebug.kv.cachekey"), e.promptCacheKey || "—"],
+    [t("chatdebug.kv.epoch"), String(e.cacheEpoch)],
+    [t("chatdebug.kv.pin"), e.cachePin ? JSON.stringify(e.cachePin) : "—"],
+    ["Prefix", e.hashPrefix + " · " + (e.prefixChars||0) + " chars"]
+  ];
+  const grid = document.createElement("div");
+  grid.className = "cdb-kv";
+  for(const [k,v] of rows){
+    const kk = document.createElement("div"); kk.className = "k"; kk.textContent = k;
+    const vv = document.createElement("div"); vv.className = "v"; vv.textContent = v;
+    grid.appendChild(kk); grid.appendChild(vv);
+  }
+  return grid;
+}
+function chatDebugRenderPickers(){
+  const list = chatDebugFirstOfTurn(state.activeChatId);
+  if(!list.length){
+    chatDebugView.pickA = null; chatDebugView.pickB = null;
+    return false;
+  }
+  if(!list.some(e=>e.seq === chatDebugView.pickB)){
+    chatDebugView.pickB = list.length ? list[list.length-1].seq : null;
+    chatDebugView.pickA = list.length > 1 ? list[list.length-2].seq : null;
+  }
+  ["chatDebugPickA","chatDebugPickB"].forEach((id)=>{
+    const sel = document.getElementById(id);
+    if(!sel) return;
+    sel.textContent = "";
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = t("chatdebug.pick.empty");
+    sel.appendChild(empty);
+    for(const e of list){
+      const o = document.createElement("option");
+      o.value = String(e.seq);
+      o.textContent = chatDebugLabel(e);
+      sel.appendChild(o);
+    }
+    sel.onchange = ()=>{
+      const v = sel.value === "" ? null : Number(sel.value);
+      if(id === "chatDebugPickA") chatDebugView.pickA = v; else chatDebugView.pickB = v;
+      chatDebugRender();
+    };
+  });
+  const a = document.getElementById("chatDebugPickA");
+  const b = document.getElementById("chatDebugPickB");
+  if(a){ a.value = chatDebugView.pickA == null ? "" : String(chatDebugView.pickA); if(a.value !== "" && a.selectedIndex < 0) a.value = ""; }
+  if(b){ b.value = chatDebugView.pickB == null ? "" : String(chatDebugView.pickB); if(b.value !== "" && b.selectedIndex < 0) b.value = ""; }
+  return true;
+}
+function chatDebugRender(){
+  const body = document.getElementById("chatDebugBody");
+  if(!body) return;
+  chatDebugView.renderN++;
+  body.textContent = "";
+  const list = chatDebugFirstOfTurn(state.activeChatId);
+  const pickers = document.getElementById("chatDebugPickers");
+  if(pickers) pickers.style.display = list.length > 1 ? "" : "none";
+  if(!list.length){
+    const p = document.createElement("div");
+    p.className = "cdb-empty";
+    p.textContent = t("chatdebug.empty");
+    body.appendChild(p);
+    return;
+  }
+  chatDebugRenderPickers();
+  const e = list.find(x=>x.seq === chatDebugView.pickB) || list[list.length-1];
+  const prev = list.find(x=>x.seq === chatDebugView.pickA)
+    || chatDebugFirstOfTurn(state.activeChatId).filter(x=>x.seq < e.seq).pop()
+    || null;
+  body.appendChild(chatDebugSection("chatdebug.sec.meta", "", null, chatDebugMetaEl(e)));
+  body.appendChild(chatDebugSection("chatdebug.sec.headers", JSON.stringify(e.headersRedacted, null, 2)));
+  body.appendChild(chatDebugSection("chatdebug.sec.body", e.pretty));
+  // Cacheable prefix: same hash means the cacheable region did not move.
+  let prefixText, prefixCls;
+  if(!prev){
+    prefixText = t("chatdebug.prefix.none"); prefixCls = "cdb-prefix";
+  }else if(prev.hashPrefix === e.hashPrefix){
+    prefixText = t("chatdebug.prefix.same", e.commonPrefixLines, e.hashPrefix); prefixCls = "cdb-prefix same";
+  }else{
+    prefixText = t("chatdebug.prefix.diff", e.commonPrefixLines, prev.hashPrefix, e.hashPrefix); prefixCls = "cdb-prefix diff";
+  }
+  const preEl = document.createElement("div");
+  preEl.className = prefixCls;
+  preEl.textContent = prefixText;
+  body.appendChild(chatDebugSection("chatdebug.sec.prefix", "", null, preEl));
+  // Diff: default pair is first-of-turn N vs first-of-turn N-1 in this chat.
+  const note = document.createElement("div");
+  note.className = "cdb-sub";
+  note.textContent = t("chatdebug.diff.note");
+  if(!prev){
+    const p = document.createElement("div");
+    p.className = "cdb-empty";
+    p.textContent = t("chatdebug.diff.need");
+    body.appendChild(chatDebugSection("chatdebug.sec.diff", "", null, p));
+  }else{
+    const d = debugLineDiff(prev.pretty.split("\n"), e.pretty.split("\n"));
+    const wire = { hunks: d.hunks };
+    let text = t("chatdebug.diff.same");
+    if(!d.identical){
+      let added = 0, removed = 0;
+      for(const h of d.hunks){
+        const n = h.text ? h.text.split("\n").length : 0;
+        if(h.t === "add") added += n; else if(h.t === "del") removed += n;
+      }
+      text = t("chatdebug.diff.summary", prev.pretty.split("\n").length, added, removed);
+    }
+    const sumEl = document.createElement("div");
+    sumEl.className = "cdb-sub";
+    sumEl.textContent = text;
+    const holder = document.createElement("div");
+    holder.appendChild(sumEl);
+    holder.appendChild(note);
+    body.appendChild(chatDebugSection("chatdebug.sec.diff", wire, "diff", holder));
+  }
+}
+function chatDebugPanelOpen(){
+  const ov = document.getElementById("chatDebugOverlay");
+  if(!ov) return;
+  chatDebugView.open = true;
+  ov.classList.remove("hide");
+  chatDebugRender();
+}
+function chatDebugClose(){
+  chatDebugView.open = false;
+  const ov = document.getElementById("chatDebugOverlay");
+  if(ov) ov.classList.add("hide");
+}
+function chatDebugResetView(){
+  chatDebugView.pickA = null;
+  chatDebugView.pickB = null;
+  chatDebugClose();
+}
+function setupChatDebug(){
+  const ov = document.getElementById("chatDebugOverlay");
+  if(!ov) return;
+  ov.addEventListener("click",(e)=>{ if(e.target === ov) chatDebugClose(); });
+  const btn = document.getElementById("chatDebugClose");
+  if(btn) btn.addEventListener("click", chatDebugClose);
+}
 /* ------------------------- Init ------------------------- */
 function init(){
   applyTheme();
@@ -11217,6 +11871,7 @@ function init(){
   setupPWA();
   setupServiceWorker();
   setupPullToRefresh();
+  setupChatDebug();
   if(state.chats.length===0){
     if(hasConfiguredLLM()) newChat();
     else createWelcomeChat();
@@ -11421,13 +12076,15 @@ async function handoffPlanToCode(){
 }
 
 
+
   // Long-press Send (empty input):
+  //   Chat/general mode → open Chat Debug Mode (display-only)
   //   Plan mode → finalize specs and hand off to a new Code session
   //   Code mode → Run latest HTML micro-app
   (function setupLongPressSend(){
     const btn = document.getElementById("sendBtn");
     if(!btn) return;
-    let timer = null, longFired = false, holdingPlan = false;
+    let timer = null, longFired = false, holdingPlan = false, holdingDebug = false;
     const composer = ()=> document.querySelector(".composer");
     const inputEmpty = ()=>{
       const ta = document.getElementById("input");
@@ -11438,30 +12095,49 @@ async function handoffPlanToCode(){
     };
     const stopGlitter = ()=>{
       holdingPlan = false;
+      holdingDebug = false;
       const box = composer();
-      if(box) box.classList.remove("glitter-press");
+      if(box){
+        box.classList.remove("glitter-press");
+        box.classList.remove("glitter-debug");
+      }
     };
     const start = (e)=>{
       longFired = false;
       stopGlitter();
       if(timer){ clearTimeout(timer); timer=null; }
       if(!inputEmpty()) return;
+      // Chat Debug: Chat (general) tab only — never the legacy "chat" alias,
+      // never plan/code, and never while the button is acting as Stop.
+      const debugHold = chatDebugCanArm();
       const planHold = (appMode === "plan" || appMode === "chat");
       const codeHold = (appMode === "code" && codeSubMode === "session");
-      if(!planHold && !codeHold) return;
-      if(planHold){
+      if(!debugHold && !planHold && !codeHold) return;
+      if(debugHold){
+        holdingDebug = true;
+        const box = composer();
+        if(box){ box.classList.add("glitter-press"); box.classList.add("glitter-debug"); }
+        haptic(12);
+        flashStatus(t("chatdebug.hold"), 2000);
+      }else if(planHold){
         holdingPlan = true;
         const box = composer();
         if(box) box.classList.add("glitter-press");
         haptic(12);
         flashStatus(t("plan.handoff.hold"), 2000);
       }
-      const wait = planHold ? 2000 : 550;
+      const wait = (debugHold || planHold) ? 2000 : 550;
       timer = setTimeout(()=>{
         timer = null;
         if(!inputEmpty()){ stopGlitter(); return; }
+        // Re-check the Stop-button race: a stream may have started mid-hold.
+        if(debugHold && !chatDebugCanArm()){ stopGlitter(); return; }
         longFired = true;
-        if(codeHold){
+        if(debugHold){
+          haptic([24, 40, 48]);
+          stopGlitter();
+          chatDebugPanelOpen();
+        }else if(codeHold){
           runFromCurrentChat();
         }else if(planHold){
           haptic([24, 40, 48]);
