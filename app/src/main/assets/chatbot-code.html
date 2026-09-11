@@ -1736,7 +1736,8 @@ const I18N = {
     "reply.length.short.label":"Concise",
     "reply.length.normal.label":"Balanced",
     "reply.length.detailed.label":"Detailed",
-    "reply.length.code.label":"Code",
+    "reply.length.light.label":"Light tools",
+    "reply.length.heavy.label":"Heavy apps",
     "attach.photo.ok":"Photo attached",
     "attach.photo.empty":"Camera returned no image. Try the paperclip if the shot is already in the gallery.",
     "attach.camera.cancel":"Cancel",
@@ -1772,6 +1773,7 @@ const I18N = {
     "versions.title":"Version history",
     "versions.done":"Done",
     "versions.empty":"No versions yet. Every harness edit and full rewrite is saved here so you can roll back or fork.",
+    "versions.latestPerTurn":"latest snapshot per turn",
     "versions.current":"Current",
     "versions.currentHint":"This is the version now on the desk.",
     "versions.rewrite":"Full rewrite",
@@ -2196,7 +2198,8 @@ const I18N = {
     "reply.length.short.label":"简短",
     "reply.length.normal.label":"适中",
     "reply.length.detailed.label":"详细",
-    "reply.length.code.label":"代码",
+    "reply.length.light.label":"轻量工具",
+    "reply.length.heavy.label":"重型应用",
     "attach.photo.ok":"已附上照片",
     "attach.photo.empty":"相机没有带回图片。若照片已在相册，用回形针选。",
     "attach.camera.cancel":"取消",
@@ -2232,6 +2235,7 @@ const I18N = {
     "versions.title":"版本历史",
     "versions.done":"完成",
     "versions.empty":"还没有版本。每一次代码修改和整体重写都会记录在这里，可回滚或分叉。",
+    "versions.latestPerTurn":"每轮仅显示最新快照",
     "versions.current":"当前",
     "versions.currentHint":"这就是当前桌面上的版本。",
     "versions.rewrite":"整体重写",
@@ -3730,7 +3734,27 @@ const HS_FOLDER_MEDIA = "media";
    The native bridge maps this to the top-level Downloads collection; for the web
    <a download> path it is simply ignored (a download already lands in Downloads). */
 const HS_FOLDER_DOWNLOADS = "\u0000downloads";
-const HS_RESERVED_FOLDERS = new Set([String(HS_FOLDER_DRAFTS).toLowerCase(), String(HS_FOLDER_MEDIA).toLowerCase()]);
+/* New-write prefixes only. Files already on disk keep their old paths: an app named
+   "Foo" saved before this change lives in OmniConduit/Foo/ and is still read from
+   item.folder. Only saves that have no stored folder get the prefixed path. */
+const HS_PREFIX_MICROAPPS = "microapps";
+const HS_PREFIX_CODEHISTORY = "codehistory";
+const HS_RESERVED_FOLDERS = new Set([
+  String(HS_FOLDER_DRAFTS).toLowerCase(),
+  String(HS_FOLDER_MEDIA).toLowerCase(),
+  HS_PREFIX_MICROAPPS,
+  HS_PREFIX_CODEHISTORY
+]);
+/* microapps/<slug> for new saves; "" when the name is a placeholder (-> Drafts). */
+function microAppFolderForNewSave(name){
+  const n = String(name||"").trim();
+  if(isPlaceholderAppName(n)) return "";
+  return HS_PREFIX_MICROAPPS + "/" + sanitizeFolderName(n);
+}
+/* codehistory/<slug> for a desk that has no folder recorded yet. */
+function codeHistoryFolderForSlug(slug){
+  return HS_PREFIX_CODEHISTORY + "/" + String(slug||"");
+}
 function parseBridgeResult(r){
   if(r === true || r === "ok") return { ok:true };
   if(r && typeof r === "object") return r;
@@ -3759,7 +3783,7 @@ function isPlaceholderAppName(name){
 function folderForSavedAppName(name){
   const n = String(name||"").trim();
   if(isPlaceholderAppName(n)) return HS_FOLDER_DRAFTS;
-  return sanitizeFolderName(n);
+  return microAppFolderForNewSave(n);
 }
 function currentRunStorageFolder(){
   return folderForSavedAppName(currentRunName);
@@ -4353,19 +4377,28 @@ function normalizeReplyLength(v){
   if(v === "short" || v === "detailed" || v === "code" || v === "normal") return v;
   return "normal";
 }
+/* Code mode picks an output BUDGET, not a tone: light/heavy map to a max_tokens cap.
+   Every pre-existing value ("code" from the old single-option menu, plus any legacy
+   "short"/"detailed"/"normal") collapses to "light". */
+function normalizeCodeReplyLength(v){
+  return (v === "heavy") ? "heavy" : "light";
+}
 function lastReplyLengthForMode(mode){
   mode = mode || currentModeKey();
   const g = state.general || {};
   const legacy = normalizeReplyLength(g.replyLength);
-  if(mode === "code") return normalizeReplyLength(state.lastReplyLengthCode || "code");
+  if(mode === "code") return normalizeCodeReplyLength(state.lastReplyLengthCode);
   if(mode === "general") return normalizeReplyLength(state.lastReplyLengthGeneral || legacy);
   return normalizeReplyLength(state.lastReplyLengthPlan || legacy);
 }
 function setLastReplyLengthForMode(v, mode){
   mode = mode || currentModeKey();
+  if(mode === "code"){
+    state.lastReplyLengthCode = normalizeCodeReplyLength(v);
+    return; // no legacy mirror: short/normal/detailed are not code values
+  }
   v = normalizeReplyLength(v);
-  if(mode === "code") state.lastReplyLengthCode = v;
-  else if(mode === "general") state.lastReplyLengthGeneral = v;
+  if(mode === "general") state.lastReplyLengthGeneral = v;
   else state.lastReplyLengthPlan = v;
   if(state.general) state.general.replyLength = v; // legacy mirror of last write only
 }
@@ -7359,11 +7392,51 @@ function trimDeskHistory(pr, max){
    via sanitizeFolderName); the runnable file is "index.html". History snapshots are
    written to history/<entryId>.html beside it. RAM always keeps files[path].content;
    only the persisted clone is slimmed once a disk write set fileRef/folder. */
+/* The desk folder is STICKY. Once a folder is recorded on the chat (chat.deskFolder,
+   or a file that already carries one), every later write and read uses that exact
+   string — so chats whose desk lives at the old top-level <title>_<id>/ keep hydrating
+   and keep being overwritten in place. Only a desk that has never been written gets
+   the new codehistory/<title>_<id> prefix. */
+function storedDeskFolder(chat){
+  if(!chat || typeof chat !== "object") return "";
+  if(chat.deskFolder) return String(chat.deskFolder);
+  const files = chat.project && chat.project.files;
+  if(files && typeof files === "object"){
+    for(const k of Object.keys(files)){
+      const f = files[k];
+      if(f && typeof f === "object" && f.folder) return String(f.folder);
+    }
+  }
+  return "";
+}
+function detectLegacyDeskFolder(chat, slug){
+  const b = (typeof deskBridgeRead === "function") ? deskBridgeRead() : null;
+  if(!b || !slug) return "";
+  try{
+    const j = deskReadB64Sync("index.html", slug);
+    return j ? slug : "";
+  }catch(e){ return ""; }
+}
 function deskFolderForChat(chat){
   const id = String((chat && chat.id) || "chat");
   const base = (chat && chat.title && chat.title !== (typeof t === "function" ? t("chat.new.default") : "New chat")) ? String(chat.title) : "app";
   const f = sanitizeFolderName(base + "_" + id);
-  return (f && f !== HS_FOLDER_DRAFTS) ? f : sanitizeFolderName("app_" + id);
+  const slug = (f && f !== HS_FOLDER_DRAFTS) ? f : sanitizeFolderName("app_" + id);
+  const stored = storedDeskFolder(chat);
+  if(stored) return stored;
+  const legacy = detectLegacyDeskFolder(chat, slug);
+  if(legacy) return legacy;
+  return codeHistoryFolderForSlug(slug);
+}
+/* Persist the folder the first time a desk actually lands on disk, so later sessions
+   (and Run mode) resolve the same path without re-deriving it. No-op when unchanged. */
+function rememberDeskFolder(chat, folder){
+  if(!chat || typeof chat !== "object" || !folder) return false;
+  const s = String(folder);
+  if(chat.deskFolder === s) return false;
+  chat.deskFolder = s;
+  try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
+  return true;
 }
 function deskFileName(pr, path){
   const p = String(path || "index.html");
@@ -7413,6 +7486,7 @@ async function deskPersistFile(chat, path){
       file.folder = folder;
       file.fileRef = name;
       file.savedPath = r.path || "";
+      rememberDeskFolder(chat, folder);
       return true;
     }
   }catch(e){ console.warn("[deskPersistFile] disk write failed", e); }
@@ -7429,7 +7503,7 @@ async function deskHistoryToDisk(chat, entry){
   try{
     const b64 = await blobToBase64(new Blob([String(entry.after)], {type:"text/html;charset=utf-8"}));
     const r = htmlShellCallSave("history/" + entry.id + ".html", b64, "text/html", folder);
-    if(r && r.ok) entry._histFile = true;
+    if(r && r.ok){ entry._histFile = true; rememberDeskFolder(chat, folder); }
   }catch(e){ console.warn("[deskHistoryToDisk]", e); }
 }
 async function deskPersistTurn(chat, path){
@@ -7564,7 +7638,11 @@ async function upsertMicroApp(name, html){
   const now = Date.now();
   const i = list.findIndex(a => a.name === name);
   const base = { name, updatedAt: now, createdAt: i>=0 ? list[i].createdAt : now };
-  const folder = folderForSavedAppName(name);
+  // Reuse the folder already recorded for this name so re-saving an app that predates
+  // the microapps/ prefix overwrites its existing tree instead of forking a second one.
+  // Only a brand-new name gets microapps/<slug>.
+  const stored = (i >= 0 && list[i] && list[i].folder) ? String(list[i].folder) : "";
+  const folder = stored || folderForSavedAppName(name);
   const file = "index.html";
   let item;
   try{
@@ -7899,11 +7977,13 @@ async function runSaveCurrent(){
   const savedName = name.trim();
   currentRunName = savedName;
   currentRunHtml = normalizeRunHtml(stripMicroAppPlatform(currentRunHtml));
-  await upsertMicroApp(savedName, currentRunHtml);
+  const item = await upsertMicroApp(savedName, currentRunHtml);
   // Update the running iframe's MicroApp folder so subsequent saves go to the app folder.
+  // Use the folder upsertMicroApp actually wrote to (old rows keep their old slug).
+  const savedFolder = (item && item.folder) ? String(item.folder) : folderForSavedAppName(savedName);
   const runFrame = document.getElementById("runFrame");
   if(runFrame && runFrame.contentWindow && runFrame.contentWindow.MicroApp){
-    runFrame.contentWindow.MicroApp.appName = sanitizeFolderName(savedName);
+    runFrame.contentWindow.MicroApp.appName = savedFolder;
   }
   const title = document.getElementById("runTitle");
   if(title) title.textContent = currentRunName;
@@ -7913,7 +7993,7 @@ async function runSaveCurrent(){
   try{
     const fname = sanitizeFilename(savedName + "_" + exportStamp(), "html");
     const blob = new Blob([currentRunHtml], {type:"text/html;charset=utf-8"});
-    triggerDownload(blob, fname, sanitizeFolderName(savedName));
+    triggerDownload(blob, fname, savedFolder);
   }catch(e){ console.warn("[runSaveCurrent] disk copy skipped", e); }
   const btn = document.getElementById("runSaveBtn");
   if(btn){ const o=btn.textContent; btn.textContent=t("run.saved"); setTimeout(()=>btn.textContent=o, 1200); }
@@ -8027,10 +8107,32 @@ function versionTimeText(ts){
     return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");
   }catch(e){ return ""; }
 }
+/* Versions UI only: show the LATEST snapshot of each assistant turn. A turn snapshots
+   once per tool result, so a single user message can add many rows; the panel shows one
+   per turn and labels it "latest snapshot per turn". Rows are grouped by the existing
+   assistantTurnId on the snapshot. A row without one is its own group, so legacy and
+   user-initiated rows stay visible and two user messages are never merged.
+   pr.history itself is untouched: hide nothing, delete nothing, keep every snapshot. */
+function versionDisplayRows(pr){
+  const hist = (pr && Array.isArray(pr.history)) ? pr.history : [];
+  const out = [];
+  const seen = new Set();
+  for(let i = hist.length - 1; i >= 0; i--){
+    const e = hist[i];
+    if(!e) continue;
+    const tid = e.assistantTurnId;
+    if(tid == null){ out.push(e); continue; }   // legacy / restore / regen-revert: own group
+    const key = String(tid);
+    if(seen.has(key)) continue;                 // earlier snapshot of the same turn
+    seen.add(key);
+    out.push(e);
+  }
+  return out;
+}
 function renderVersionList(listEl, pr){
   if(!listEl) return;
   listEl.innerHTML = "";
-  const history = (pr && Array.isArray(pr.history)) ? pr.history.slice().reverse() : [];
+  const history = versionDisplayRows(pr);
   if(!history.length){
     const empty = document.createElement("div"); empty.className = "version-empty"; empty.textContent = t("versions.empty");
     listEl.appendChild(empty);
@@ -8048,7 +8150,8 @@ function renderVersionList(listEl, pr){
     top.appendChild(time); top.appendChild(lbl);
     const prompt = document.createElement("div"); prompt.className = "vr-prompt"; prompt.textContent = versionPrompt(entry);
     const size = document.createElement("div"); size.className = "vr-size";
-    size.textContent = t("versions.sizeFmt", String((entry.before||"").length), String((entry.after||"").length));
+    size.textContent = t("versions.sizeFmt", String((entry.before||"").length), String((entry.after||"").length))
+      + (entry.assistantTurnId != null ? " · " + t("versions.latestPerTurn") : "");
     const actions = document.createElement("div"); actions.className = "vr-actions";
     const restore = document.createElement("button"); restore.type = "button"; restore.className = "btn restore"; restore.textContent = t("versions.restore");
     restore.title = "File only — chat stays. Context divider added.";
@@ -9567,6 +9670,11 @@ async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onRea
 
   let input = baseInput.slice();
   let rounds = 0;
+  // Same cap rule as Chat Completions: Settings override, else Code's light/heavy budget,
+  // else omitted so the provider default applies. Responses calls it max_output_tokens.
+  const respCap = (typeof outputTokenCap === "function") ? outputTokenCap(chat) : null;
+  // Why the response stopped short. Set by response.incomplete; drives the warning below.
+  let incompleteReason = "";
   while(rounds < 8){
     rounds++;
     const body = {
@@ -9578,6 +9686,7 @@ async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onRea
     };
     if(Object.keys(reasoning).length) body.reasoning = reasoning;
     if(think === "off" && typeof llmTemp === "function") body.temperature = llmTemp();
+    if(respCap != null) body.max_output_tokens = respCap;
 
     const attempt = async (url)=>{
       chatDebugAttach({ url, method:"POST", headers, merged:body, opts:{ tools: body.tools } });
@@ -9616,7 +9725,15 @@ async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onRea
         }
       }
       else if(type === "response.completed"){ finished = true; if(ev.response && ev.response.usage) usageSeen = ev.response.usage; }
-      else if(type === "response.incomplete"){ finished = true; }
+      else if(type === "response.incomplete"){
+        // A truncated response (e.g. max_output_tokens) still carries the full response
+        // object, so usage is available here — do not drop it. Losing it was why a
+        // truncated reply showed no IN/cache/OUT line.
+        finished = true;
+        if(ev.response && ev.response.usage) usageSeen = ev.response.usage;
+        const det = ev.response && ev.response.incomplete_details;
+        incompleteReason = (det && det.reason) ? String(det.reason) : "incomplete";
+      }
       else if(type === "response.failed"){
         const e = ev.response && ev.response.error;
         failed = new Error((e && (e.message || e.code)) || "DeepSeek Responses failed");
@@ -9648,6 +9765,10 @@ async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onRea
     }
     break;
   }
+  // Emitted after the loop so a multi-round turn warns once, matching the Chat
+  // Completions/Claude/Gemini paths that already surface finish_reason === length.
+  if(incompleteReason === "max_output_tokens") onContent("\n\n> ⚠️ " + t("msg.truncated"));
+  else if(incompleteReason === "content_filter") onContent("\n\n> ⚠️ " + t("msg.blocked"));
 }
 async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider}){
   const url = normalizeBase(cfg.base, provider) + "/chat/completions";
@@ -9689,7 +9810,10 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   if(!onKimi && !onDeepSeek){
     Object.assign(core, samplingParams());
   }
-  if(!onKimi && state.general.maxTokens) core.max_tokens = Number(state.general.maxTokens);
+  // Output cap: Settings override, else Code's light/heavy budget, else omitted (provider
+  // default). Still never sent to Kimi — extra fields there trigger "tokenization failed".
+  const capTokens = (typeof outputTokenCap === "function") ? outputTokenCap(chat) : null;
+  if(capTokens != null && !onKimi) core.max_tokens = capTokens;
   // 可选/非标字段：严格端点（Azure、部分 vLLM/网关）会以 400 "unrecognized request
   // argument" 拒绝整个请求，所以单独存放，失败时剥掉重发一次（见 postChatCompletions）。
   const optional = {};
@@ -10383,6 +10507,25 @@ function fitTokenBudget(list, chat){
   return kept;
 }
 
+/* Output-token cap for the OUTGOING request (this is a request field, not prompt text).
+   1) Settings → Max output tokens, when it holds a positive number, overrides every mode
+      (clamped to the provider ceiling).
+   2) Otherwise Code mode uses its light/heavy budget.
+   3) Otherwise null = omit the field entirely so the provider default applies — what
+      general/plan do, and what Code did before light/heavy existed. */
+const CODE_MAX_OUTPUT_TOKENS = { light: 16384, heavy: 65536 };
+const MAX_OUTPUT_TOKENS_CEILING = 393216;
+function outputTokenCap(chat){
+  const raw = Number((state.general && state.general.maxTokens) ?? "");
+  if(Number.isFinite(raw) && raw > 0){
+    return Math.min(MAX_OUTPUT_TOKENS_CEILING, Math.max(1, Math.floor(raw)));
+  }
+  const mode = (chat && chat.mode) ? normalizeChatMode(chat.mode) : currentModeKey();
+  if(mode !== "code") return null;
+  const key = normalizeCodeReplyLength(lastReplyLengthForMode("code"));
+  return CODE_MAX_OUTPUT_TOKENS[key] || CODE_MAX_OUTPUT_TOKENS.light;
+}
+
 /* Attachments (images/files) are expensive "memory" — resending them on every
    turn multiplies their token cost by how many turns they stay in the window.
    Only the most recent N user turns that carry attachments actually get their
@@ -10726,12 +10869,14 @@ function updateEffortSelect(){
   // (chat → off, code → off, plan → low). "off" is the empty-effort state.
   el.value = reasoningEffortDisplayForMode(currentModeKey());
 }
-/* Reply-length options are per mode (no Code entry in chat/plan; Code mode is
-   code-only). Defined here so the select is populated from the mode, not CSS. */
+/* Reply-length options are per mode. Code mode picks an output-token BUDGET
+   (light 16k / heavy 64k, sent as max_tokens|max_output_tokens — see outputTokenCap);
+   general/plan pick a tone (short/normal/detailed, a user-message tag only).
+   Defined here so the select is populated from the mode, not CSS. */
 const REPLY_LENGTH_OPTIONS = {
   general: ["short", "normal", "detailed"],
   plan:    ["short", "normal", "detailed"],
-  code:    ["code"]
+  code:    ["light", "heavy"]
 };
 function replyLengthOptionsForMode(mode){
   mode = mode || currentModeKey();
@@ -10761,8 +10906,10 @@ function updateLengthBtn(){
   populateLengthSelect();
 }
 function setReplyLength(next){
-  next = normalizeReplyLength(next);
   const mode = currentModeKey();
+  // Code values are light|heavy; chat/plan values are short|normal|detailed. Normalize
+  // with the mode's own set, or "heavy" would collapse to "light" via the tone normalizer.
+  next = (mode === "code") ? normalizeCodeReplyLength(next) : normalizeReplyLength(next);
   const cur = replyLengthKey(mode);
   if(cur === next){ updateLengthBtn(); return; }
   // Length is a user-suffix tag, not part of the system prefix — do not bump cache.

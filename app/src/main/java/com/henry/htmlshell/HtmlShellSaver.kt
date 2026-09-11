@@ -20,10 +20,17 @@ import java.util.Locale
  * Never hardcodes export.* names — page names are honored; fallbacks are MIME + timestamp.
  *
  * STORAGE CONTRACT — the library IS public Downloads, not app-private storage.
- * One level only, under Download/OmniConduit (what the user browses in Files):
- *   Download/OmniConduit/media/                  chat photos (lowercase "media")
- *   Download/OmniConduit/Drafts/                 unsaved / unnamed work (capital "Drafts")
- *   Download/OmniConduit/<Microapp name>/        saved micro-app files
+ * One level under Download/OmniConduit (what the user browses in Files), plus a
+ * second level for exactly two parents:
+ *   Download/OmniConduit/media/                      chat photos (lowercase "media")
+ *   Download/OmniConduit/Drafts/                     unsaved / unnamed work (capital "Drafts")
+ *   Download/OmniConduit/<Microapp name>/            saved micro-app files (legacy layout)
+ *   Download/OmniConduit/microapps/<slug>/           NEW saved micro-app files
+ *   Download/OmniConduit/codehistory/<title>_<id>/   NEW Code-mode desk (index.html +
+ *                                                    history/<entryId>.html)
+ * Old un-prefixed folders are never moved or rewritten: readers keep resolving them
+ * from the folder recorded on the micro-app item / chat. Only new writes use the
+ * two prefixed parents, and nothing deeper than those two levels is stored or listed.
  *
  * Android 10+ (API 29+): everything goes through MediaStore.Downloads
  * (RELATIVE_PATH = "Download/OmniConduit/<folder>/"). No dual-write, no extra
@@ -42,6 +49,12 @@ object HtmlShellSaver {
 
     const val DRAFTS_FOLDER = "Drafts"
     const val MEDIA_FOLDER = "media"
+
+    /** The only two parents allowed a second level (microapps/<slug>, codehistory/<slug>).
+     *  Everything else stays a single segment. */
+    const val MICROAPPS_FOLDER = "microapps"
+    const val CODEHISTORY_FOLDER = "codehistory"
+    private val NESTED_PARENTS = setOf(MICROAPPS_FOLDER.lowercase(), CODEHISTORY_FOLDER.lowercase())
 
     /** MediaStore RELATIVE_PATH prefix, e.g. "Download/OmniConduit/". */
     private val RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/OmniConduit/"
@@ -308,7 +321,7 @@ object HtmlShellSaver {
                 val name = c.getString(iName) ?: continue
                 if (name.isBlank()) continue
                 val sub = subfolderOf(rel, base) ?: continue
-                if (sub.contains('/')) continue // never nested
+                if (sub.count { it == '/' } > 1) continue // at most one level: <parent>/<slug>
                 val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(iId))
                 out.add(
                     StoredFile(
@@ -416,6 +429,12 @@ object HtmlShellSaver {
             collectLegacyDir(out, root, "")
             for (d in root.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
                 collectLegacyDir(out, d, d.name)
+                // One nested level, matching the API 29+ layout (microapps/<slug>, codehistory/<slug>).
+                if (d.name.lowercase() in NESTED_PARENTS) {
+                    for (g in d.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
+                        collectLegacyDir(out, g, d.name + "/" + g.name)
+                    }
+                }
             }
         }
         out.sortWith(compareBy<StoredFile> { it.folder }.thenByDescending { it.mtime })
@@ -489,22 +508,43 @@ object HtmlShellSaver {
     }
 
     /**
-     * Single-segment folder name, sanitized exactly like a filename (no / \ .. or
-     * control chars), capped at 64 chars. CJK, spaces and hyphens are preserved.
-     * Blank/empty or "." -> Drafts. The system folders "media" (lowercase) and
-     * "Drafts" (capital D) pass through untouched; a legacy lowercase "drafts"
-     * is normalized to the canonical "Drafts".
+     * Folder path, at most two segments and only for the two known parents:
+     *   "media" / "Drafts" / "<appSlug>"        -> single segment, as before
+     *   "microapps/<slug>" / "codehistory/<slug>" -> two levels under OmniConduit
+     * Each segment is sanitized on its own (no separators, no "..", no control chars,
+     * 64 chars max); a "/" is never normalized into "_" for those two parents, and any
+     * other parent, extra slash, blank, or "." collapses back to the single-segment rules
+     * (blank -> Drafts, a legacy lowercase "drafts" -> "Drafts").
      */
     fun sanitizeFolder(raw: String?): String {
-        var f = raw?.trim().orEmpty()
-        if (f.isBlank()) return DRAFTS_FOLDER
+        val t = raw?.trim().orEmpty()
+        if (t.isBlank()) return DRAFTS_FOLDER
+        val parts = t.split('/')
+        if (parts.size == 2) {
+            val parent = parts[0].trim().lowercase()
+            if (parent in NESTED_PARENTS) {
+                val child = sanitizeSegment(parts[1])
+                // "microapps/", "microapps/." and "microapps/.." have no usable slug:
+                // never emit a mangled "microapps_" / "microapps/_" segment — fall back
+                // to Drafts like a blank folder. A real slug keeps a letter or a digit.
+                return if (child.any { it.isLetterOrDigit() }) "$parent/$child" else DRAFTS_FOLDER
+            }
+        }
+        val one = sanitizeSegment(t)
+        if (one.isBlank() || one.equals("drafts", ignoreCase = true)) return DRAFTS_FOLDER
+        return one
+    }
+
+    /** Strip separators / traversal / control chars from ONE path segment. "" when
+     *  nothing usable survives. Never maps to Drafts — the caller decides that. */
+    private fun sanitizeSegment(raw: String): String {
+        var f = raw.trim()
         f = f.replace('\\', '_').replace('/', '_')
         f = f.replace("..", "_")
         f = f.replace(Regex("[\\x00-\\x1f]"), "")
-        if (f.isBlank() || f == ".") return DRAFTS_FOLDER
-        if (f.equals("drafts", ignoreCase = true)) return DRAFTS_FOLDER
+        if (f == ".") return ""
         if (f.length > MAX_FOLDER_LEN) f = f.take(MAX_FOLDER_LEN)
-        return f
+        return f.trim()
     }
 
     /**
@@ -556,6 +596,6 @@ object HtmlShellSaver {
     private const val MAX_FOLDER_LEN = 64
     private const val MIGRATION_PREFS = "htmlshell_migration"
     private const val MIGRATION_DONE_KEY = "downloaded_v2"
-    private val RESERVED_FOLDERS = setOf(MEDIA_FOLDER, "drafts")
+    private val RESERVED_FOLDERS = setOf(MEDIA_FOLDER, "drafts", MICROAPPS_FOLDER, CODEHISTORY_FOLDER)
     private val TIMESTAMP_SUFFIX = Regex("_\\d{8}-\\d{6}$")
 }

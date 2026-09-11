@@ -16,11 +16,14 @@ import org.json.JSONObject
  * the user browses in Files — backed by MediaStore on API 29+. Layout:
  *   media/                       chat photos (lowercase)
  *   Drafts/                      unsaved / unnamed work (capital D)
- *   <Microapp name>/             saved micro-app files
+ *   <Microapp name>/             saved micro-app files (legacy, still read)
+ *   microapps/<slug>/            saved micro-app files (new writes)
+ *   codehistory/<title>_<id>/    Code-mode desk: index.html + history/<entryId>.html
  *
  * The 3-arg saveFile() (no folder) routes to Drafts; the 4-arg form honors the
- * sanitized folder. Names are always single segments. A one-shot migration pulls
- * legacy Android/data/.../files/htmlshell files into Download/OmniConduit.
+ * sanitized folder, which may carry one "/" for the two parents above and otherwise
+ * collapses to a single segment. Names are always single segments. A one-shot migration
+ * pulls legacy Android/data/.../files/htmlshell files into Download/OmniConduit.
  */
 class HtmlShellBridge(private val context: Context) {
 
