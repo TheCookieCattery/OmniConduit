@@ -517,6 +517,9 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
 .attach-chip .x:hover{color:var(--danger)}
 .composer textarea{border:none;background:transparent;resize:none;padding:8px;min-height:24px;max-height:240px;width:100%;font-size:14.5px;line-height:1.5}
 .composer-actions{display:flex;align-items:center;gap:4px;padding:0 4px}
+/* Composer toggles: .hide is used for view/modal containers only, so give the
+   action buttons their own scoped rule (.icon-btn sets display:inline-flex). */
+.composer-actions .icon-btn.hide{display:none}
 .composer-actions .spacer{flex:1}
 .composer-actions .hint{font-size:11px;color:var(--fg-2)}
 /* display:none file inputs often ignore .click() inside Android WebView */
@@ -986,6 +989,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <span class="composer-sep" aria-hidden="true"></span>
             <button class="icon-btn" id="clearCtxBtn" data-i18n-title="context.clear.title" title="Clear context (Ctrl/⌘+K)">✂</button>
+            <button class="icon-btn" id="codeVersionsBtn" data-i18n-title="run.versions.btn" title="Version history & rollback">🕘</button>
             <span class="spacer"></span>
             <span class="hint" id="statusHint"></span>
             <button type="button" class="send-btn" id="sendBtn" data-i18n-title="send.title" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3.2 20.8V13.2L15.1 12 3.2 10.8V3.2L22 12Z"/></svg></button>
@@ -998,7 +1002,6 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <div class="run-toolbar">
         <button type="button" class="btn ghost" id="runBackBtn" title="Back to Code session">← Code</button>
         <span class="run-title" id="runTitle">Micro-app</span>
-        <button type="button" class="btn ghost" id="runVersionsBtn" data-i18n="run.versions.btn" title="Version history & rollback">🕘</button>
         <button type="button" class="btn ghost" id="runRotateBtn" data-i18n-title="run.rotate.title" title="Rotate micro-app 90°">⟳ 90°</button>
         <button type="button" class="btn ghost" id="runReloadBtn" title="Reload">↻</button>
       </div>
@@ -7793,6 +7796,12 @@ function applyModeUI(){
   document.getElementById("chatView").classList.toggle("hide", !(isPlan || isGeneral || isCodeSession));
   const runView = document.getElementById("runView");
   if(runView) runView.classList.toggle("hide", !isRun);
+  // Scissors clear-context is a chat/plan affordance: hidden in Code (both submodes).
+  // Versions is its Code-session counterpart — same composer slot, opposite gating.
+  const ctxBtn = document.getElementById("clearCtxBtn");
+  if(ctxBtn) ctxBtn.classList.toggle("hide", appMode === "code");
+  const cvBtn = document.getElementById("codeVersionsBtn");
+  if(cvBtn) cvBtn.classList.toggle("hide", !isCodeSession);
   const gBtn = document.getElementById("generalModeBtn");
   if(gBtn) gBtn.classList.toggle("active", isGeneral);
   const pBtn = document.getElementById("planModeBtn") || document.getElementById("chatModeBtn");
@@ -12341,7 +12350,7 @@ function init(){
     if(frame && currentRunHtml) frame.srcdoc = currentRunHtml;
   });
   document.getElementById("runRotateBtn")?.addEventListener("click", toggleRunRotation);
-  document.getElementById("runVersionsBtn")?.addEventListener("click", ()=>versionsOpen());
+  document.getElementById("codeVersionsBtn")?.addEventListener("click", ()=>versionsOpen());
   document.getElementById("closeVersionsBtn")?.addEventListener("click", versionsClose);
   document.getElementById("versionsDoneBtn")?.addEventListener("click", versionsClose);
   window.addEventListener("resize", ()=>{ if(codeSubMode === "run") layoutRunRotation(); }, {passive:true});
@@ -12807,7 +12816,12 @@ async function handoffPlanToCode(){
       // Cmd/Ctrl+N is OS-intercepted in most browsers; left as a best-effort
       // for standalone PWAs / Electron-like hosts that don't reserve it.
       if(k==="n"){ e.preventDefault(); newChat(); return; }
-      if(k==="k"){ e.preventDefault(); clearContext(); return; }
+      // Clear context is a chat/plan shortcut. In Code the scissors is hidden, so
+      // leave the key alone rather than silently clearing the desk chat's context.
+      if(k==="k"){
+        if(appMode === "code") return;
+        e.preventDefault(); clearContext(); return;
+      }
     } else {
       // Browser-safe alternative for new chat
       if(k==="o"){ e.preventDefault(); newChat(); return; }
