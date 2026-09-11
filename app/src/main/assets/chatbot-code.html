@@ -925,12 +925,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       </div>
       <div class="top-bar-row model-length-row">
         <select id="modelSelect" data-i18n-title="model.select.title" title="Select model"></select>
-        <select id="lengthSelect" data-i18n-title="reply.length.title" title="Reply length">
-          <option value="short" data-i18n="reply.length.short.label">Concise</option>
-          <option value="normal" data-i18n="reply.length.normal.label">Balanced</option>
-          <option value="detailed" data-i18n="reply.length.detailed.label">Detailed</option>
-          <option value="code" data-i18n="reply.length.code.label">Code</option>
-        </select>
+        <select id="lengthSelect" data-i18n-title="reply.length.title" title="Reply length"></select>
       </div>
       <div class="mode-switch" role="tablist" aria-label="View mode">
         <button type="button" class="mode-tab" id="generalModeBtn" data-mode="general" data-i18n="mode.general">Chat</button>
@@ -952,7 +947,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <button class="icon-btn" id="attachFileBtn" data-i18n-title="attach.file.title" title="Upload file (PDF/Word/TXT/code)">📎</button>
             <button class="icon-btn" id="webSearchBtn" data-i18n-title="search.toggle.title" title="Web search (Kimi $web_search / Tavily)">🔍</button>
             <select id="effortSelect" class="effort-select" data-i18n-title="effort.select.title" title="Reasoning effort (Kimi / DeepSeek)">
-              <option value="off" data-i18n="effort.off">Thinking: OFF</option>
+              <option value="off" data-i18n="effort.off">off</option>
               <option value="low">low</option>
               <option value="high">high</option>
               <option value="max">max</option>
@@ -1028,7 +1023,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
               </div>
               <div class="picker-list"></div>
             </div>
-            <textarea id="cfg_openai_models" placeholder="deepseek-v4-pro&#10;deepseek-v4-flash&#10;gpt-4o-mini"></textarea>
+            <textarea id="cfg_openai_models" placeholder="deepseek-flash&#10;deepseek-v4-pro&#10;gpt-4o-mini"></textarea>
           </div>
         </div>
 
@@ -1165,7 +1160,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         </div>
         <div class="form-row"><label data-i18n="general.titleModel.label">Title model (session names)</label>
           <select id="cfg_title_model"></select>
-          <span class="hint" data-i18n="general.titleModel.hint">Used only to name chats after the first message. Empty / "Same as chat" uses the model you sent with. e.g. deepseek-v4-flash).</span>
+          <span class="hint" data-i18n="general.titleModel.hint">Used only to name chats after the first message. Empty / "Same as chat" uses the model you sent with. e.g. deepseek-flash).</span>
         </div>
         <div class="row-2">
           <div class="form-row"><label data-i18n="general.searchModel.label">Search intent model</label>
@@ -1536,7 +1531,7 @@ const DEFAULT_CODE_SYSTEM_PROMPT = "You are coding HTML micro-apps for a single 
 const DEFAULT_SUMMARIZE_PROMPT = "Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nExactly one of: none | text | vision.\nnone = no model. text = language only (no images). vision = must send a photo/camera still.\nIf text or vision: require MicroApp.ai.complete and a <select> filled by MicroApp.ai.models(). Do not put a specific model id in the implementation prompt. Do not choose vision unless the user asked to understand a picture.\n\n## Constraints\nPlatform: Android WebView (HtmlShell); Chrome web restrictions lifted; OS/Chromium core still apply.\nNo vendor fetch, no parent.state, no user-supplied API keys.\n\n## Build workflow\nThe first build runs with the harness OFF and must emit a full document (a prompt beginning with the phrase \"Would you kindly\"). Later refinements run with the harness ON and edit the desk file index.html through file tools (find / edit_file / write_file), not by re-pasting the whole page.\n\n## Implementation prompt\nA single ready-to-send prompt a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the first build assembles one full HTML document in a single ```html fence. Be specific and complete. If Host AI is not none, require MicroApp.ai.complete and a model picker from models(). If the app needs live facts (news, today, prices), also require the finished page to call MicroApp.search(query) (alias Omni.search) and render sources with createElement/textContent, never a vendor fetch or API keys, degrading to \"search unavailable\" when missing. The same spec should also read naturally as a later edit prompt (without \"Would you kindly\") that describes the change to index.html.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.\nsaveFile(filename, blobOrDataUrl), no slashes, app folder under Download/OmniConduit/<appSlug>/.";
 
 const DEFAULT_STATE = {
-  theme: "light",
+  theme: "dark",
   lang: detectLang(),
   chats: [],            // [{id,title,model,mode:"general"|"plan"|"code",messages:[...],systemPrompt,createdAt}]
   activeChatId: null,
@@ -1548,7 +1543,7 @@ const DEFAULT_STATE = {
     todos: []           // [{id,text,done,time,due}]  due=预计完成时间(ms)或 null
   },
   config: {
-    openai: { base:"https://api.deepseek.com/v1", key:"", models:"deepseek-v4-pro\ndeepseek-v4-flash\ndeepseek-v4-flash-vision-exp" },
+    openai: { base:"https://api.deepseek.com/v1", key:"", models:"deepseek-flash\ndeepseek-v4-pro" },
     kimi: { base:"https://api.moonshot.cn/v1", key:"", models:"kimi-k3\nkimi-k2.5" },
     claude: { base:"https://api.anthropic.com/v1", key:"", models:"claude-opus-4-5\nclaude-sonnet-4-5\nclaude-haiku-4-5" },
     gemini: { base:"https://generativelanguage.googleapis.com/v1beta", key:"", models:"gemini-2.0-flash-exp\ngemini-1.5-pro\ngemini-1.5-flash" },
@@ -1785,8 +1780,8 @@ const I18N = {
     "composer.input.placeholder":"Long-press empty Send to finalize specs → Code.",
     "composer.input.placeholder.plan":"Long-press empty Send to finalize specs → Code.",
     "composer.input.placeholder.code":"Code: talk first. Full HTML only after you type Would you kindly. Long-press empty Send to Run.",
-    "composer.input.placeholder.general":"Chat mode — ask anything. No Plan/Code pipeline. Attach files or turn on 🔍 for live web.",
-    "effort.off":"Thinking: OFF",
+    "composer.input.placeholder.general":"Chat mode - ask anything. Attach files or turn on 🔍 for Tavily search.",
+    "effort.off":"off",
     "attach.image.title":"Take photo",
     "attach.camera.title":"Take photo",
     "attach.file.title":"Upload file (PDF/Word/TXT/code)",
@@ -2243,8 +2238,8 @@ const I18N = {
     "composer.input.placeholder":"长按空发送 → 整理规格并交给代码模式。",
     "composer.input.placeholder.plan":"长按空发送 → 整理规格并交给代码模式。",
     "composer.input.placeholder.code":"代码模式：先讨论。只有你写了 Would you kindly 才会输出完整 HTML。长按空发送 → 运行。",
-    "composer.input.placeholder.general":"对话模式：随便问。不走规划/代码流水线。可附件，开 🔍 可联网。",
-    "effort.off":"思考：关",
+    "composer.input.placeholder.general":"对话模式 - 随便问。可附件，开 🔍 使用 Tavily 搜索。",
+    "effort.off":"关",
     "attach.image.title":"拍照",
     "attach.camera.title":"拍照",
     "attach.file.title":"上传文件 (PDF/Word/TXT/代码)",
@@ -3025,10 +3020,13 @@ function loadState(){
     }
     merged.general = g;
     try{
+      // V4.1 has built-in vision — drop the stale standalone v4 vision entry from
+      // already-persisted model lists (do not re-add it).
       const oc = (merged.config && merged.config.openai) || {};
-      const ms = String(oc.models||"");
-      if(ms && !/deepseek-v4-flash-vision-exp/.test(ms)){
-        oc.models = ms.replace(/\s+$/,"") + "\ndeepseek-v4-flash-vision-exp";
+      if(oc.models){
+        const kept = String(oc.models).split(/\r?\n/)
+          .filter(l => !/v4[-_.]?flash[-_.]?vision/i.test(l));
+        oc.models = kept.join("\n").replace(/\n{2,}/g,"\n").replace(/^\n+|\n+$/g,"");
       }
     }catch(e){}
     if(!merged.activePlanChatId && merged.activeChatId){
@@ -5968,20 +5966,59 @@ function setLastModelForMode(modelId, mode){
   else state.lastModelPlan = modelId || "";
   state.lastModel = modelId || ""; // legacy mirror
 }
+/* Default thinking effort per mode, used only when the user has NOT chosen one
+   for that mode (stored "" = no override yet). Chat/Code default to off; Plan to
+   low. An explicit user pick (including "off") is stored per mode and wins. */
+const REASONING_DEFAULT_BY_MODE = { general:"off", code:"off", plan:"low" };
+function reasoningEffortDefaultForMode(mode){
+  mode = mode || currentModeKey();
+  return REASONING_DEFAULT_BY_MODE[mode] || "off";
+}
 function reasoningEffortForMode(mode){
   mode = mode || currentModeKey();
   const g = state.general || {};
   const pick = (specific)=>{
     if(specific === "low" || specific === "high" || specific === "max") return specific;
+    if(specific === "off") return "";
     return (g.reasoningEffort === "low" || g.reasoningEffort === "high" || g.reasoningEffort === "max") ? g.reasoningEffort : "";
   };
   if(mode === "code") return pick(g.reasoningEffortCode);
   if(mode === "general") return pick(g.reasoningEffortGeneral);
   return pick(g.reasoningEffortPlan);
 }
+/* True when the user has never picked an effort for this mode (stored ""). */
+function reasoningEffortIsUnset(mode){
+  mode = mode || currentModeKey();
+  const g = state.general || {};
+  const v = mode === "code" ? g.reasoningEffortCode
+    : mode === "general" ? g.reasoningEffortGeneral
+    : g.reasoningEffortPlan;
+  return !(v === "low" || v === "high" || v === "max" || v === "off");
+}
+/* The value the effort <select> should show: explicit choice, else mode default. */
+function reasoningEffortDisplayForMode(mode){
+  mode = mode || currentModeKey();
+  if(reasoningEffortIsUnset(mode)){
+    const d = reasoningEffortDefaultForMode(mode);
+    if(d === "off") return "off";
+    return d;
+  }
+  const v = reasoningEffortForMode(mode);
+  return v || "off";
+}
+/* Thinking on/off for a mode, driven by that mode's effort (not one global flag).
+   Chat/Code default off, Plan defaults low (on). Explicit per-mode choice wins;
+   the legacy global showThinking flag still forces display off when unchecked. */
+function thinkingOnForMode(mode){
+  mode = mode || currentModeKey();
+  if(state.general && state.general.showThinking === false) return false;
+  return reasoningEffortDisplayForMode(mode) !== "off";
+}
 function setReasoningEffortForMode(v, mode){
   mode = mode || currentModeKey();
-  v = (v === "low" || v === "high" || v === "max") ? v : "";
+  // "off" is stored explicitly so the per-mode default ("low" for Plan) does not
+  // come back after the user turns thinking off for this mode.
+  v = (v === "low" || v === "high" || v === "max" || v === "off") ? v : "";
   if(mode === "code") state.general.reasoningEffortCode = v;
   else if(mode === "general") state.general.reasoningEffortGeneral = v;
   else state.general.reasoningEffortPlan = v;
@@ -7135,7 +7172,7 @@ async function streamResponse(chat, aiMsg, modelId){
 
 /* ------------------------- Web CLI mode ------------------------- */
 let webCliBusy = false; // retained for any residual refs; CLI removed
-let appMode = "plan";          // "general" | "plan" | "code" (legacy "chat" = plan)
+let appMode = "general";          // "general" | "plan" | "code" (legacy "chat" = plan)
 let codeSubMode = "session";   // "session" | "run"  (only meaningful when appMode==="code")
 let currentRunHtml = "";       // last HTML loaded into the run iframe
 let currentRunName = "";
@@ -9052,7 +9089,12 @@ function pinnedEffort(chat){
   if(harnessOnForChat(chat)) return "low";
   const pin = chat && chat.cachePin;
   if(pin && (pin.effort === "low" || pin.effort === "high" || pin.effort === "max" || pin.effort === "")) return pin.effort;
-  return reasoningEffortForMode(chat && chat.mode);
+  const mode = (chat && chat.mode) ? normalizeChatMode(chat.mode) : currentModeKey();
+  const v = reasoningEffortForMode(mode);
+  if(v) return v;
+  // No explicit choice for this mode → use its default (plan = low, others = off).
+  const d = reasoningEffortDefaultForMode(mode);
+  return d === "off" ? "" : d;
 }
 function pinnedThink(chat){
   // Harness edit turns never pay for hidden chain-of-thought.
@@ -9516,11 +9558,11 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     optional.chat_template_kwargs = { enable_thinking: think === "on" };
   }
   if(provider === "ollama"){
-    optional.think = think === "auto" ? !!state.general.showThinking : think === "on";
+    optional.think = think === "auto" ? thinkingOnForMode(chat && chat.mode) : think === "on";
   }
   if(/(^|\.)openrouter\.ai$/i.test(hostOf(url))){
     // OpenRouter accepts reasoning.effort OR top-level reasoning_effort — not both.
-    optional.include_reasoning = !!state.general.showThinking;
+    optional.include_reasoning = thinkingOnForMode(chat && chat.mode);
     if(think === "off"){
       optional.reasoning = { exclude:true };
     }else{
@@ -9943,7 +9985,7 @@ async function callOllamaNative({cfg, model, chat, signal, onContent, onReasonin
   };
   // auto 时沿用旧行为（跟随"显示思考"开关），on/off 为显式覆盖
   const thinkO = thinkMode();
-  body.think = thinkO === "auto" ? !!state.general.showThinking : thinkO === "on";
+  body.think = thinkO === "auto" ? thinkingOnForMode(chat && chat.mode) : thinkO === "on";
   if(state.general.maxTokens) body.options.num_predict = Number(state.general.maxTokens);
   // Ollama 默认上下文窗口很小（常见 4096），超出的部分会被服务端静默丢弃 ——
   // 最先被丢掉的恰好是排在最前面的 system prompt / 场景记忆，而且毫无报错。
@@ -10478,7 +10520,7 @@ function restoreDefaultSystemPrompts(){
 function updateThinkingToggle(){
   const el = document.getElementById("thinkingToggle");
   if(!el) return;
-  el.classList.toggle("on", !!state.general.showThinking);
+  el.classList.toggle("on", thinkingOnForMode(currentModeKey()));
 }
 function hasWouldYouKindly(text){
   return /would\s+you\s+kindly/i.test(String(text||""));
@@ -10535,19 +10577,43 @@ function updateSearchToggle(){
 function updateEffortSelect(){
   const el = document.getElementById("effortSelect");
   if(!el) return;
-  // OFF is stored as empty effort + showThinking false
-  if(!state.general.showThinking){
-    el.value = "off";
-    return;
-  }
-  const v = reasoningEffortForMode(currentModeKey());
-  el.value = (v === "low" || v === "high" || v === "max") ? v : "high";
+  // Per-mode value: explicit user choice for this mode, else the mode default
+  // (chat → off, code → off, plan → low). "off" is the empty-effort state.
+  el.value = reasoningEffortDisplayForMode(currentModeKey());
 }
-function updateLengthBtn(){
+/* Reply-length options are per mode (no Code entry in chat/plan; Code mode is
+   code-only). Defined here so the select is populated from the mode, not CSS. */
+const REPLY_LENGTH_OPTIONS = {
+  general: ["short", "normal", "detailed"],
+  plan:    ["short", "normal", "detailed"],
+  code:    ["code"]
+};
+function replyLengthOptionsForMode(mode){
+  mode = mode || currentModeKey();
+  return REPLY_LENGTH_OPTIONS[mode] || REPLY_LENGTH_OPTIONS.plan;
+}
+function populateLengthSelect(){
   const el = document.getElementById("lengthSelect");
   if(!el) return;
+  const opts = replyLengthOptionsForMode(currentModeKey());
+  // Rebuild when the option set OR the language changes (labels are localized).
+  const sig = curLang() + "::" + opts.join("|");
+  if(el.dataset.modeOptions !== sig){
+    el.innerHTML = "";
+    for(const v of opts){
+      const o = document.createElement("option");
+      o.value = v;
+      o.setAttribute("data-i18n", "reply.length." + v + ".label");
+      o.textContent = t("reply.length." + v + ".label") || v;
+      el.appendChild(o);
+    }
+    el.dataset.modeOptions = sig;
+  }
   const v = replyLengthKey(currentModeKey());
-  if(el.value !== v) el.value = v;
+  el.value = opts.includes(v) ? v : opts[0];
+}
+function updateLengthBtn(){
+  populateLengthSelect();
 }
 function setReplyLength(next){
   next = normalizeReplyLength(next);
@@ -10950,8 +11016,8 @@ function resolveSearchModelId(){
     return hit ? hit.id : "";
   };
   return tryId(state.general.searchModel)
-    || tryId("openai::deepseek-v4-flash")
-    || tryId("deepseek-v4-flash")
+    || tryId("openai::deepseek-flash")
+    || tryId("deepseek-flash")
     || tryId(state.general.titleModel)
     || (typeof resolveTitleModelId === "function" ? resolveTitleModelId() : "")
     || (all[0] && all[0].id)
@@ -11894,12 +11960,12 @@ function init(){
     const g = state.chats.find(x => normalizeChatMode(x.mode)==="general");
     if(g) state.activeGeneralChatId = g.id;
   }
-  // Start in Plan mode unless the active chat is already code/general
+  // Follow the active chat's mode; with no chat at all, first launch opens in Chat
   {
     const ac = currentChat();
     if(ac && ac.mode === "code") appMode = "code";
-    else if(ac && ac.mode === "general") appMode = "general";
-    else appMode = "plan";
+    else if(ac && ac.mode === "plan") appMode = "plan";
+    else appMode = "general";
   }
   applyModeUI();
   renderChatList(); renderMessages(); updateTopBar();
@@ -12282,7 +12348,7 @@ async function handoffPlanToCode(){
     const pin = liveChat && liveChat.cachePin;
     if(v === "off"){
       state.general.showThinking = false;
-      setReasoningEffortForMode("", currentModeKey());
+      setReasoningEffortForMode("off", currentModeKey());
     }else{
       state.general.showThinking = true;
       setReasoningEffortForMode(v, currentModeKey());
