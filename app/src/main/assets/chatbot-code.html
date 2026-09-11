@@ -338,6 +338,14 @@ html[data-theme="dark"] .run-frame{background:#111}
 .msg .attachments .att{background:var(--bg-3);border-radius:6px;padding:4px 8px;font-size:12px;display:flex;align-items:center;gap:4px}
 .msg .attachments img{max-width:160px;max-height:160px;border-radius:6px;display:block}
 .msg .meta{font-size:11px;color:var(--fg-2);margin-top:6px}
+/* Output-cap banner — same dashed warning look as .mermaid-warn, no new design system */
+.msg-warn.truncate-warn{position:relative;margin-top:8px;padding:8px 30px 8px 12px;background:var(--bg-2);border:1px solid var(--danger);border-radius:8px;font-size:12px;line-height:1.55;color:var(--fg-2)}
+.truncate-warn .ttl{color:var(--danger);font-weight:600;margin-bottom:3px}
+.truncate-warn .bd{color:var(--fg-2)}
+.truncate-warn .sug{margin-top:6px;color:var(--fg-2)}
+.truncate-warn .sug-item{margin-top:2px}
+.truncate-warn .x{position:absolute;top:6px;right:6px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;font-size:14px;line-height:1;color:var(--fg-2);background:transparent;opacity:.65;transition:opacity .15s,background .15s,color .15s}
+.truncate-warn .x:hover{opacity:1;background:var(--danger);color:#fff}
 .cost-triple{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
 .cost-triple input{min-width:0;width:100%}
 .cursor-blink::after{content:"▊";color:var(--accent);animation:blink 1s infinite}
@@ -2057,7 +2065,13 @@ const I18N = {
     "msg.error.mixedContent":"This page is served over HTTPS but the Base URL is plain HTTP, so the browser blocked the request (mixed content). Use an HTTPS endpoint, or open this page over HTTP to reach a local model.",
     "msg.error.timeoutHint":"The request timed out. A local model may still be loading into memory (try again), or the server may be stuck. You can also raise the timeout.",
     "msg.error.visionMaybe":"This looks like it may be because the model/server doesn't support image input. Try a vision-capable model, or remove the image.",
-    "msg.truncated":"Output was cut off (reached the max output tokens limit).",
+    "msg.truncated":"Output hit the token limit",
+    "msg.truncated.title":"Output hit the token limit",
+    "msg.truncated.body":"The reply was cut off because this turn reached the max output length (non-thinking default is 8K unless you raise it). IN/cache/OUT may be missing on this path.",
+    "msg.truncated.tip1":"Split the job (chapters / one piece per message), or tell the model to stay shorter",
+    "msg.truncated.tip2":"Turn thinking on (64K default output)",
+    "msg.truncated.tip3":"In Code mode, switch length to {0} (64K cap)",
+    "msg.truncated.dismiss":"Dismiss",
     "usage.meta":"{0}",
     "usage.cacheZero":"cache 0",
     "cache.pin.locked":"Thinking/effort is locked on this chat so prefix cache stays valid. New chat or ✂ to change it.",
@@ -2519,7 +2533,13 @@ const I18N = {
     "msg.error.mixedContent":"当前页面是 HTTPS，而 Base URL 是普通 HTTP，被浏览器按“混合内容”拦截。请改用 HTTPS 端点，或以 HTTP 方式打开本页来访问本地模型。",
     "msg.error.timeoutHint":"请求超时。本地模型可能仍在加载进显存（可重试），或服务端卡住了；也可以调大超时时间。",
     "msg.error.visionMaybe":"这可能是因为该模型/服务不支持图片输入。请换用支持视觉的模型，或移除图片。",
-    "msg.truncated":"输出被截断（达到最大输出 token 上限）。",
+    "msg.truncated":"输出达到 token 上限",
+    "msg.truncated.title":"输出达到 token 上限",
+    "msg.truncated.body":"本次回复被截断：这一轮达到了最大输出长度（非思考模式默认 8K，除非你手动调高）。这条路径上 IN/cache/OUT 可能缺失。",
+    "msg.truncated.tip1":"把任务拆开（按章节 / 一条消息只做一件事），或直接要求模型写短一点",
+    "msg.truncated.tip2":"打开思考模式（默认输出 64K）",
+    "msg.truncated.tip3":"在代码模式下，把长度切到「{0}」（64K 上限）",
+    "msg.truncated.dismiss":"关闭",
     "usage.meta":"{0}",
     "usage.cacheZero":"cache 0",
     "cache.pin.locked":"本对话已锁定思考档位以保住前缀缓存。开新对话或按 ✂ 后才会改档。",
@@ -6477,6 +6497,56 @@ const MSG_ICON = {
   regen: '<svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>',
   edit: '<svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>'
 };
+/* Dismissible banner shown on an assistant bubble whose turn hit the output cap.
+   Plain text only — deliberately no button that changes mode or re-sends, since
+   raising the cap is the user's call. The "Heavy apps" line is Code-mode only so
+   general/plan never point at a length menu they do not have. */
+function buildTruncateWarn(m){
+  const box = document.createElement("div");
+  box.className = "msg-warn truncate-warn";
+  box.setAttribute("role","status");
+
+  const ttl = document.createElement("div");
+  ttl.className = "ttl";
+  ttl.textContent = "⚠️ " + t("msg.truncated.title");
+  box.appendChild(ttl);
+
+  const bd = document.createElement("div");
+  bd.className = "bd";
+  bd.textContent = t("msg.truncated.body");
+  box.appendChild(bd);
+
+  const tips = [t("msg.truncated.tip1"), t("msg.truncated.tip2")];
+  const chatForMode = (typeof currentChat === "function") ? currentChat() : null;
+  const mode = (chatForMode && chatForMode.mode) ? normalizeChatMode(chatForMode.mode) : currentModeKey();
+  if(mode === "code") tips.push(t("msg.truncated.tip3", t("reply.length.heavy.label")));
+
+  const ul = document.createElement("div");
+  ul.className = "sug";
+  for(const tip of tips){
+    const li = document.createElement("div");
+    li.className = "sug-item";
+    li.textContent = "• " + tip;
+    ul.appendChild(li);
+  }
+  box.appendChild(ul);
+
+  const x = document.createElement("button");
+  x.type = "button";
+  x.className = "x";
+  x.textContent = "×";
+  x.title = t("msg.truncated.dismiss");
+  x.setAttribute("aria-label", t("msg.truncated.dismiss"));
+  x.addEventListener("click", (e)=>{
+    // Stop the tap reaching the bubble (long-press regenerate lives there).
+    e.stopPropagation();
+    m.truncatedDismissed = true;
+    box.remove();
+    try{ if(typeof saveState === "function") saveState(); }catch(err){}
+  });
+  box.appendChild(x);
+  return box;
+}
 function renderMessageEl(m, idx){
   // Context divider — visual-only marker, not sent to the model
   if(m.role === "divider"){
@@ -6519,6 +6589,7 @@ function renderMessageEl(m, idx){
       <div class="role">${escapeHtml(roleLabel)}${m.time?`<span class="msg-time" title="${escapeHtml(fmtMsgTimeFull(m.time))}">${escapeHtml(fmtMsgTime(m.time))}</span>`:""}</div>
       <div class="thinking-slot"></div>
       ${html}
+      <div class="truncate-slot"></div>
       <div class="attachments"></div>
       ${(m.usage||m.meta)?`<div class="meta">${escapeHtml(m.usage?usageMetaFor(currentChat(), m, idx):m.meta)}</div>`:""}
       <div class="msg-actions"></div>
@@ -6550,6 +6621,17 @@ function renderMessageEl(m, idx){
     }else if(!m.thought && !m.reasoning){
       // 等待首个 token：显示三点跳动占位
       contentEl.innerHTML = `<span class="typing-dots" aria-label="${escapeHtml(t("waiting.aria"))}"><span></span><span></span><span></span></span>`;
+    }
+  }
+  // Output-cap banner. Driven by m.truncated (set by the provider stop signal and
+  // persisted), NOT by a missing usage object — usage is commonly absent on exactly
+  // this path. Legacy bubbles that still carry the old inline "> ⚠️ …" line are
+  // migrated here so the bubble never shows that line and this banner together.
+  if(m.role === "assistant"){
+    migrateLegacyTruncatedText(m);
+    if(m.truncated && !m.truncatedDismissed){
+      const slot = div.querySelector(".truncate-slot");
+      if(slot) slot.appendChild(buildTruncateWarn(m));
     }
   }
   // attachments
@@ -7180,6 +7262,8 @@ async function streamResponse(chat, aiMsg, modelId){
     const idx = chat.messages ? chat.messages.indexOf(aiMsg) : -1;
     aiMsg.meta = usageMetaFor(chat, aiMsg, idx >= 0 ? idx : undefined);
   };
+  // Provider stop-signal hook: sets m.truncated so the banner survives refresh.
+  const onTruncated = ()=>{ markOutputTruncated(chat, aiMsg); };
   // 解析器发现"孤儿 </think>"时回调：把已经当正文流出去的内容改判为思考。
   const onOrphanThink = ()=>{
     if(!aiMsg.content) return;
@@ -7200,8 +7284,8 @@ async function streamResponse(chat, aiMsg, modelId){
   if(provider==="ollama"){
     const useNative = await pickLocalProtocol(cfg);
     runOnce = useNative
-      ? (signal)=>callOllamaNative({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink})
-      : (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider:"ollama"});
+      ? (signal)=>callOllamaNative({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onTruncated})
+      : (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider:"ollama", onTruncated});
   }else if(isOpenAICompatProvider(provider)){
     // DeepSeek native browse: when this turn is NOT web-search mode (Tavily), not a
     // code-harness edit turn, and has no image attachments, stream it through the
@@ -7211,14 +7295,14 @@ async function streamResponse(chat, aiMsg, modelId){
       !state.general.webSearch &&
       !(typeof harnessOnForChat === "function" && harnessOnForChat(chat));
     if(dsNative && typeof callDeepSeekResponses === "function"){
-      runOnce = (signal)=>callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage});
+      runOnce = (signal)=>callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated});
     }else{
-      runOnce = (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider});
+      runOnce = (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider, onTruncated});
     }
   }else if(provider==="claude"){
-    runOnce = (signal)=>callClaude({cfg, model, chat, signal, onContent, onReasoning});
+    runOnce = (signal)=>callClaude({cfg, model, chat, signal, onContent, onReasoning, onTruncated});
   }else if(provider==="gemini"){
-    runOnce = (signal)=>callGemini({cfg, model, chat, signal, onContent, onReasoning});
+    runOnce = (signal)=>callGemini({cfg, model, chat, signal, onContent, onReasoning, onTruncated});
   }else{
     runOnce = async ()=>{};
   }
@@ -7238,6 +7322,8 @@ async function streamResponse(chat, aiMsg, modelId){
     // Reset accumulation + indicators for this attempt.
     aiMsg.content = ""; aiMsg.reasoning = ""; aiMsg.thought = false; aiMsg.reasoningMs = 0;
     aiMsg.error = false;
+    // A retry re-asks the model, so last attempt's cut-off verdict is void.
+    aiMsg.truncated = false;
     firstChunkSeen = false; firstChunkAt = 0; inReasoning = false;
     if(attempt>1){
       resetAssistantBubble();
@@ -7334,6 +7420,12 @@ async function streamResponse(chat, aiMsg, modelId){
           else bodyEl.appendChild(metaEl);
         }
         if(metaEl) metaEl.textContent = aiMsg.meta;
+      }
+      // Output-cap banner on the live turn. The DOM patch above never rebuilds the
+      // bubble, so insert it here rather than waiting for a full renderMessages().
+      const slot = msgEl.querySelector(".truncate-slot");
+      if(slot && !slot.childElementCount && aiMsg.truncated && !aiMsg.truncatedDismissed){
+        slot.appendChild(buildTruncateWarn(aiMsg));
       }
     }
   }
@@ -9605,7 +9697,7 @@ function appendLiveStampToLatestUser(messages, stamp){
    response; a defensive re-request loop only fires for a client `function_call` that
    needs a fed-back output (rare, capped). Errors surface visibly and are logged once
    with no API key — never a silent fallback to Tavily. */
-async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage}){
+async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated}){
   const mkBase = ()=>{
     const b = (typeof normalizeBase === "function" ? normalizeBase(cfg.base, "openai") : cfg.base || "").replace(/\/chat\/completions$/, "").replace(/\/+$/, "");
     return b;
@@ -9776,10 +9868,11 @@ async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onRea
   }
   // Emitted after the loop so a multi-round turn warns once, matching the Chat
   // Completions/Claude/Gemini paths that already surface finish_reason === length.
-  if(incompleteReason === "max_output_tokens") onContent("\n\n> ⚠️ " + t("msg.truncated"));
+  // Flag only — the banner is rendered by renderMessageEl from m.truncated.
+  if(incompleteReason === "max_output_tokens"){ if(typeof onTruncated === "function") onTruncated(); }
   else if(incompleteReason === "content_filter") onContent("\n\n> ⚠️ " + t("msg.blocked"));
 }
-async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider}){
+async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider, onTruncated}){
   const url = normalizeBase(cfg.base, provider) + "/chat/completions";
   const onKimi = provider === "kimi" || isMoonshotEndpoint(cfg.base) || /kimi|moonshot/i.test(model||"");
   const onDeepSeek = isDeepSeekEndpoint(cfg.base);
@@ -10100,7 +10193,9 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
       }
     }
   }
-  if(finish === "length") onContent("\n\n> ⚠️ "+t("msg.truncated"));
+  // Chat Completions authoritative stop signal. Flag only — the banner is
+  // rendered by renderMessageEl from m.truncated (survives reload).
+  if(finish === "length"){ if(typeof onTruncated === "function") onTruncated(); }
   else if(finish === "content_filter") onContent("\n\n> ⚠️ "+t("msg.blocked"));
 }
 function assistantRequestContent(m){
@@ -10221,7 +10316,7 @@ async function pickLocalProtocol(cfg){
 }
 
 /* -------- Ollama 原生端点（图片/思考支持更好） -------- */
-async function callOllamaNative({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink}){
+async function callOllamaNative({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onTruncated}){
   let base = cfg.base.replace(/\/+$/,"").replace(/\/v\d+$/,""); // 去掉 /v1
   const url = base + "/api/chat";
   const messages = [];
@@ -10307,11 +10402,11 @@ async function callOllamaNative({cfg, model, chat, signal, onContent, onReasonin
   if(buf.trim()) handleLine(buf.replace(/\r$/,"")); // flush 末段（无换行结尾）
   parser.flush();
   if(streamErr) throw streamErr;
-  if(doneReason === "length") onContent("\n\n> ⚠️ "+t("msg.truncated"));
+  if(doneReason === "length"){ if(typeof onTruncated === "function") onTruncated(); }
 }
 
 /* -------- Anthropic Claude -------- */
-async function callClaude({cfg, model, chat, signal, onContent, onReasoning}){
+async function callClaude({cfg, model, chat, signal, onContent, onReasoning, onTruncated}){
   const url = cfg.base.replace(/\/+$/,"") + "/messages";
   const messages = [];
   const msgs = lastN(chat.messages, chat);
@@ -10370,11 +10465,11 @@ async function callClaude({cfg, model, chat, signal, onContent, onReasoning}){
     }
   });
   if(streamErr) throw streamErr;
-  if(stopReason === "max_tokens") onContent("\n\n> ⚠️ "+t("msg.truncated"));
+  if(stopReason === "max_tokens"){ if(typeof onTruncated === "function") onTruncated(); }
 }
 
 /* -------- Google Gemini -------- */
-async function callGemini({cfg, model, chat, signal, onContent, onReasoning}){
+async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onTruncated}){
   const url = `${cfg.base.replace(/\/+$/,"")}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cfg.key)}`;
   const contents = [];
   const msgs = lastN(chat.messages, chat);
@@ -10438,7 +10533,7 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning}){
     }
   });
   if(streamErr) throw streamErr;
-  if(finish === "MAX_TOKENS") onContent("\n\n> ⚠️ "+t("msg.truncated"));
+  if(finish === "MAX_TOKENS"){ if(typeof onTruncated === "function") onTruncated(); }
   else if(finish === "SAFETY" || finish === "RECITATION") onContent("\n\n> ⚠️ "+t("msg.blocked")+" ("+finish+")");
 }
 
@@ -10533,6 +10628,48 @@ function outputTokenCap(chat){
   if(mode !== "code") return null;
   const key = normalizeCodeReplyLength(lastReplyLengthForMode("code"));
   return CODE_MAX_OUTPUT_TOKENS[key] || CODE_MAX_OUTPUT_TOKENS.light;
+}
+
+/* ------------------------- Output-cap warning -------------------------
+   The authoritative detector is the provider's own stop signal, never the
+   presence/absence of a usage object (usage is often missing on exactly the
+   truncated path — DeepSeek Responses once dropped it and that is why the
+   IN/cache/OUT line used to vanish). Every streaming path calls
+   onTruncated() when it sees its "ran out of output" reason:
+     Chat Completions  finish_reason === "length"
+     Responses         response.incomplete → incomplete_details.reason
+                       === "max_output_tokens"
+     Ollama native     done_reason === "length"
+     Claude            stop_reason === "max_tokens"
+     Gemini            finishReason === "MAX_TOKENS"
+   The flag lives on the message object, so it survives saveState()/reload and
+   the banner re-renders instead of depending on stream-time DOM. */
+function markOutputTruncated(chat, msg){
+  if(!msg || typeof msg !== "object") return;
+  if(msg.truncated && !msg.truncatedDismissed) return; // already flagged → no re-save churn
+  msg.truncated = true;
+  try{ if(typeof saveState === "function") saveState(); }catch(e){}
+}
+/* Legacy bubbles were written with the old inline "> ⚠️ <truncated>" one-liner.
+   Strip that suffix and flip the flag, so an old chat shows the banner exactly
+   once instead of the old line AND the new banner side by side.
+   NOTE: this must match the OLD literal text that is already sitting in saved
+   chats — it must NOT be the current t("msg.truncated"), which was reworded to
+   the banner title. Both the old EN and old ZH strings are accepted. */
+const LEGACY_TRUNCATED_TEXTS = [
+  "Output was cut off (reached the max output tokens limit).",
+  "输出被截断（达到最大输出 token 上限）。"
+];
+function migrateLegacyTruncatedText(m){
+  if(!m || m.role !== "assistant" || m.truncated) return;
+  if(typeof m.content !== "string" || m.content.indexOf("⚠️") < 0) return;
+  const parts = m.content.split(/(?:^|\n)\s*>\s*⚠️\s*/);
+  if(parts.length < 2) return;
+  const lead = parts[0];
+  const tail = parts.slice(1).join(" > ⚠️ ").trim();
+  if(LEGACY_TRUNCATED_TEXTS.indexOf(tail) < 0) return; // some other ⚠️ warning — leave it
+  m.content = lead.replace(/\s+$/,"");
+  m.truncated = true;
 }
 
 /* Attachments (images/files) are expensive "memory" — resending them on every
