@@ -69,6 +69,33 @@ class HtmlShellBridge(private val context: Context) {
     }
 
     /**
+     * JS API: window.HtmlShell.saveFileToDownloads(name, base64, mime) -> String
+     * Writes to the SYSTEM Downloads root (Download/), NOT Download/OmniConduit/.
+     * Used by the chat-photo long-press save so the file lands where a normal
+     * browser download would. Returns {"ok":true,"path":...,"publicPath":...}.
+     */
+    @JavascriptInterface
+    fun saveFileToDownloads(name: String?, base64: String?, mime: String?): String {
+        return try {
+            if (name.isNullOrBlank()) return fail("empty filename")
+            if (base64.isNullOrBlank()) return fail("empty content")
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            val mimeType = mime?.takeIf { it.isNotBlank() } ?: HtmlShellSaver.guessMime(name)
+            val result = HtmlShellSaver.saveToSystemDownloads(context, bytes, name, mimeType)
+            Log.i(TAG, "saved to system Downloads: ${result.publicPath} (${bytes.size} bytes)")
+            JSONObject()
+                .put("ok", true)
+                .put("path", result.privateFile.absolutePath)
+                .put("folder", "")
+                .put("publicPath", result.publicPath ?: result.privateFile.absolutePath)
+                .toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "saveFileToDownloads failed", e)
+            fail(e.message ?: "unknown error")
+        }
+    }
+
+    /**
      * JS API: window.HtmlShell.listFiles() -> String (JSON array)
      * Every file under Download/OmniConduit (root + one-level folders); NO basename
      * dedupe. Each entry: {name, folder, mime, size, mtime} (folder "" = legacy rows

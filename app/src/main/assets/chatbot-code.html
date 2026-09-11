@@ -478,6 +478,36 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
   .composer.glitter-press::after{ animation:none; background:#c26a12; }
   .composer.glitter-press.glitter-debug::after{ animation:none; background:#1d8f85; }
 }
+/* Chat photo thumbnails: 550ms long-press to save. Same amber palette, same
+   glitter-spin keyframes as the Plan→Code composer hold — do not fork.
+   Wrapped in a span because ::after never renders on a replaced <img>. */
+.att-thumb{position:relative;display:inline-block;border-radius:6px;line-height:0}
+.att-thumb.glow-press{ box-shadow:none; }
+.att-thumb.glow-press::after{
+  content:"";
+  position:absolute;
+  inset:-2px;
+  border-radius:inherit;
+  pointer-events:none;
+  z-index:2;
+  padding:2px;
+  background:conic-gradient(
+    from var(--glitter-angle),
+    transparent 0 68%,
+    #f0a24f 76%,
+    #fff6e8 82%,
+    #c26a12 88%,
+    transparent 94% 100%
+  );
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  animation:glitter-spin .9s linear infinite;
+}
+@media (prefers-reduced-motion:reduce){
+  .att-thumb.glow-press::after{ animation:none; background:#c26a12; }
+}
 .attach-strip{display:flex;flex-wrap:wrap;gap:6px;padding:4px}
 .attach-strip:empty{display:none}
 .attach-chip{background:var(--bg-3);border-radius:8px;padding:4px 8px;font-size:12px;display:flex;align-items:center;gap:6px;max-width:200px}
@@ -1783,6 +1813,8 @@ const I18N = {
     "composer.input.placeholder.general":"Chat mode - ask anything. Attach files or turn on 🔍 for Tavily search.",
     "effort.off":"off",
     "attach.image.title":"Take photo",
+    "image.save.failed":"Could not save the photo.",
+    "image.save.hint":"Hold a photo to save it to Downloads.",
     "attach.camera.title":"Take photo",
     "attach.file.title":"Upload file (PDF/Word/TXT/code)",
     "search.toggle.title":"Web search · ON = Tavily / OFF = vendor native",
@@ -2241,6 +2273,8 @@ const I18N = {
     "composer.input.placeholder.general":"对话模式 - 随便问。可附件，开 🔍 使用 Tavily 搜索。",
     "effort.off":"关",
     "attach.image.title":"拍照",
+    "image.save.failed":"无法保存照片。",
+    "image.save.hint":"长按照片可保存到「下载」。",
     "attach.camera.title":"拍照",
     "attach.file.title":"上传文件 (PDF/Word/TXT/代码)",
     "search.toggle.title":"联网搜索 · 开 = Tavily / 关 = 厂商原生",
@@ -3692,6 +3726,10 @@ function sanitizeFilename(name, ext){
 }
 const HS_FOLDER_DRAFTS = "Drafts";
 const HS_FOLDER_MEDIA = "media";
+/* Sentinel: save to the SYSTEM Downloads root (Download/), NOT Download/OmniConduit/.
+   The native bridge maps this to the top-level Downloads collection; for the web
+   <a download> path it is simply ignored (a download already lands in Downloads). */
+const HS_FOLDER_DOWNLOADS = "\u0000downloads";
 const HS_RESERVED_FOLDERS = new Set([String(HS_FOLDER_DRAFTS).toLowerCase(), String(HS_FOLDER_MEDIA).toLowerCase()]);
 function parseBridgeResult(r){
   if(r === true || r === "ok") return { ok:true };
@@ -3740,6 +3778,22 @@ function htmlShellCallSave(name, b64, mime, folder){
     raw = b.saveFile(name, b64, mimeType);
   }
   return parseBridgeResult(raw);
+}
+/* Ask the host to write into the top-level system Downloads folder (Download/),
+   bypassing the app store (Download/OmniConduit/...). Used only by the chat-photo
+   long-press save. Falls back to the 3-arg call when the host predates saveFileToDownloads. */
+function htmlShellCallSaveDownloads(name, b64, mime){
+  const b = (window.HtmlShell && typeof HtmlShell.saveFile === "function") ? HtmlShell
+    : (window.Android && typeof Android.saveFile === "function") ? Android
+    : null;
+  if(!b) return null;
+  const mimeType = mime || "application/octet-stream";
+  try{
+    if(typeof b.saveFileToDownloads === "function") return parseBridgeResult(b.saveFileToDownloads(name, b64, mimeType));
+  }catch(e){ console.warn("[download] saveFileToDownloads failed", e); }
+  try{
+    return parseBridgeResult(b.saveFile(name, b64, mimeType, ""));
+  }catch(e){ return null; }
 }
 function dataUrlToBlobLocal(u){
   const m = /^data:([^;]+);base64,(.+)$/i.exec(u||"");
@@ -3801,27 +3855,110 @@ async function downloadChatImage(att){
   if(!att) return;
   const name = sanitizeFilename(att.name || att.fileRef || "photo.jpg", "jpg");
   try{
-    if(att.dataUrl){
-      const blob = dataUrlToBlobLocal(att.dataUrl);
-      if(blob){ await triggerDownload(blob, name); return; }
-    }
-    if(att.fileRef && typeof microAppReadFile === "function"){
-      const r = await Promise.resolve(microAppReadFile(att.fileRef));
-      if(r && r.ok && r.blob){ await triggerDownload(r.blob, name); return; }
-    }
-    if(att.fileRef && window.HtmlShell && typeof HtmlShell.readFile === "function"){
-      const raw = HtmlShell.readFile(att.fileRef);
-      const j = typeof raw === "string" ? JSON.parse(raw) : raw;
-      if(j && j.ok && j.base64){
-        const blob = dataUrlToBlobLocal("data:"+(j.mime||"image/jpeg")+";base64,"+j.base64);
-        if(blob){ await triggerDownload(blob, name); return; }
-      }
-    }
-    if(att.thumbUrl){
-      const blob = dataUrlToBlobLocal(att.thumbUrl);
-      if(blob){ await triggerDownload(blob, name); return; }
-    }
+    const blob = await chatImageBlob(att);
+    if(blob){ await triggerDownload(blob, name); return; }
   }catch(e){ console.warn("[downloadChatImage]", e); }
+}
+/* Read an attachment's bytes as a Blob (shared by the two save paths).
+   dataUrl → microAppReadFile → direct HtmlShell.readFile → thumbUrl. */
+async function chatImageBlob(att){
+  if(!att) return null;
+  if(att.dataUrl){
+    const blob = dataUrlToBlobLocal(att.dataUrl);
+    if(blob) return blob;
+  }
+  if(att.fileRef && typeof microAppReadFile === "function"){
+    const r = await Promise.resolve(microAppReadFile(att.fileRef));
+    if(r && r.ok && r.blob) return r.blob;
+  }
+  if(att.fileRef && window.HtmlShell && typeof HtmlShell.readFile === "function"){
+    const raw = HtmlShell.readFile(att.fileRef);
+    const j = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if(j && j.ok && j.base64){
+      const blob = dataUrlToBlobLocal("data:"+(j.mime||"image/jpeg")+";base64,"+j.base64);
+      if(blob) return blob;
+    }
+  }
+  if(att.thumbUrl){
+    const blob = dataUrlToBlobLocal(att.thumbUrl);
+    if(blob) return blob;
+  }
+  return null;
+}
+/* Long-press on a chat photo thumbnail saves it to the SYSTEM Downloads folder
+   (not the app's Download/OmniConduit store). Same name when sane, else
+   omniconduit-<timestamp>.<ext>. */
+async function saveChatImageToDownloads(att){
+  if(!att) return;
+  try{
+    const ext = (String(att.mime||"").split("/")[1] || "").replace(/[^a-z0-9]/gi,"") || "jpg";
+    const raw = String(att.name || att.fileRef || "").trim();
+    // "sane" = has a basename and a real extension already
+    const sane = raw && /\.[a-z0-9]{2,5}$/i.test(raw) && !/[\\/]/.test(raw);
+    const name = sane ? sanitizeFilename(raw, ext) : sanitizeFilename("omniconduit-" + Date.now() + "." + ext, ext);
+    const blob = await chatImageBlob(att);
+    if(!blob){ flashStatus(t("image.save.failed"), 2400); return; }
+    await triggerDownload(blob, name, HS_FOLDER_DOWNLOADS);
+  }catch(e){
+    console.warn("[saveChatImageToDownloads]", e);
+    if(typeof flashStatus === "function") flashStatus(t("image.save.failed"), 2400);
+  }
+}
+/* 550ms press-and-hold with ~10px slop. Fires once while the finger is still
+   down; releasing afterwards must not fire again. opts: onStart/onCancel/onFire. */
+function bindLongPress(el, opts){
+  const HOLD_MS = 550, SLOP_PX = 10;
+  let timer = null, fired = false, sx = 0, sy = 0, active = false;
+  const clear = ()=>{
+    if(timer){ clearTimeout(timer); timer = null; }
+    active = false;
+    if(el.classList) el.classList.remove("glow-press");
+  };
+  const cancel = ()=>{
+    if(!active) return;
+    const wasFired = fired;
+    clear();
+    if(!wasFired && opts.onCancel) opts.onCancel();
+  };
+  const start = (e)=>{
+    if(e.button != null && e.button !== 0) return;      // left button / touch only
+    if(e.isPrimary === false) return;                    // ignore extra touch points
+    if(active) return;                                   // pointer+touch both fire: arm once
+    fired = false; active = true;
+    sx = e.clientX; sy = e.clientY;
+    if(el.classList) el.classList.add("glow-press");
+    if(opts.onStart) opts.onStart();
+    if(timer) clearTimeout(timer);
+    timer = setTimeout(()=>{
+      timer = null;
+      if(!active) return;
+      fired = true;
+      clear();                                           // border off as it fires
+      if(opts.onFire) opts.onFire();
+    }, HOLD_MS);
+  };
+  const move = (e)=>{
+    if(!active || fired) return;
+    if(Math.abs(e.clientX - sx) > SLOP_PX || Math.abs(e.clientY - sy) > SLOP_PX) cancel();
+  };
+  el.addEventListener("pointerdown", start);
+  el.addEventListener("pointerup", cancel);
+  el.addEventListener("pointercancel", cancel);
+  el.addEventListener("pointerleave", cancel);
+  el.addEventListener("pointermove", move);
+  // Touch fallbacks (some WebViews deliver touch without pointer events)
+  el.addEventListener("touchstart", (e)=>{ if(e.touches && e.touches.length > 1){ cancel(); return; } start(e.touches ? e.touches[0] : e); }, {passive:true});
+  el.addEventListener("touchend", cancel);
+  el.addEventListener("touchcancel", cancel);
+  el.addEventListener("touchmove", (e)=>{ const t = e.touches && e.touches[0]; if(t) move(t); }, {passive:true});
+  // Suppress the native image long-press menu/save while we own the gesture.
+  el.addEventListener("contextmenu", (e)=> e.preventDefault());
+  el.addEventListener("dragstart", (e)=> e.preventDefault());
+  // A completed long-press must not be followed by a click.
+  el.addEventListener("click", (e)=>{
+    if(fired){ e.preventDefault(); e.stopImmediatePropagation(); fired = false; }
+  }, true);
+  return cancel;
 }
 /* Rehydrate a saved photo's full bytes for the model. Mirror of downloadChatImage's
    read path: microAppReadFile first, then direct HtmlShell/Android.readFile. Keeps
@@ -3865,11 +4002,15 @@ function ensureImagesDataUrl(attachments){
 async function triggerDownload(blob, filename, folder){
   const name = sanitizeFilename(filename || "download.bin");
   const dest = folder || HS_FOLDER_DRAFTS;
-  // 1) Native HtmlShell / Android bridge — asks host to write Download/OmniConduit/<folder>/
+  const toSystemDownloads = (dest === HS_FOLDER_DOWNLOADS);
+  // 1) Native HtmlShell / Android bridge — Download/OmniConduit/<folder>/, except the
+  //    downloads sentinel, which asks the host for the top-level Download/ root.
   try{
     const b64 = await blobToBase64(blob);
-    const r = htmlShellCallSave(name, b64, blob.type || "application/octet-stream", dest);
-    if(r && r.ok) return { ok:true, via:"bridge", path: r.path, folder: dest, publicPath: r.publicPath };
+    const r = toSystemDownloads
+      ? htmlShellCallSaveDownloads(name, b64, blob.type || "application/octet-stream")
+      : htmlShellCallSave(name, b64, blob.type || "application/octet-stream", dest);
+    if(r && r.ok) return { ok:true, via:"bridge", path: r.path, folder: toSystemDownloads ? "" : dest, publicPath: r.publicPath };
   }catch(e){ console.warn("[download] bridge failed", e); }
 
   // 2) Web Share with file (some Android Chrome / WebViews)
@@ -6379,14 +6520,18 @@ function renderMessageEl(m, idx){
   const attEl = div.querySelector(".attachments");
   for(const a of (m.attachments||[])){
     if(a.kind==="image"){
+      // Tap no longer downloads. Hold 550ms to save to system Downloads.
+      const wrap = document.createElement("span");
+      wrap.className = "att-thumb";
       const img = document.createElement("img");
       img.src = a.dataUrl || a.thumbUrl || "";
-      img.title = (a.name || "image") + " — tap to save";
+      img.title = (a.name || "image") + " — hold to save";
       img.alt = a.name || "image";
-      img.style.cursor = "pointer";
+      img.draggable = false;
       if(!img.src){ img.alt = (a.name||"image") + " (saved)"; }
-      img.addEventListener("click", (e)=>{ e.stopPropagation(); downloadChatImage(a); });
-      attEl.appendChild(img);
+      bindLongPress(wrap, { onFire: ()=>{ saveChatImageToDownloads(a); } });
+      wrap.appendChild(img);
+      attEl.appendChild(wrap);
     }else{
       const c = document.createElement("div"); c.className="att";
       c.textContent = "📎 "+(a.name||"file")+ (a.text?` (${a.text.length} chars)`:"");

@@ -76,6 +76,53 @@ object HtmlShellSaver {
         }
     }
 
+    /**
+     * Write bytes into the SYSTEM Downloads root (Download/), NOT Download/OmniConduit/.
+     * Used for user-facing downloads (e.g. long-press a chat photo) so the file shows up
+     * exactly where a normal browser download lands. No subfolder is created.
+     * On API 29+ MediaStore.Downloads needs no permission (scoped storage, app-owned row).
+     */
+    fun saveToSystemDownloads(context: Context, bytes: ByteArray, name: String, mime: String): Result {
+        val safeName = sanitizeName(name)
+        val mimeType = mime.ifBlank { guessMime(safeName) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relPath = Environment.DIRECTORY_DOWNLOADS + "/"
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType.ifEmpty { "application/octet-stream" })
+                put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val existing = findRow(resolver, relPath, safeName)
+            val uri = if (existing != null) {
+                resolver.update(existing, values, null, null)
+                existing
+            } else {
+                resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw java.io.IOException("MediaStore insert failed")
+            }
+            try {
+                resolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                    ?: throw java.io.IOException("MediaStore open failed")
+            } finally {
+                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+            }
+            val publicPath = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                safeName
+            ).absolutePath
+            return Result(File(publicPath), publicPath, "")
+        }
+        // Pre-Q: public Downloads dir, no MediaStore.
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val out = File(dir, safeName)
+        out.parentFile?.mkdirs()
+        out.writeBytes(bytes)
+        return Result(out, out.absolutePath, "")
+    }
+
     /** List files: folder == null -> everything under Download/OmniConduit (folder "" for
      *  legacy rows without a subfolder); folder != null -> only that exact folder. */
     fun list(context: Context, folder: String?): List<StoredFile> {
