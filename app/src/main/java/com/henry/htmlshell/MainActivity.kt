@@ -31,7 +31,6 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
-import com.henry.htmlshell.ASSET_HOST
 import com.henry.htmlshell.databinding.ActivityMainBinding
 import com.henry.htmlshell.isAllowedHttps
 import com.henry.htmlshell.isAssetUrl
@@ -107,10 +106,17 @@ class MainActivity : ComponentActivity() {
         setupWebView()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (binding.webView.canGoBack()) {
-                    binding.webView.goBack()
-                } else {
-                    finish()
+                // Let the page consume back first (e.g. the chat-photo lightbox).
+                // The hook is async, so the decision has to happen in its callback.
+                binding.webView.evaluateJavascript(
+                    "(window.onImageLightboxBack && window.onImageLightboxBack()) === true"
+                ) { result ->
+                    if (result == "true") return@evaluateJavascript
+                    if (binding.webView.canGoBack()) {
+                        binding.webView.goBack()
+                    } else {
+                        finish()
+                    }
                 }
             }
         })
