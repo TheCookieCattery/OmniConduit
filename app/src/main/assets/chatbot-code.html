@@ -13783,6 +13783,79 @@ async function handoffPlanToCode(){
   }
 
   const ta = document.getElementById("input");
+  /* ------------------------------------------------------------------
+     IME-safe composer chrome (General / Plan / Code — one shared node).
+
+     Why this exists: .composer-wrap is the padded shell around the single
+     #input textarea reused by all three modes. Its padding (left/right
+     gutters) and the strip between the box and the IME are non-focusable
+     chrome. Tapping there moves focus off #input; the WebView then hides the
+     IME because of the activity's adjustResize soft-input mode. Nothing in
+     this file calls blur()/hideSoftInput — the blur is the browser's default
+     focus behaviour, and that default is what we suppress here.
+
+     Scope: bound on .composer-wrap ONLY (never document, never .messages), so
+     tapping the empty transcript still dismisses the keyboard as before.
+     The native suggestion/candidate bar lives outside the WebView and cannot
+     be intercepted from JS; see the note in the handoff.
+     ------------------------------------------------------------------ */
+  function guardComposerChrome(){
+    const wrap = document.querySelector(".composer-wrap");
+    if(!wrap || wrap.dataset.imeGuard === "1") return;
+    wrap.dataset.imeGuard = "1";
+
+    // True while a gesture that started on the wrap's chrome is in flight.
+    let chromeGesture = false;
+    // Re-entrancy latch: refocusing must never re-trigger our own focusout.
+    let refocusing = false;
+
+    const isControl = (t)=> !!(t && t.closest &&
+      t.closest('textarea, input, select, label, button, a, [contenteditable], [role="button"]'));
+
+    // Suppress the default focus-shift ONLY when the caret was already in the
+    // composer and the tap landed on chrome. When #input is not focused this
+    // returns immediately, so gutter taps never force the keyboard open.
+    const onChromePointer = (e)=>{
+      if(isControl(e.target)) return;              // real controls keep native behaviour
+      if(document.activeElement !== ta) return;    // idle composer → do nothing
+      chromeGesture = true;
+      e.preventDefault();
+      e.stopPropagation();
+      ta.focus({ preventScroll:true });
+    };
+
+    // WebView synthesizes mouse events after touch, so bind all three or it flakes.
+    wrap.addEventListener("touchstart", onChromePointer, { passive:false });
+    wrap.addEventListener("pointerdown", onChromePointer, { passive:false });
+    wrap.addEventListener("mousedown",   onChromePointer, { passive:false });
+
+    // Last-resort restore: some WebView builds blur #input without a preventable
+    // event. Only refocus when the blur was caused by our own chrome gesture
+    // (or focus was orphaned to null during one), and only on the next frame.
+    ta.addEventListener("focusout", (e)=>{
+      if(refocusing) return;
+      const rt = e.relatedTarget;
+      const orphaned = (rt === null || rt === undefined);
+      if(rt && wrap.contains(rt)) { /* focus moved inside the shell — fine */ }
+      else if(!(chromeGesture && orphaned)) return;
+      refocusing = true;
+      requestAnimationFrame(()=>{
+        try{
+          if(document.activeElement !== ta) ta.focus({ preventScroll:true });
+        }finally{
+          chromeGesture = false;
+          refocusing = false;
+        }
+      });
+    });
+
+    // A gesture that ends without a focus change must not leave the flag set.
+    const clearGesture = ()=>{ chromeGesture = false; };
+    wrap.addEventListener("touchend", clearGesture, { passive:true });
+    wrap.addEventListener("touchcancel", clearGesture, { passive:true });
+    wrap.addEventListener("pointerup", clearGesture, { passive:true });
+  }
+  guardComposerChrome();
   ta.addEventListener("input",()=>autoresize(ta));
   ta.addEventListener("keydown",(e)=>{
     // Mobile-friendly: Enter always inserts a newline. Send via the button,
