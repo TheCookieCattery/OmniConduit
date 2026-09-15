@@ -13804,17 +13804,54 @@ async function handoffPlanToCode(){
     if(!wrap || wrap.dataset.imeGuard === "1") return;
     wrap.dataset.imeGuard = "1";
 
-    // True while a gesture that started on the wrap's chrome is in flight.
+    // The tray directly under the wrap belongs to adjustResize, not to the
+    // document: documentElement keeps the full viewport height while the
+    // visual viewport shrinks to the IME top, so #chatView/.chat-view (the
+    // wrap's parent) still paints those pixels. Taps there hit #chatView,
+    // which is NOT inside .composer-wrap and therefore never reaches a
+    // wrap-bound listener. Binding the identical logic to the parent is what
+    // closes that hole; document is still never bound, so a tap on the
+    // .messages transcript dismisses as before.
+    const guardRoots = [wrap];
+    const parent = wrap.parentElement;
+    if(parent) guardRoots.push(parent);
+    const onRoots = (type, fn, opts)=> guardRoots.forEach((n)=>n.addEventListener(type, fn, opts));
+
+    // True while a gesture that started on chrome is in flight — set at capture
+    // on the way down so the focusout that fires before the bubble phase still
+    // sees it.
     let chromeGesture = false;
+    // The node the last down landed on: the wrap itself, or the parent hit on
+    // chrome (i.e. not a control, and not the .messages transcript).
+    let lastChromeTarget = null;
     // Re-entrancy latch: refocusing must never re-trigger our own focusout.
     let refocusing = false;
 
     const isControl = (t)=> !!(t && t.closest &&
       t.closest('textarea, input, select, label, button, a, [contenteditable], [role="button"]'));
 
+    // #chatView itself for a gutter tap; a real bubble inside it for a tap on
+    // the transcript. Restricting to the direct child keeps "tap transcript
+    // closes the IME" intact — do not widen this to just "outside the wrap".
+    const isChromeHit = (t, node)=> !!t && (node === wrap ? true : t === node);
+
+    const markGesture = (e)=>{
+      if(refocusing) return;                       // our own restore → not a user gesture
+      const node = e.currentTarget;
+      lastChromeTarget = isChromeHit(e.target, node) ? node : null;
+      // Send/long-press runs a timer before it acts; a stale flag would make the
+      // focusout it causes look like a chrome gesture.
+      chromeGesture = false;
+    };
+    // Capture, so the flag is set before any bubble-phase focusout.
+    onRoots("touchstart", markGesture, { capture:true, passive:true });
+    onRoots("pointerdown", markGesture, { capture:true, passive:true });
+    onRoots("mousedown",  markGesture, { capture:true, passive:true });
+
     // Suppress the default focus-shift ONLY when the caret was already in the
     // composer and the tap landed on chrome. When #input is not focused this
     // returns immediately, so gutter taps never force the keyboard open.
+    // order matters: the preventDefault must happen now, not in a rAF.
     const onChromePointer = (e)=>{
       if(isControl(e.target)) return;              // real controls keep native behaviour
       if(document.activeElement !== ta) return;    // idle composer → do nothing
@@ -13825,35 +13862,41 @@ async function handoffPlanToCode(){
     };
 
     // WebView synthesizes mouse events after touch, so bind all three or it flakes.
-    wrap.addEventListener("touchstart", onChromePointer, { passive:false });
-    wrap.addEventListener("pointerdown", onChromePointer, { passive:false });
-    wrap.addEventListener("mousedown",   onChromePointer, { passive:false });
+    onRoots("touchstart", onChromePointer, { passive:false });
+    onRoots("pointerdown", onChromePointer, { passive:false });
+    onRoots("mousedown",   onChromePointer, { passive:false });
 
     // Last-resort restore: some WebView builds blur #input without a preventable
-    // event. Only refocus when the blur was caused by our own chrome gesture
-    // (or focus was orphaned to null during one), and only on the next frame.
+    // event. Only refocus when the blur came from a chrome down (the field was
+    // focused at that moment, so refocusing cannot pop a cold IME), never while
+    // our own restore is in flight, and only once per gesture. One rAF, no loop.
     ta.addEventListener("focusout", (e)=>{
       if(refocusing) return;
+      if(!lastChromeTarget) return;
+      if(document.activeElement === ta) return;    // focus never actually left
       const rt = e.relatedTarget;
-      const orphaned = (rt === null || rt === undefined);
-      if(rt && wrap.contains(rt)) { /* focus moved inside the shell — fine */ }
-      else if(!(chromeGesture && orphaned)) return;
+      if(rt && rt !== ta) return;                  // focus went to a real control
+      // A click-through pair (pointerdown + mousedown) must not schedule twice.
+      if(typeof chromeGesture === "object") return;
+      chromeGesture = { target: lastChromeTarget };
       refocusing = true;
       requestAnimationFrame(()=>{
         try{
           if(document.activeElement !== ta) ta.focus({ preventScroll:true });
         }finally{
           chromeGesture = false;
+          lastChromeTarget = null;
           refocusing = false;
         }
       });
     });
 
     // A gesture that ends without a focus change must not leave the flag set.
-    const clearGesture = ()=>{ chromeGesture = false; };
-    wrap.addEventListener("touchend", clearGesture, { passive:true });
-    wrap.addEventListener("touchcancel", clearGesture, { passive:true });
-    wrap.addEventListener("pointerup", clearGesture, { passive:true });
+    const clearGesture = ()=>{ chromeGesture = false; lastChromeTarget = null; };
+    onRoots("touchend", clearGesture, { passive:true });
+    onRoots("touchcancel", clearGesture, { passive:true });
+    onRoots("pointerup", clearGesture, { passive:true });
+    onRoots("pointercancel", clearGesture, { passive:true });
   }
   guardComposerChrome();
   ta.addEventListener("input",()=>autoresize(ta));
