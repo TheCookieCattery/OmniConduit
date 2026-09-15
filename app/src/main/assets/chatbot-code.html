@@ -1044,8 +1044,10 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <button type="button" class="btn ghost" id="runFavBtn" data-i18n-title="run.fav.title" title="Star / unstar the selected saved app">☆</button>
         </div>
         <div class="run-row">
-          <button type="button" class="btn ghost" id="runDeleteBtn" data-i18n-title="run.delete.title" title="Delete current saved microapp">🗑 <span data-i18n="run.delete.btn">Delete current saved microapp</span></button>
-          <button type="button" class="btn ghost" id="runExportBtn">⬇ Export .html</button>
+          <button type="button" class="btn ghost" id="runDeleteBtn" data-i18n-title="run.delete.title" title="Delete current microapp">🗑 <span data-i18n="run.delete.btn">Delete current microapp</span></button>
+          <button type="button" class="btn ghost" id="runExportBtn">⬇ Export</button>
+          <button type="button" class="btn ghost" id="runImportBtn">⬆ Import</button>
+          <input type="file" id="runImportFileInput" accept=".html,text/html" style="display:none" />
         </div>
       </div>
     </section>
@@ -1849,8 +1851,8 @@ const I18N = {
     "chat.fav.unstarFirst":"Unstar before deleting",
     "sidebar.favsOnly.title":"Show starred chats only",
     "run.fav.title":"Star / unstar the selected saved app",
-    "run.delete.btn":"Delete current saved microapp",
-    "run.delete.title":"Delete current saved microapp",
+    "run.delete.btn":"Delete current microapp",
+    "run.delete.title":"Delete current microapp",
     "general.lang.label":"Interface language",
     "chat.clear.title":"Clear current chat",
     "reply.length.title":"Reply length",
@@ -1882,10 +1884,15 @@ const I18N = {
     "run.back":"← Code",
     "run.save":"💾 Save",
     "run.load":"📂 Load",
-    "run.export":"⬇ Export .html",
+    "run.export":"⬇ Export",
     "run.export.done":"⬇ Done",
-    "run.export.savedShell":"💾 Saved in HtmlShell",
+    "run.export.savedShell":"Saved",
     "run.export.failed":"Export failed. Android WebView needs a DownloadListener or HtmlShell.saveFile bridge. Try system Share, or copy HTML from the chat.",
+    "run.import":"⬆ Import",
+    "run.import.done":"💾 Imported",
+    "run.import.empty":"Import failed: the file is empty.",
+    "run.import.notHtml":"Import failed: that does not look like an HTML file.",
+    "run.import.failed":"Import failed: could not read or save the file.",
     "run.delete":"🗑",
     "run.title.default":"Micro-app",
     "run.noHtml":"No HTML code block found in this chat. Ask the model to output a full HTML page inside a ```html fence.",
@@ -2350,8 +2357,8 @@ const I18N = {
     "chat.fav.unstarFirst":"请先取消收藏再删除",
     "sidebar.favsOnly.title":"只看已收藏对话",
     "run.fav.title":"收藏 / 取消收藏选中的应用",
-    "run.delete.btn":"删除当前已保存的应用",
-    "run.delete.title":"删除当前已保存的应用",
+    "run.delete.btn":"删除当前微应用",
+    "run.delete.title":"删除当前微应用",
     "general.lang.label":"界面语言",
     "chat.clear.title":"清空当前对话",
     "reply.length.title":"回复长度",
@@ -2383,10 +2390,15 @@ const I18N = {
     "run.back":"← 代码",
     "run.save":"💾 保存",
     "run.load":"📂 加载",
-    "run.export":"⬇ 导出 .html",
+    "run.export":"⬇ 导出",
     "run.export.done":"⬇ 已导出",
-    "run.export.savedShell":"💾 已存到 HtmlShell",
+    "run.export.savedShell":"Saved",
     "run.export.failed":"导出失败。Android WebView 需要 DownloadListener 或 HtmlShell.saveFile。可尝试系统分享，或从对话复制 HTML。",
+    "run.import":"⬆ 导入",
+    "run.import.done":"💾 已导入",
+    "run.import.empty":"导入失败：文件是空的。",
+    "run.import.notHtml":"导入失败：这看起来不是 HTML 文件。",
+    "run.import.failed":"导入失败：无法读取或保存该文件。",
     "run.delete":"🗑",
     "run.title.default":"微应用",
     "run.noHtml":"当前对话里没有找到 HTML 代码块。请让模型用 ```html 围栏输出完整 HTML 页面。",
@@ -8711,11 +8723,12 @@ async function runExportCurrent(){
     if(chat && chat.title && chat.title !== t("chat.new.default")) base = chat.title;
   }
   if(!base) base = "micro-app";
-  // strip trailing .html if user named it that way, then add stamp + extension
+  // Export goes to the public Downloads ROOT: "<Appname>.html", no timestamp.
+  // Same-name re-export overwrites in place (MediaStore findRow in saveToSystemDownloads).
   base = base.replace(/\.html?$/i,"");
-  const fname = sanitizeFilename(base + "_" + exportStamp(), "html");
+  const fname = sanitizeFilename(base, "html");
   const blob = new Blob([currentRunHtml], {type:"text/html;charset=utf-8"});
-  const folder = folderForSavedAppName(base);
+  const folder = HS_FOLDER_DOWNLOADS;
   const result = await triggerDownload(blob, fname, folder);
   if(!result || !result.ok){
     alert(t("run.export.failed"));
@@ -8726,6 +8739,52 @@ async function runExportCurrent(){
     const o = btn.textContent;
     btn.textContent = result.via === "bridge" ? t("run.export.savedShell") : t("run.export.done");
     setTimeout(()=>btn.textContent=o, 1500);
+  }
+}
+/* Import a .html from the device into the Run-mode micro-app list ONLY.
+   Same destination as Save (upsertMicroApp -> microapps/<slug>/index.html), so an
+   existing slug is overwritten in place and no duplicate row appears. Deliberately
+   does NOT touch the Code desk, codehistory/, chats, or triggerDownload. */
+async function runImportFromFile(file){
+  if(!file) return;
+  let text = "";
+  try{
+    text = await file.text();
+  }catch(e){
+    console.warn("[runImportFromFile] read failed", e);
+    alert(t("run.import.failed"));
+    return;
+  }
+  const trimmed = String(text||"").trim();
+  if(!trimmed){ alert(t("run.import.empty")); return; }
+  const looksHtml = /<html[\s>]/i.test(trimmed) || /<!doctype/i.test(trimmed);
+  const ext = file.name && /\.html?$/i.test(file.name);
+  if(!looksHtml && !ext){ alert(t("run.import.notHtml")); return; }
+  let base = String(file.name || "").replace(/\.html?$/i, "").trim();
+  base = sanitizeFilename(base, "html").replace(/\.html?$/i, "");
+  if(!base || base === "file" || isPlaceholderAppName(base)) base = "imported-microapp";
+  const name = base;
+  // Same normalize the save/export path uses on Run HTML — no new sanitizer.
+  const body = normalizeRunHtml(stripMicroAppPlatform(trimmed));
+  let item = null;
+  try{
+    item = await upsertMicroApp(name, body);
+  }catch(e){
+    console.warn("[runImportFromFile] upsert failed", e);
+  }
+  if(!item || !item.folder){
+    alert(t("run.import.failed"));
+    return;
+  }
+  // Load it into the Run stage and select it in the saved-apps list.
+  enterRunSession(body, name);
+  const sel = document.getElementById("runAppSelect");
+  if(sel) sel.value = name;
+  const btn = document.getElementById("runImportBtn");
+  if(btn){
+    const o = btn.textContent;
+    btn.textContent = t("run.import.done");
+    setTimeout(()=>btn.textContent=o, 1200);
   }
 }
 
@@ -13535,6 +13594,14 @@ function init(){
   document.getElementById("runFavBtn")?.addEventListener("click", runToggleFavSelected);
   document.getElementById("runDeleteBtn")?.addEventListener("click", runDeleteSelected);
   document.getElementById("runExportBtn")?.addEventListener("click", runExportCurrent);
+  document.getElementById("runImportBtn")?.addEventListener("click", ()=>{
+    document.getElementById("runImportFileInput")?.click();
+  });
+  document.getElementById("runImportFileInput")?.addEventListener("change", (e)=>{
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if(f) runImportFromFile(f);
+  });
   document.getElementById("runAppSelect")?.addEventListener("change", ()=>{
     const sel = document.getElementById("runAppSelect");
     if(sel && sel.value) runLoadSelected();
