@@ -14058,10 +14058,21 @@ async function handoffPlanToCode(){
     const isControl = (t)=> !!(t && t.closest &&
       t.closest('textarea, input, select, label, button, a, [contenteditable], [role="button"]'));
 
+    // The transcript and the scroll-to-bottom pill are never chrome: a drag
+    // there must stay a native scroll and a tap there must dismiss the IME.
+    // This is the fix for the messages scroll lock — events from .messages
+    // bubble to #chatView, and treating that as a chrome hit made
+    // onChromePointer preventDefault() the transcript's touchstart.
+    const isScroller = (t)=> !!(t && t.closest && t.closest('.messages, .scroll-bottom-btn'));
+
     // #chatView itself for a gutter tap; a real bubble inside it for a tap on
     // the transcript. Restricting to the direct child keeps "tap transcript
     // closes the IME" intact — do not widen this to just "outside the wrap".
-    const isChromeHit = (t, node)=> !!t && (node === wrap ? true : t === node);
+    const isChromeHit = (t, node)=>{
+      if(!t) return false;
+      if(isScroller(t)) return false;
+      return node === wrap ? true : t === node;
+    };
 
     const markGesture = (e)=>{
       if(refocusing) return;                       // our own restore → not a user gesture
@@ -14081,6 +14092,7 @@ async function handoffPlanToCode(){
     // returns immediately, so gutter taps never force the keyboard open.
     // order matters: the preventDefault must happen now, not in a rAF.
     const onChromePointer = (e)=>{
+      if(isScroller(e.target)) return;             // never steal the transcript's touch
       if(isControl(e.target)) return;              // real controls keep native behaviour
       if(document.activeElement !== ta) return;    // idle composer → do nothing
       chromeGesture = true;
@@ -14127,6 +14139,40 @@ async function handoffPlanToCode(){
     onRoots("pointercancel", clearGesture, { passive:true });
   }
   guardComposerChrome();
+
+  /* ------------------------------------------------------------------
+     Tap the transcript (anything above the divider) → drop the composer
+     caret so the WebView hides the IME, and release any IME guard state.
+     Passive + capture: we observe the tap, we never own the drag, so
+     native touch scrolling on .messages is untouched. A drag never blurs
+     and never reaches preventDefault, and no Send is required to unlock.
+     ------------------------------------------------------------------ */
+  (function relaxMessagesOnTap(){
+    const msgs = document.getElementById("messages");
+    if(!msgs || msgs.dataset.imeRelax === "1") return;
+    msgs.dataset.imeRelax = "1";
+    let downY = 0, downX = 0, moved = false;
+    msgs.addEventListener("touchstart", (e)=>{
+      const t = e.touches && e.touches[0];
+      if(!t) return;
+      downX = t.clientX; downY = t.clientY; moved = false;
+    }, { capture:true, passive:true });
+    msgs.addEventListener("touchmove", (e)=>{
+      const t = e.touches && e.touches[0];
+      if(!t || moved) return;
+      // Any real drag is a scroll: never blur mid-drag, never interfere.
+      if(Math.abs(t.clientX-downX) > 8 || Math.abs(t.clientY-downY) > 8) moved = true;
+    }, { capture:true, passive:true });
+    const release = ()=>{
+      if(moved) return;                          // drag, not a tap → leave focus alone
+      if(document.activeElement !== ta) return;  // nothing to release
+      ta.blur();                                 // IME hides; adjustResize restores height
+    };
+    msgs.addEventListener("touchend", release, { capture:true, passive:true });
+    // Mouse/pen (desktop + WebView mouse synthesis) get it for free.
+    msgs.addEventListener("mousedown", ()=>{ if(document.activeElement === ta) ta.blur(); }, true);
+  })();
+
   ta.addEventListener("input",()=>autoresize(ta));
   ta.addEventListener("keydown",(e)=>{
     // Mobile-friendly: Enter always inserts a newline. Send via the button,
