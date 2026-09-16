@@ -2927,6 +2927,13 @@ function releaseWakeLock(){
 }
 document.addEventListener("visibilitychange", ()=>{
   if(document.visibilityState === "visible" && activeStreams.size > 0) acquireWakeLock();
+  // Shadow copy: flush pending chat writes immediately when the page hides, so a
+  // backgrounded/killed WebView does not lose the last turn's disk copy. Skipping the
+  // debounce here is deliberate. Never throws. The ready flag also stops this firing
+  // before init() has run — visibilitychange can arrive during load.
+  if(document.visibilityState === "hidden" && typeof _chatDiskReady !== "undefined" && _chatDiskReady){
+    try{ if(typeof flushAllChatsToDisk === "function") flushAllChatsToDisk(); }catch(e){}
+  }
 });
 
 /* -------- Cheap streaming UI (plain text) vs expensive final render -------- */
@@ -3491,6 +3498,335 @@ function refreshLsMeter(){
   if(bar) bar.style.width = pct.toFixed(1) + "%";
   if(label) label.textContent = formatBytes(used) + " / ~5 MB (" + pct.toFixed(1) + "%)";
 }
+
+/* ------------------- Per-chat file schema (CHUNK 2, NOT WIRED) -------------------
+   Serializers that will own Download/OmniConduit/chats/<file>.json once the persist
+   switch lands. NOTHING CALLS THESE YET, on purpose: live state still round-trips
+   through localStorage under LS_KEY, and saveState / loadState / exportData /
+   importData / desk persist are untouched.
+
+   These are NOT cloneStateForStorage. The localStorage slimmers exist to fit a 5 MB
+   string KV store and therefore LOSE DATA on purpose. A per-chat file has no such
+   budget, so the deliberate losses are reversed here:
+     - stripHtmlDocumentsFromMessages(): NOT applied. Full HTML fences stay in the
+       transcript on disk. (On disk the desk copy is a duplicate, not a necessity.)
+     - delete m.reasoning: NOT done. Reasoning is kept when present.
+     - PERSIST_MSG_CAP / PERSIST_CHAT_CAP: NOT applied. One file = one whole chat.
+   What IS kept from the slimmers, because it is about avoiding duplicate bytes rather
+   than saving space:
+     - an attachment with a fileRef drops its dataUrl (bytes already under media/);
+     - a desk file with a fileRef drops `content` (bytes already under codehistory/).
+       A desk file with NO fileRef keeps `content` — that is the only copy.
+
+   Reuses (never re-implements): sanitizeFolderName, normalizeChatMode, ensureProject,
+   mkDeskFile, slimAttachmentForStorage, slimDeskHistoryEntry. */
+
+/* Bumped only if the on-disk chat schema changes shape. Written into the index, not
+   into each chat file (a chat file is a bare chat object, so importData keeps working
+   on today's workspace exports with no schema change). */
+const CHAT_FILE_SCHEMA_VERSION = 1;
+const CHAT_FILE_EXT = ".json";
+
+/* One place only: the chat -> filename rule. Matches deskFolderForChat's slug rule
+   (title + "_" + id through sanitizeFolderName) so a chat's transcript file and its
+   Code desk folder share a stem. Falls back to "chat_<id>" when the title sanitizes
+   away to the Drafts sentinel, so a filename is never just "Drafts". */
+function chatFileName(chat){
+  const id = String((chat && chat.id) || "");
+  if(!id) return "";
+  const fallback = t("chat.new.default");
+  const rawTitle = (chat && chat.title && String(chat.title).trim() && String(chat.title) !== fallback)
+    ? String(chat.title)
+    : "";
+  // Decide the stem on the TITLE, not on the sanitized result: a title like "!!!" collapses
+  // to nothing (leaving a bare "_<id>"), and that should read as "no usable title" and take
+  // the chat_<id> form rather than silently becoming "<id>.json".
+  const stem = (rawTitle && sanitizeFolderName(rawTitle) !== HS_FOLDER_DRAFTS)
+    ? sanitizeFolderName(rawTitle)
+    : "";
+  let s = sanitizeFolderName((stem || "chat") + "_" + id);
+  s = String(s || "").replace(/^_+/, "").trim();
+  if(!s || s === HS_FOLDER_DRAFTS) s = sanitizeFolderName("chat_" + id);
+  // sanitizeFolderName strips a trailing ".html"/".code"; a title may end in ".json".
+  s = s.replace(/\.json$/i, "");
+  return s + CHAT_FILE_EXT;
+}
+
+/* Sidebar row. `bytes` stays 0 when the caller has not serialized the body yet —
+   chatIndexEntry must not stringify every chat just to build the index. */
+function chatIndexEntry(chat, bytes){
+  const c = (chat && typeof chat === "object") ? chat : {};
+  return {
+    id: c.id || "",
+    title: c.title || "",
+    mode: normalizeChatMode(c.mode),
+    createdAt: Number(c.createdAt) || 0,
+    updatedAt: Number(c.updatedAt) || 0,
+    fav: !!c.fav,
+    msgCount: Array.isArray(c.messages) ? c.messages.length : 0,
+    bytes: Math.max(0, Number(bytes) || 0),
+    chatFile: chatFileName(c)
+  };
+}
+
+/* Whole-index document for chats/index.json. */
+function chatsIndexFrom(chats){
+  const list = Array.isArray(chats) ? chats : [];
+  return {
+    version: CHAT_FILE_SCHEMA_VERSION,
+    chats: list.filter(c => c && c.id).map(c => chatIndexEntry(c, 0))
+  };
+}
+
+/* Desk for the on-disk file. Keeps project metadata + per-file pointers; drops a
+   file body only when fileRef says the bytes already live under codehistory/.
+   History rows keep metadata always (slimDeskHistoryEntry) and keep `after` only
+   when it was never written to history/<entryId>.html, so nothing unique is lost. */
+function chatDeskForFile(pr){
+  if(!pr || typeof pr !== "object") return null;
+  const out = {
+    files: {},
+    history: [],
+    currentFile: pr.currentFile || "index.html"
+  };
+  const files = (pr.files && typeof pr.files === "object") ? pr.files : {};
+  for(const path of Object.keys(files)){
+    const f = files[path];
+    if(!f || typeof f !== "object") continue;
+    const copy = Object.assign({}, f);
+    if(copy.fileRef) delete copy.content;   // bytes are under codehistory/ already
+    out.files[path] = copy;
+  }
+  const hist = Array.isArray(pr.history) ? pr.history : [];
+  out.history = hist.map(e => slimDeskHistoryEntry(e, false))
+    .map((e, i) => {
+      // slimDeskHistoryEntry(keepAfter=false) drops `after`. Put it back only when the
+      // live entry never made it to a history/<entryId>.html file.
+      const src = hist[i];
+      if(src && !src._histFile && src.after != null && e && e.after == null) e.after = src.after;
+      return e;
+    });
+  return out;
+}
+
+/* Attachment rule, restated so the on-disk file does not inherit the LS-only trick of
+   moving a small image into thumbUrl: fileRef -> drop dataUrl; otherwise keep dataUrl. */
+function chatAttachmentForFile(a){
+  if(!a || typeof a !== "object") return a;
+  const out = Object.assign({}, a);
+  if(out.fileRef) delete out.dataUrl;
+  return out;
+}
+
+function chatMessageForFile(m){
+  if(!m || typeof m !== "object") return m;
+  const out = Object.assign({}, m);
+  if(Array.isArray(m.attachments)) out.attachments = m.attachments.map(chatAttachmentForFile);
+  return out;
+}
+
+/* ONE chat -> JSON string. Full transcript, no caps, no HTML stripping, reasoning kept.
+   structuredClone first so the live chat is never mutated. */
+function chatToJson(chat, pretty){
+  if(!chat || typeof chat !== "object") return "";
+  let clone;
+  try{
+    clone = (typeof structuredClone === "function")
+      ? structuredClone(chat)
+      : JSON.parse(JSON.stringify(chat));
+  }catch(e){
+    console.warn("[chatToJson] clone failed", e);
+    return "";
+  }
+  if(Array.isArray(clone.messages)) clone.messages = clone.messages.map(chatMessageForFile);
+  if(clone.project) {
+    const desk = chatDeskForFile(clone.project);
+    if(desk) clone.project = desk; else delete clone.project;
+  }
+  // Workspace-level state never belongs in a per-chat file.
+  delete clone.notepad;
+  try{
+    return pretty
+      ? JSON.stringify(clone, null, 2)
+      : JSON.stringify(clone);
+  }catch(e){ console.warn("[chatToJson] stringify failed", e); return ""; }
+}
+
+/* Chat defaults, reusing the SAME rule loadState applies (any mode that is not
+   "plan"/"code"/"general" becomes "plan"). Does not fork a second default: absent
+   optional fields are simply left absent, exactly as newChat() leaves them. */
+function normalizeChatForLoad(c){
+  const chat = (c && typeof c === "object") ? c : {};
+  if(!Array.isArray(chat.messages)) chat.messages = [];
+  chat.title = (typeof chat.title === "string") ? chat.title : "";
+  chat.mode = normalizeChatMode(chat.mode);
+  if(typeof chat.model !== "string") chat.model = "";
+  chat.fav = !!chat.fav;
+  if(!Number.isFinite(Number(chat.createdAt))) chat.createdAt = 0;
+  return chat;
+}
+
+/* JSON string (chatToJson output) OR a raw chat object lifted from today's workspace
+   export -> chat object. Returns null on garbage. Accepts both shapes on purpose: an
+   existing chatbox-lite-*.json holds state.chats[i] in the current in-memory shape. */
+function chatFromJson(text){
+  let raw = null;
+  if(typeof text === "string"){
+    if(!text.trim()) return null;
+    try{ raw = JSON.parse(text); }catch(e){ console.warn("[chatFromJson] parse failed", e); return null; }
+  }else if(text && typeof text === "object"){
+    raw = text;
+  }else{
+    return null;
+  }
+  if(!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  // A whole workspace export passed by mistake is not a chat.
+  if(Array.isArray(raw.chats) && !raw.messages) return null;
+  if(!raw.id && !Array.isArray(raw.messages)) return null;
+  const chat = normalizeChatForLoad(raw);
+  if(chat.mode === "code"){ try{ ensureProject(chat); }catch(e){} }
+  return chat;
+}
+
+/* ---------------- Shadow write to disk (CHUNK 3, WRITE-ONLY) ----------------
+   Mirrors chats to Download/OmniConduit/chats/ as a best-effort BACKUP COPY.
+
+   localStorage under LS_KEY REMAINS THE SOURCE OF TRUTH. Nothing here is ever read
+   back: boot still goes through loadState(), and chatFromJson has no caller. The
+   files are extra copies on disk, not the boot source — that switch is Chunk 4.
+   Do not start hydrating from these files or removing chats[] from the LS payload.
+
+   Encoder follows deskPersistFile exactly: blobToBase64(new Blob([text])) ->
+   htmlShellCallSave(name, b64, mime, folder). No parallel saver, no
+   saveFileToDownloads (that bypasses OmniConduit).
+
+   Best-effort: on a missing bridge (ok:null) or ok:false we log ONCE, keep the
+   localStorage save path working, and never throw or toast-spam. */
+
+/* Literal, NOT HS_PREFIX_CHATS: that const is declared ~800 lines BELOW this block
+   (with the other HS_PREFIX_* near htmlShellCallSave). Reading it here at top level
+   threw "Cannot access 'HS_PREFIX_CHATS' before initialization" and killed boot
+   before DOMContentLoaded could register init(). Keep this a self-contained literal. */
+const CHAT_DISK_FOLDER = "chats";
+const CHAT_INDEX_NAME = "index.json";
+const CHAT_PERSIST_DEBOUNCE_MS = 1500;
+
+/* Boot gate. Disk mirroring must never run during script evaluation or first paint:
+   loadState()/LS_KEY is the boot source and the chat list is painted by init().
+   Set true at the end of init() (the same place finishPageLoader() runs). */
+let _chatDiskReady = false;
+
+/* chatId -> timer. One timer per chat: a chat edited twice in the window collapses
+   to a single trailing write, and chats touched in different order do not starve
+   each other the way a single global timer would. */
+const _chatDiskTimers = new Map();
+let _chatDiskWarned = false;
+
+function chatDiskBridge(){
+  return (typeof deskBridgeSave === "function") ? deskBridgeSave() : null;
+}
+/* Log the first disk failure only. The Android WebView has no usable console, and a
+   per-write warning would spam it for every chat when the bridge is absent. */
+function chatDiskWarn(what, err){
+  if(_chatDiskWarned) return;
+  _chatDiskWarned = true;
+  console.warn("[chatDisk] " + what + " unavailable; localStorage remains the source of truth.", err || "");
+}
+
+/* Write ONE chat body. Returns the byte length written, or 0 on any failure.
+   Never mutates the chat: chatToJson clones internally. */
+async function chatPersistNow(chat){
+  if(!_chatDiskReady) return 0;             // no disk I/O until boot finished
+  if(!chat || !chat.id) return 0;
+  const name = chatFileName(chat);
+  if(!name) return 0;
+  if(!chatDiskBridge()){ chatDiskWarn("bridge", null); return 0; }
+  let json = "";
+  try{ json = chatToJson(chat); }
+  catch(e){ chatDiskWarn("serialize", e); return 0; }
+  if(!json) return 0;
+  try{
+    const b64 = await blobToBase64(new Blob([json], {type:"application/json;charset=utf-8"}));
+    const r = htmlShellCallSave(name, b64, "application/json", CHAT_DISK_FOLDER);
+    if(r && r.ok) return json.length;
+    chatDiskWarn("save " + name, r && r.error);
+    return 0;
+  }catch(e){ chatDiskWarn("save " + name, e); return 0; }
+}
+
+/* Rewrite chats/index.json from the live list. `sizes` maps chatId -> byte length
+   for chats written this session; anything else keeps bytes:0 until it is written
+   once. Index failure is non-fatal (the per-chat bodies are already on disk). */
+async function chatIndexPersist(sizes){
+  if(!_chatDiskReady) return false;          // same boot gate: no disk I/O before init()
+  if(!chatDiskBridge()){ chatDiskWarn("bridge", null); return false; }
+  const list = Array.isArray(state && state.chats) ? state.chats : [];
+  const sizeMap = sizes || _chatDiskSizes;
+  const idx = {
+    version: CHAT_FILE_SCHEMA_VERSION,
+    chats: list.filter(c => c && c.id).map(c => chatIndexEntry(c, sizeMap.get(c.id) || 0))
+  };
+  let json = "";
+  try{ json = JSON.stringify(idx, null, 2); }
+  catch(e){ chatDiskWarn("index serialize", e); return false; }
+  try{
+    const b64 = await blobToBase64(new Blob([json], {type:"application/json;charset=utf-8"}));
+    const r = htmlShellCallSave(CHAT_INDEX_NAME, b64, "application/json", CHAT_DISK_FOLDER);
+    if(r && r.ok) return true;
+    chatDiskWarn("index save", r && r.error);
+    return false;
+  }catch(e){ chatDiskWarn("index save", e); return false; }
+}
+/* Byte lengths of chats written this session, so the index can report real sizes
+   for them without re-serializing every chat on each index rewrite. */
+const _chatDiskSizes = new Map();
+
+/* Trailing debounce. Safe to call as often as you like (e.g. once per turn);
+   it must NEVER be called per streamed token. */
+function chatPersistDebounced(chatId){
+  const id = String(chatId || "");
+  if(!id) return;
+  const prev = _chatDiskTimers.get(id);
+  if(prev) clearTimeout(prev);
+  _chatDiskTimers.set(id, setTimeout(()=>{
+    _chatDiskTimers.delete(id);
+    flushChatToDisk(id);
+  }, CHAT_PERSIST_DEBOUNCE_MS));
+}
+
+/* Cancel the timer and write now. Used by the hide/blur flush and by export/import
+   so the Files app never shows a stale copy. */
+async function flushChatToDisk(chatId){
+  const id = String(chatId || "");
+  if(!id) return false;
+  const t = _chatDiskTimers.get(id);
+  if(t){ clearTimeout(t); _chatDiskTimers.delete(id); }
+  const chat = (state && Array.isArray(state.chats)) ? state.chats.find(c => c.id === id) : null;
+  if(!chat) return false;
+  const bytes = await chatPersistNow(chat);
+  if(!bytes) return false;
+  _chatDiskSizes.set(id, bytes);
+  await chatIndexPersist();
+  return true;
+}
+
+/* Flush every chat with a pending timer (immediate, no debounce). Called when the
+   page is hidden so a backgrounded WebView does not lose the last turn's shadow
+   copy. Never throws, never blocks unload. */
+async function flushAllChatsToDisk(){
+  const ids = Array.from(_chatDiskTimers.keys());
+  for(const id of ids){
+    try{ await flushChatToDisk(id); }catch(e){ chatDiskWarn("flush " + id, e); }
+  }
+  return ids.length;
+}
+
+/* Used by the Data-tab sweep: the chats are already gone from state, so the index
+   must be rebuilt (and their size entries dropped) without writing bodies. */
+async function chatsIndexAfterRemoval(removedIds){
+  for(const id of (removedIds || [])) _chatDiskSizes.delete(String(id));
+  await chatIndexPersist();
+}
 /* ---- Nuke A: age estimate (DISPLAY ONLY — nothing is deleted here) ----
    Favorites are immortal and welcome chats are never candidates, matching the
    guards in deleteChat() and cloneStateForStorage(). Age comes from chatStampMs(),
@@ -3599,6 +3935,12 @@ function runNukeADelete(){
   _nukeAEstimate = [];
   renderNukeAEstimate();
   refreshLsMeter();
+  // Shadow copy: the chats are gone from state, so rebuild chats/index.json without
+  // them. Their per-chat FILES are intentionally left on disk — deleting them is Nuke B
+  // and HtmlShell.deleteFile still has no JS caller.
+  try{
+    if(typeof chatsIndexAfterRemoval === "function") chatsIndexAfterRemoval(removed.map(c => c && c.id));
+  }catch(e){ console.warn(e); }
   // TODO(nuke-b) nukeDiskForRemovedChats(removed)   <- intentionally not defined yet
   void removed;
 }
@@ -4168,11 +4510,15 @@ const HS_FOLDER_DOWNLOADS = "\u0000downloads";
    item.folder. Only saves that have no stored folder get the prefixed path. */
 const HS_PREFIX_MICROAPPS = "microapps";
 const HS_PREFIX_CODEHISTORY = "codehistory";
+/* Workspace exports land in OmniConduit/chats/. Same two-level convention as
+   microapps/ and codehistory/ (see HtmlShellSaver.NESTED_PARENTS). */
+const HS_PREFIX_CHATS = "chats";
 const HS_RESERVED_FOLDERS = new Set([
   String(HS_FOLDER_DRAFTS).toLowerCase(),
   String(HS_FOLDER_MEDIA).toLowerCase(),
   HS_PREFIX_MICROAPPS,
-  HS_PREFIX_CODEHISTORY
+  HS_PREFIX_CODEHISTORY,
+  HS_PREFIX_CHATS
 ]);
 /* microapps/<slug> for new saves; "" when the name is a placeholder (-> Drafts). */
 function microAppFolderForNewSave(name){
@@ -7964,6 +8310,9 @@ async function streamResponse(chat, aiMsg, modelId){
   }
   // Defer save — JSON.stringify of a huge coding reply on the main thread freezes phones
   setTimeout(()=>{ logSaveDebug("streamResponse streamEnd → deferred save", "ok"); try{ saveState(); }catch(e){ console.warn(e); } }, 50);
+  // Shadow copy: one debounced disk write per completed turn (never per token).
+  // saveState() above stays the source of truth; this is a backup copy only.
+  try{ if(typeof chatPersistDebounced === "function") chatPersistDebounced(chatId); }catch(e){ console.warn(e); }
 }
 
 /* ------------------------- Web CLI mode ------------------------- */
@@ -12188,10 +12537,18 @@ function redactSecretsForExport(src){
   return out;
 }
 async function exportData(){
+  // Shadow copy: flush pending chat writes first so the chats/ folder on disk is not
+  // stale when the user copies it. Best-effort — never blocks or fails the export.
+  try{ if(typeof flushAllChatsToDisk === "function") await flushAllChatsToDisk(); }catch(e){}
   const blob = new Blob([JSON.stringify(redactSecretsForExport(state), null, 2)], {type:"application/json"});
   let r = null;
   try{
-    r = await triggerDownload(blob, `chatbox-lite-${Date.now()}.json`, HS_FOLDER_DOWNLOADS);
+    // Target Download/OmniConduit/chats/<name>.json (two-level parent, same convention as
+    // microapps/ and codehistory/). The bridge is the ONLY path that writes there: when it
+    // succeeds we stop, so no second copy is dumped at the Downloads root. Without the
+    // bridge (plain desktop browser) the folder arg is inert and triggerDownload falls
+    // through to share / <a download>, which lands the file in the browser's Downloads.
+    r = await triggerDownload(blob, `chatbox-lite-${Date.now()}.json`, HS_PREFIX_CHATS);
   }catch(e){
     console.warn("[exportData] export failed", e);
     flashStatus(t("export.failed"), 2600);
@@ -12243,6 +12600,17 @@ function applyImportedWorkspace(){
   // Ensure every Code chat (imported or pre-existing) carries a desk.
   for(const c of (state.chats||[])){ try{ if(typeof hydrateDeskFromDisk === "function") hydrateDeskFromDisk(c); seedProjectDesk(c); }catch(e){} }
   saveState(); applyTheme(); applyI18n(); populateModelSelect(); renderChatList(); renderMessages(); updateTopBar();
+  // Shadow copy: imported chats are now in state, so mirror them to chats/ on disk.
+  // This is the single choke point both import modes (merge/overwrite) pass through.
+  // Best-effort: a missing bridge or a failed write never breaks the import.
+  try{
+    if(typeof chatIndexPersist === "function"){
+      for(const c of (state.chats||[])){
+        if(!c || !c.id) continue;
+        if(typeof chatPersistDebounced === "function") chatPersistDebounced(c.id);
+      }
+    }
+  }catch(e){ console.warn(e); }
 }
 /* mode: "merge" | "overwrite". chats + notepad only; never config/general/theme/lang/costs. */
 function applyImport(s, mode){
@@ -14318,6 +14686,9 @@ async function handoffPlanToCode(){
 
   // Page is fully wired up — snap the top progress bar to 100% and fade it out
   finishPageLoader();
+  // Boot is done: chat shadow-writes may now touch disk. Until this line every
+  // chatPersistNow() is a no-op, so nothing runs at parse time or first paint.
+  _chatDiskReady = true;
 }
 
 document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });

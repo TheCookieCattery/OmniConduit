@@ -21,13 +21,14 @@ import java.util.Locale
  *
  * STORAGE CONTRACT — the library IS public Downloads, not app-private storage.
  * One level under Download/OmniConduit (what the user browses in Files), plus a
- * second level for exactly two parents:
+ * second level for exactly three parents:
  *   Download/OmniConduit/media/                      chat photos (lowercase "media")
  *   Download/OmniConduit/Drafts/                     unsaved / unnamed work (capital "Drafts")
  *   Download/OmniConduit/<Microapp name>/            saved micro-app files (legacy layout)
  *   Download/OmniConduit/microapps/<slug>/           NEW saved micro-app files
  *   Download/OmniConduit/codehistory/<title>_<id>/   NEW Code-mode desk (index.html +
  *                                                    history/<entryId>.html)
+ *   Download/OmniConduit/chats/<file>.json           NEW workspace exports (chats/ parent)
  * Old un-prefixed folders are never moved or rewritten: readers keep resolving them
  * from the folder recorded on the micro-app item / chat. Only new writes use the
  * two prefixed parents, and nothing deeper than those two levels is stored or listed.
@@ -50,11 +51,18 @@ object HtmlShellSaver {
     const val DRAFTS_FOLDER = "Drafts"
     const val MEDIA_FOLDER = "media"
 
-    /** The only two parents allowed a second level (microapps/<slug>, codehistory/<slug>).
-     *  Everything else stays a single segment. */
+    /** The only parents allowed a second level (microapps/<slug>, codehistory/<slug>,
+     *  chats/<file>). Everything else stays a single segment.
+     *  "chats" is flat on purpose for now: workspace exports land as chats/<file>.json
+     *  beside the future per-chat files. Live transcripts still live in localStorage. */
     const val MICROAPPS_FOLDER = "microapps"
     const val CODEHISTORY_FOLDER = "codehistory"
-    private val NESTED_PARENTS = setOf(MICROAPPS_FOLDER.lowercase(), CODEHISTORY_FOLDER.lowercase())
+    const val CHATS_FOLDER = "chats"
+    private val NESTED_PARENTS = setOf(
+        MICROAPPS_FOLDER.lowercase(),
+        CODEHISTORY_FOLDER.lowercase(),
+        CHATS_FOLDER.lowercase()
+    )
 
     /** MediaStore RELATIVE_PATH prefix, e.g. "Download/OmniConduit/". */
     private val RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/OmniConduit/"
@@ -508,11 +516,11 @@ object HtmlShellSaver {
     }
 
     /**
-     * Folder path, at most two segments and only for the two known parents:
+     * Folder path, at most two segments and only for the known parents:
      *   "media" / "Drafts" / "<appSlug>"        -> single segment, as before
-     *   "microapps/<slug>" / "codehistory/<slug>" -> two levels under OmniConduit
+     *   "microapps/<slug>" / "codehistory/<slug>" / "chats/<file>" -> two levels
      * Each segment is sanitized on its own (no separators, no "..", no control chars,
-     * 64 chars max); a "/" is never normalized into "_" for those two parents, and any
+     * 64 chars max); a "/" is never normalized into "_" for those parents, and any
      * other parent, extra slash, blank, or "." collapses back to the single-segment rules
      * (blank -> Drafts, a legacy lowercase "drafts" -> "Drafts").
      */
