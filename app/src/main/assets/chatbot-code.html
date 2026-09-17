@@ -3853,6 +3853,25 @@ function chatReadIndexBytes(){
   return out;
 }
 
+/* Same index.json, but keeping every row (id + title + chatFile) instead of only
+   positive sizes. Used by the C5c merge to learn which chats the disk knows about.
+   Returns [] when the index is missing, unreadable or corrupt — callers must treat an
+   empty result as "no information", never as "no chats on disk". */
+function chatReadIndexRows(){
+  try{
+    const b = (typeof deskBridgeRead === "function") ? deskBridgeRead() : null;
+    if(!b || typeof deskReadB64Sync !== "function") return [];
+    const b64 = deskReadB64Sync(CHAT_INDEX_NAME, CHAT_DISK_FOLDER);
+    if(!b64) return [];
+    const txt = (typeof decodeB64Text === "function") ? decodeB64Text(b64) : "";
+    if(!txt) return [];
+    const idx = JSON.parse(txt);
+    if(!idx || !Array.isArray(idx.chats)) return [];
+    return idx.chats.filter(r => r && r.id)
+      .map(r => ({ id: String(r.id), title: String(r.title || ""), chatFile: String(r.chatFile || "") }));
+  }catch(e){ console.warn("[chatReadIndexRows] index read failed (no-op)", e); return []; }
+}
+
 /* Yield to the event loop so a large history cannot stall the UI. */
 function chatDiskYield(){
   return new Promise(resolve => setTimeout(resolve, 0));
@@ -4031,6 +4050,40 @@ async function chatHydrateEmptyFromDiskOnce(){
       // and the open transcript both reflect what was filled in.
       saveState(); renderChatList(); renderMessages(); updateTopBar();
       console.info("[chatHydrate] filled " + changed + " empty chat(s) from disk");
+    }
+    // C5c-merge: rows the index knows about that state.chats has no slot for at all.
+    // These are chats that were dropped from LS (age-delete, cap trim, a lost write)
+    // whose file survived. Pushing the read body back is the ONLY thing here that can
+    // ADD a chat, so it is deliberately strict: the body must exist on disk, must parse
+    // via chatFromJson, and must be writable. A chat is never invented from a row —
+    // a row alone proves nothing, since bytes:0 rows and 220 B shells both exist.
+    try{
+      const known = new Set();
+      for(const c of chats){ if(c && c.id) known.add(String(c.id)); }
+      const rows = (typeof chatReadIndexRows === "function") ? chatReadIndexRows() : [];
+      let merged = 0;
+      for(const row of rows){
+        if(!row || !row.id) continue;
+        if(known.has(row.id)) continue;              // never replace an existing slot
+        // Title is needed for chatFileName: without it the name would be built from a
+        // bare id and would not match the file the writer actually created.
+        const disk = chatReadFile({ id: row.id, title: row.title });
+        if(!disk || !chatHasWritableContent(disk)) continue;   // no file, or a shell
+        if(!disk.id) disk.id = row.id;
+        if(known.has(String(disk.id))) continue;     // paranoia: never duplicate an id
+        state.chats.push(disk);
+        known.add(String(disk.id));
+        merged++;
+        if(merged % CHAT_BACKFILL_BATCH === 0) await chatDiskYield();
+      }
+      if(merged){
+        saveState(); renderChatList(); renderMessages(); updateTopBar();
+        console.info("[chatHydrate] merged " + merged + " chat(s) back from disk index");
+      }
+      changed += merged;
+    }catch(e){
+      // A failed index read or a bad row is a no-op, never a partial state wipe.
+      console.warn("[chatHydrate] index merge skipped", e);
     }
   }catch(e){
     console.warn("[chatHydrate] aborted", e);
