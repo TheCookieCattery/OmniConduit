@@ -3733,14 +3733,36 @@ function chatDiskWarn(what, err){
   console.warn("[chatDisk] " + what + " unavailable; localStorage remains the source of truth.", err || "");
 }
 
+/* True when a chat carries at least one message with real text. ONE such message is
+   enough: a single user turn is a complete, worth-keeping transcript, so this is
+   deliberately NOT a "length > 1" test. Reads only; never mutates the chat.
+
+   Exists because a ~220 byte file (metadata + empty messages) was found on device:
+   the serializer is faithful, so the only way to write a shell is to hand it a chat
+   with no text. Refusing here means a shell can never overwrite a good file. */
+function chatHasWritableContent(chat){
+  const msgs = (chat && Array.isArray(chat.messages)) ? chat.messages : null;
+  if(!msgs || !msgs.length) return false;
+  for(const m of msgs){
+    if(m && typeof m.content === "string" && m.content.length > 0) return true;
+  }
+  return false;
+}
+
 /* Write ONE chat body. Returns the byte length written, or 0 on any failure.
-   Never mutates the chat: chatToJson clones internally. */
+   Never mutates the chat: chatToJson clones internally.
+   Returns 0 WITHOUT writing for a chat that has no text yet (new/empty chat), so an
+   empty chat can never overwrite a previously written good file. */
 async function chatPersistNow(chat){
   if(!_chatDiskReady) return 0;             // no disk I/O until boot finished
   if(!chat || !chat.id) return 0;
   const name = chatFileName(chat);
   if(!name) return 0;
   if(!chatDiskBridge()){ chatDiskWarn("bridge", null); return 0; }
+  // Refuse to write a shell. Checked BEFORE chatToJson so nothing is stringified and
+  // nothing is saved; returning 0 makes callers skip _chatDiskSizes and the index, so
+  // a skipped persist never stamps bytes:0 over a good size from earlier this session.
+  if(!chatHasWritableContent(chat)){ chatDiskWarn("empty chat " + name, null); return 0; }
   let json = "";
   try{ json = chatToJson(chat); }
   catch(e){ chatDiskWarn("serialize", e); return 0; }
