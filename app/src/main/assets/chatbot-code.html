@@ -3776,17 +3776,27 @@ async function chatPersistNow(chat){
   }catch(e){ chatDiskWarn("save " + name, e); return 0; }
 }
 
+/* Sizes recorded by the index.json already on disk, id -> bytes, for ids with a
+   POSITIVE size. Read once per migrate run and used only to stitch: _chatDiskSizes is
+   session-scoped, so without this a single persist rewrote every OTHER row to bytes:0
+   (observed on device — writing 2 chats zeroed Cat facts). Treat these as a display
+   carry-over only: bytes:0 NEVER means "no file on disk", so nothing may skip work
+   because of this map. */
+let _chatIndexBytesCache = null;
+
 /* Rewrite chats/index.json from the live list. `sizes` maps chatId -> byte length
-   for chats written this session; anything else keeps bytes:0 until it is written
-   once. Index failure is non-fatal (the per-chat bodies are already on disk). */
+   for chats written this session. A row missing from the map keeps its previously
+   recorded positive size instead of being zeroed. Index failure is non-fatal (the
+   per-chat bodies are already on disk). */
 async function chatIndexPersist(sizes){
   if(!_chatDiskReady) return false;          // same boot gate: no disk I/O before init()
   if(!chatDiskBridge()){ chatDiskWarn("bridge", null); return false; }
   const list = Array.isArray(state && state.chats) ? state.chats : [];
   const sizeMap = sizes || _chatDiskSizes;
+  const prevBytes = _chatIndexBytesCache || new Map();
   const idx = {
     version: CHAT_FILE_SCHEMA_VERSION,
-    chats: list.filter(c => c && c.id).map(c => chatIndexEntry(c, sizeMap.get(c.id) || 0))
+    chats: list.filter(c => c && c.id).map(c => chatIndexEntry(c, sizeMap.get(c.id) || prevBytes.get(String(c.id)) || 0))
   };
   let json = "";
   try{ json = JSON.stringify(idx, null, 2); }
@@ -3802,6 +3812,94 @@ async function chatIndexPersist(sizes){
 /* Byte lengths of chats written this session, so the index can report real sizes
    for them without re-serializing every chat on each index rewrite. */
 const _chatDiskSizes = new Map();
+
+/* ------------------- Backfill existing chats to disk (C4-fixed) -------------------
+   Gives every chat already in localStorage a file under Download/OmniConduit/chats/,
+   then writes ONE index from the sizes collected along the way.
+
+   STILL WRITE-ONLY, exactly like the shadow write above. LS under LS_KEY remains the
+   boot source: boot goes through loadState(), nothing here is read back, and
+   chatFromJson still has no caller. Do not start hydrating from these files or
+   removing chats[] from the LS payload.
+
+   Unlike the first C4, this pass does NOT use the marker or index bytes as a
+   "already done" signal. On device the marker was left set from an older build while
+   index.bytes only ever holds THIS session's writes (observed: 2 writes rewrote every
+   other row to bytes:0). So neither is evidence a body exists, and neither may cause
+   a skip. Every writable live chat is re-written once per run; that is deliberate and
+   idempotent, and it repairs the ~220 byte shells the earlier build left behind. */
+
+/* Parse the index.json already on disk, to carry over positive byte sizes that this
+   session has not written. This is NOT a boot read and NOT a skip source: a missing or
+   corrupt index simply leaves the cache empty, and the migrate still writes every chat.
+   Returns a Map of id -> bytes (>0 only). */
+function chatReadIndexBytes(){
+  const out = new Map();
+  try{
+    const b = (typeof deskBridgeRead === "function") ? deskBridgeRead() : null;
+    if(!b || typeof deskReadB64Sync !== "function") return out;
+    const b64 = deskReadB64Sync(CHAT_INDEX_NAME, CHAT_DISK_FOLDER);
+    if(!b64) return out;
+    const txt = (typeof decodeB64Text === "function") ? decodeB64Text(b64) : "";
+    if(!txt) return out;
+    const idx = JSON.parse(txt);
+    if(!idx || !Array.isArray(idx.chats)) return out;
+    for(const row of idx.chats){
+      if(!row || !row.id) continue;
+      const n = Number(row.bytes) || 0;
+      if(n > 0) out.set(String(row.id), n);
+    }
+  }catch(e){ console.warn("[chatBackfill] index read (byte carry-over only)", e); }
+  return out;
+}
+
+/* Yield to the event loop so a large history cannot stall the UI. */
+function chatDiskYield(){
+  return new Promise(resolve => setTimeout(resolve, 0));
+}
+const CHAT_BACKFILL_BATCH = 5;
+
+/* One pass over the live chats. Safe to call on every boot: it never throws, never
+   clears LS, never evicts chats[], and never deletes a file. Bodies are written from
+   live state.chats (post-loadState) so a writable live body always beats a stale or
+   shell file on disk — overwriting a ~220 byte shell is the intended repair. */
+let _chatBackfillRunning = false;
+async function chatMigrateToDiskIfNeeded(){
+  if(_chatBackfillRunning) return false;
+  if(!_chatDiskReady) return false;                  // never before boot
+  if(!chatDiskBridge()){ chatDiskWarn("backfill bridge", null); return false; }
+  const chats = (state && Array.isArray(state.chats)) ? state.chats.filter(c => c && c.id) : [];
+  _chatBackfillRunning = true;
+  try{
+    // Carry-over sizes for the index stitch. Read BEFORE any write so a row we do not
+    // touch this session keeps the size it already reported.
+    _chatIndexBytesCache = chatReadIndexBytes();
+
+    let wrote = 0, skipped = 0, failed = 0;
+    for(let i = 0; i < chats.length; i++){
+      const chat = chats[i];
+      try{
+        // Empty chats are refused by the guard inside chatPersistNow (returns 0), so a
+        // brand-new chat with no text never gets a file and never overwrites one.
+        const bytes = await chatPersistNow(chat);
+        if(bytes){ _chatDiskSizes.set(String(chat.id), bytes); wrote++; }
+        else skipped++;
+      }catch(e){ failed++; console.warn("[chatBackfill] " + (chat && chat.id), e); }
+      if((i + 1) % CHAT_BACKFILL_BATCH === 0) await chatDiskYield();
+    }
+    // ONE index write, AFTER the loop, from _chatDiskSizes + carry-over. No mid-loop
+    // index write, so this pass cannot zero a sibling row.
+    await chatIndexPersist();
+    if(failed) console.warn("[chatBackfill] wrote " + wrote + ", skipped " + skipped + ", failed " + failed);
+    return wrote > 0;
+  }catch(e){
+    // Never throw out of a boot-time routine, and never touch LS.
+    console.warn("[chatBackfill] aborted", e);
+    return false;
+  }finally{
+    _chatBackfillRunning = false;
+  }
+}
 
 /* Trailing debounce. Safe to call as often as you like (e.g. once per turn);
    it must NEVER be called per streamed token. */
@@ -14711,6 +14809,14 @@ async function handoffPlanToCode(){
   // Boot is done: chat shadow-writes may now touch disk. Until this line every
   // chatPersistNow() is a no-op, so nothing runs at parse time or first paint.
   _chatDiskReady = true;
+  // C4-fixed: give every writable chat already in localStorage a chats/ file, once per
+  // run. Deliberately NOT awaited — init() has already painted, and a long history must
+  // not hold up boot. It yields between batches and never touches LS.
+  try{
+    if(typeof chatMigrateToDiskIfNeeded === "function"){
+      chatMigrateToDiskIfNeeded().catch(e => console.warn("[chatBackfill]", e));
+    }
+  }catch(e){ console.warn(e); }
 }
 
 document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });
