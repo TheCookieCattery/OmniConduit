@@ -3419,6 +3419,27 @@ function stripHtmlDocumentsFromMessages(messages){
     return clone;
   });
 }
+/* ------------------- C5-evict: keep chats[] OUT of localStorage -------------------
+   The whole point of the disk work: chats leave the 5 MB string store, and disk (plus
+   the C5c merge and the empty-LS boot await) is how they come back.
+
+   Gated by ONE new key. chatbox_lite_chats_ls_evict_v1 and chatbox_lite_chats_disk_v1
+   are never read or written here — v1 was the discarded first attempt and disk_v1 is
+   the stale marker from the build that wrote 220 byte shells. */
+const CHAT_LS_EVICT_KEY = "chatbox_lite_chats_ls_evict_v2";
+
+/* Read-only probe. Only the exact string "1" counts; anything else (missing, junk,
+   storage disabled) means "keep saving chats as before". */
+function chatLsEvictEnabled(){
+  try{ return localStorage.getItem(CHAT_LS_EVICT_KEY) === "1"; }catch(e){ return false; }
+}
+function setChatLsEvict(v){
+  try{
+    if(v) localStorage.setItem(CHAT_LS_EVICT_KEY, "1");
+    else localStorage.removeItem(CHAT_LS_EVICT_KEY);
+  }catch(e){ console.warn("[chatEvict]", e); }
+}
+
 function cloneStateForStorage(keepAttachmentMessages, snapshotKeep){
   const s = structuredClone(state);
   const keep = Math.max(0, Number(keepAttachmentMessages)||0);
@@ -3475,6 +3496,26 @@ function cloneStateForStorage(keepAttachmentMessages, snapshotKeep){
     s.chats = kept;
   }
   slimProjectsInClone(s, snaps);
+  // C5-evict: with the flag set, chats are NOT part of the LS payload at all. Done last
+  // so every slimming step above still ran (they are harmless) and so the omit is the
+  // single, obvious line that decides what leaves the string store. Everything else
+  // stays: notepad, config + API keys, general settings, desks, microapps, lang, and the
+  // backfill/evict markers live in their own keys and are untouched either way.
+  //
+  // `chats` is set to an empty array rather than deleted: loadState() merges the parsed
+  // payload over DEFAULT_STATE, and an absent key would leave whatever default was
+  // there. An explicit [] is the honest "this store holds no chats" signal, and it is
+  // what makes _lsHadWritableChats read false on the next launch, which is exactly what
+  // routes boot into the empty-LS await + C5c merge recovery path.
+  if(chatLsEvictEnabled()){
+    s.chats = [];
+    // Active-id pointers are per-chat state: with no chats to point at they are noise,
+    // and leaving a stale id would make currentChat() look up a chat that is not there.
+    s.activeChatId = null;
+    s.activeGeneralChatId = null;
+    s.activePlanChatId = null;
+    s.activeCodeChatId = null;
+  }
   return s;
 }
 /* Settings → Data meter. LS_SOFT_CAP is a DISPLAY DENOMINATOR ONLY — the real
@@ -3979,8 +4020,8 @@ async function chatMigrateToDiskIfNeeded(){
    the user opens it. It is NOT a boot path.
 
    Rules this must keep obeying — these are the ones the discarded C5 broke:
-     - boot still goes through loadState(); the boot tail must never hydrate from disk
-       on a normal launch (only when loadState() found no writable chat at all);
+     - boot still goes through loadState(); the boot tail only reaches disk when
+       loadState() found no writable chat (the C5-evict case, or real LS loss);
      - LS under LS_KEY stays the source of truth and is never evicted or trimmed;
      - a chat that already has text in memory is NEVER touched, so opening a normal
        chat cannot replace good bubbles with disk contents;
@@ -12911,12 +12952,17 @@ async function exportData(){
   const blob = new Blob([JSON.stringify(redactSecretsForExport(state), null, 2)], {type:"application/json"});
   let r = null;
   try{
-    // Target Download/OmniConduit/chats/<name>.json (two-level parent, same convention as
-    // microapps/ and codehistory/). The bridge is the ONLY path that writes there: when it
-    // succeeds we stop, so no second copy is dumped at the Downloads root. Without the
-    // bridge (plain desktop browser) the folder arg is inert and triggerDownload falls
-    // through to share / <a download>, which lands the file in the browser's Downloads.
-    r = await triggerDownload(blob, `chatbox-lite-${Date.now()}.json`, HS_PREFIX_CHATS);
+    // Target: the SYSTEM Downloads root — Download/<name>.json — via the HS_FOLDER_DOWNLOADS
+    // sentinel. That sentinel does NOT mean "the OmniConduit parent": triggerDownload routes
+    // it to htmlShellCallSaveDownloads -> Kotlin saveToSystemDownloads, which writes
+    // RELATIVE_PATH "Download/" with no folder segment, while every normal save is prefixed
+    // with "Download/OmniConduit/". So the workspace export now lands beside ordinary
+    // downloads, sibling to OmniConduit, and never inside it.
+    //
+    // chats/ is left for the per-chat bodies + index.json only, which is what the whole
+    // persist effort was for. Import is unaffected: it reads whatever file the user picks,
+    // including old chatbox-lite-*.json copies still sitting in OmniConduit/chats/.
+    r = await triggerDownload(blob, `chatbox-lite-${Date.now()}.json`, HS_FOLDER_DOWNLOADS);
   }catch(e){
     console.warn("[exportData] export failed", e);
     flashStatus(t("export.failed"), 2600);
@@ -12951,8 +12997,10 @@ function newestChatIdFor(list){
 }
 /* Both import paths end here: chats + notepad were already set by the caller.
    Active ids derive from the newest chat; settings (config/general/theme/lang/
-   costs/lastModel*) are never taken from the file. */
-function applyImportedWorkspace(){
+   costs/lastModel*) are never taken from the file.
+   async because the C5-evict pre-flush awaits disk writes before the saveState() that
+   may omit chats[] from LS. */
+async function applyImportedWorkspace(){
   const newest = newestChatIdFor(state.chats);
   state.activeChatId = newest;
   state.activeGeneralChatId = null;
@@ -12967,6 +13015,21 @@ function applyImportedWorkspace(){
   }
   // Ensure every Code chat (imported or pre-existing) carries a desk.
   for(const c of (state.chats||[])){ try{ if(typeof hydrateDeskFromDisk === "function") hydrateDeskFromDisk(c); seedProjectDesk(c); }catch(e){} }
+  // C5-evict: when the flag is set, the saveState() below will NOT write chats[] into
+  // LS, so disk has to hold the imported chats BEFORE that omit happens — otherwise the
+  // import would be persisted nowhere and lost on the next launch. Flushing first, then
+  // saving, keeps the invariant "every chat in state is either in LS or on disk".
+  try{
+    if(typeof chatLsEvictEnabled === "function" && chatLsEvictEnabled() && typeof flushAllChatsToDisk === "function"){
+      // Flush any pending timers, then force every writable imported chat out now.
+      for(const c of (state.chats||[])){
+        if(!c || !c.id) continue;
+        if(typeof chatHasWritableContent === "function" && !chatHasWritableContent(c)) continue;
+        try{ await chatPersistNow(c); }catch(e){ console.warn("[import] disk flush", e); }
+      }
+      try{ if(typeof chatIndexPersist === "function") await chatIndexPersist(); }catch(e){ console.warn("[import] index", e); }
+    }
+  }catch(e){ console.warn("[import] pre-evict disk flush", e); }
   saveState(); applyTheme(); applyI18n(); populateModelSelect(); renderChatList(); renderMessages(); updateTopBar();
   // Shadow copy: imported chats are now in state, so mirror them to chats/ on disk.
   // This is the single choke point both import modes (merge/overwrite) pass through.
@@ -12980,8 +13043,9 @@ function applyImportedWorkspace(){
     }
   }catch(e){ console.warn(e); }
 }
-/* mode: "merge" | "overwrite". chats + notepad only; never config/general/theme/lang/costs. */
-function applyImport(s, mode){
+/* mode: "merge" | "overwrite". chats + notepad only; never config/general/theme/lang/costs.
+   async: it awaits the C5-evict disk flush in applyImportedWorkspace before returning. */
+async function applyImport(s, mode){
   const incoming = Array.isArray(s.chats) ? s.chats : [];
   if(mode === "overwrite"){
     state.chats = incoming;
@@ -13001,7 +13065,7 @@ function applyImport(s, mode){
       todos: incTodos.concat(Array.isArray(cur.todos) ? cur.todos : [])
     };
   }
-  applyImportedWorkspace();
+  await applyImportedWorkspace();
   flashStatus(t(mode === "overwrite" ? "import.overwritten" : "import.merged"), 2600);
 }
 function importData(file){
@@ -14647,12 +14711,15 @@ async function handoffPlanToCode(){
   document.getElementById("mergeImportBtn").onclick = ()=>{
     const s = pendingImportPayload; pendingImportPayload = null; closeImportConfirmModal();
     if(!s) return;
-    try{ applyImport(s, "merge"); }catch(e){ alert(t("alert.importFailed")+e.message); }
+    // applyImport is async (it awaits the disk flush before a possible chat eviction).
+    try{ Promise.resolve(applyImport(s, "merge")).catch(e => alert(t("alert.importFailed")+e.message)); }
+    catch(e){ alert(t("alert.importFailed")+e.message); }
   };
   document.getElementById("overwriteImportBtn").onclick = ()=>{
     const s = pendingImportPayload; pendingImportPayload = null; closeImportConfirmModal();
     if(!s) return;
-    try{ applyImport(s, "overwrite"); }catch(e){ alert(t("alert.importFailed")+e.message); }
+    try{ Promise.resolve(applyImport(s, "overwrite")).catch(e => alert(t("alert.importFailed")+e.message)); }
+    catch(e){ alert(t("alert.importFailed")+e.message); }
   };
   document.getElementById("lengthSelect")?.addEventListener("change", (e)=>{
     setReplyLength(e.target.value);
@@ -15084,10 +15151,11 @@ async function handoffPlanToCode(){
   }catch(e){ console.warn(e); }
 
   if(_bootDiskSettle){
-    // Empty-LS recovery path only. The loader deliberately stays up (finishPageLoader is
-    // called below, not above) so the user never sees a fabricated welcome chat that is
-    // then swapped out from under them. init() stays synchronous: this is a trailing
-    // promise, not an await inside init().
+    // Empty-LS recovery path only. Two possible reasons LS had no writable chat:
+    //   (a) C5-evict is already on and chats live on disk  -> normal, expected;
+    //   (b) LS really lost them -> disk is the last copy.
+    // Either way the loader stays up until recovery has run, and the evict key is NEVER
+    // set from here (rule 3): this path must not be able to enable eviction itself.
     _bootDiskSettle.then(() => {
       try{
         let recovered = 0;
@@ -15117,15 +15185,49 @@ async function handoffPlanToCode(){
             saveState();   // first save of this launch; placeholder never persists
           }
           renderChatList(); renderMessages(); updateTopBar();
-        }else if(!state.chats.length){
-          // Nothing on disk either. State is left exactly as loadState() gave it (plus
-          // the seed init already made) — no chat is invented here.
+        }else{
+          // Rule 4: recovery produced nothing writable. If the evict flag is what hid
+          // the chats, turn it OFF and immediately save WITH chats, so the next launch
+          // is LS-full again instead of staring at an empty sidebar forever. This is the
+          // safety valve for the whole feature: a failure here costs one launch, not the
+          // workspace.
+          let rolledBack = false;
+          try{
+            if(typeof chatLsEvictEnabled === "function" && chatLsEvictEnabled()){
+              setChatLsEvict(false);
+              rolledBack = true;
+              console.warn("[chatEvict] disk recovery found nothing writable — evict flag cleared, saving chats back to LS");
+            }
+          }catch(e){ console.warn("[chatEvict] rollback", e); }
+          // saveState() now writes chats[] again because the flag is gone. State is
+          // whatever loadState()+init produced (the blank welcome seed) — nothing is
+          // invented here beyond what init already made.
+          if(rolledBack){ try{ saveState(); }catch(e){ console.warn("[chatEvict] restore save", e); } }
           renderChatList(); renderMessages(); updateTopBar();
         }
       }catch(e){ console.warn("[boot] empty-LS repaint", e); }
       // Loader comes down last, whether disk recovered anything or not.
       finishPageLoader();
     }).catch(e => { console.warn("[boot] empty-LS disk settle", e); finishPageLoader(); });
+  }else{
+    // NORMAL launch: LS actually delivered writable chats (_lsHadWritableChats === true).
+    // Only here may eviction be turned ON, and only once every precondition holds.
+    try{
+      const writable = Array.isArray(state.chats)
+        ? state.chats.filter(c => c && chatHasWritableContent(c)).length : 0;
+      if(writable > 0
+         && _chatDiskReady
+         && typeof chatBackfillMarkerSet === "function" && chatBackfillMarkerSet()
+         && !chatLsEvictEnabled()){
+        // Precondition worth stating: the v2 backfill marker only proves a backfill pass
+        // completed, NOT that every chat's file is good. The one-time full pass that set
+        // it wrote from live state, and C4.1/C5b verification is what makes this safe.
+        // Chats[] leaving LS is therefore paired with the C5c merge + empty-LS await as
+        // the only way back — both already in place.
+        setChatLsEvict(true);
+        console.info("[chatEvict] " + writable + " writable chat(s) are on disk — chats[] will be omitted from LS on the next save");
+      }
+    }catch(e){ console.warn("[chatEvict] arm", e); }
   }
 }
 
