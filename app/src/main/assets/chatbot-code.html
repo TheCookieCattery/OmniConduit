@@ -3813,7 +3813,7 @@ async function chatIndexPersist(sizes){
    for them without re-serializing every chat on each index rewrite. */
 const _chatDiskSizes = new Map();
 
-/* ------------------- Backfill existing chats to disk (C4-fixed) -------------------
+/* ------------------- Backfill existing chats to disk (C4.1) -------------------
    Gives every chat already in localStorage a file under Download/OmniConduit/chats/,
    then writes ONE index from the sizes collected along the way.
 
@@ -3822,12 +3822,12 @@ const _chatDiskSizes = new Map();
    chatFromJson still has no caller. Do not start hydrating from these files or
    removing chats[] from the LS payload.
 
-   Unlike the first C4, this pass does NOT use the marker or index bytes as a
-   "already done" signal. On device the marker was left set from an older build while
-   index.bytes only ever holds THIS session's writes (observed: 2 writes rewrote every
-   other row to bytes:0). So neither is evidence a body exists, and neither may cause
-   a skip. Every writable live chat is re-written once per run; that is deliberate and
-   idempotent, and it repairs the ~220 byte shells the earlier build left behind. */
+   Two modes, split by the v2 marker. FIRST pass: every writable live chat is written,
+   which repairs the ~220 byte shells the discarded first C4 left behind — that pass
+   used no marker of its own, and a stale chatbox_lite_chats_disk_v1 on the device must
+   never be mistaken for evidence a body exists. LATER passes: incremental, writing only
+   chats the index has no positive size for (plus any index row still at bytes:0), so a
+   cold start stops rewriting the whole history. */
 
 /* Parse the index.json already on disk, to carry over positive byte sizes that this
    session has not written. This is NOT a boot read and NOT a skip source: a missing or
@@ -3859,10 +3859,33 @@ function chatDiskYield(){
 }
 const CHAT_BACKFILL_BATCH = 5;
 
+/* ------------------- C4.1 backfill marker (v2) -------------------
+   Set ONLY by a pass that reached its index write without aborting. Its one job is to
+   stop the full rewrite on every cold start: the first launch after this build does a
+   full pass (repairing anything the old build left), and later launches only fill in
+   chats the index has never recorded a positive size for.
+
+   Deliberately a NEW key: chatbox_lite_chats_disk_v1 belonged to the discarded first
+   C4 and is still set to "1" on devices that ran it. That stale key is never read and
+   never written here — reusing it would make a device claim "backfill complete" while
+   holding the shells that pass was supposed to repair. */
+const CHAT_BACKFILL_MARKER_KEY = "chatbox_lite_chats_backfill_v2";
+
+/* Read-only probe. Any failure (quota, private mode) reads as "not yet complete", so
+   the worst case is one extra full pass, never a skipped repair. */
+function chatBackfillMarkerSet(){
+  try{ return localStorage.getItem(CHAT_BACKFILL_MARKER_KEY) === "1"; }catch(e){ return false; }
+}
+function setChatBackfillMarker(){
+  try{ localStorage.setItem(CHAT_BACKFILL_MARKER_KEY, "1"); }catch(e){ console.warn(e); }
+}
+
 /* One pass over the live chats. Safe to call on every boot: it never throws, never
    clears LS, never evicts chats[], and never deletes a file. Bodies are written from
    live state.chats (post-loadState) so a writable live body always beats a stale or
-   shell file on disk — overwriting a ~220 byte shell is the intended repair. */
+   shell file on disk — overwriting a ~220 byte shell is the intended repair.
+   After the first completed pass it goes incremental: only chats the index has no
+   positive size for are written, so a cold start no longer rewrites the whole history. */
 let _chatBackfillRunning = false;
 async function chatMigrateToDiskIfNeeded(){
   if(_chatBackfillRunning) return false;
@@ -3874,15 +3897,22 @@ async function chatMigrateToDiskIfNeeded(){
     // Carry-over sizes for the index stitch. Read BEFORE any write so a row we do not
     // touch this session keeps the size it already reported.
     _chatIndexBytesCache = chatReadIndexBytes();
+    // Incremental mode: a completed pass already ran on this device. From here only
+    // chats with no positive index size are written. A chat the index knows nothing
+    // about — brand new, or added while offline — still gets its file.
+    const incremental = chatBackfillMarkerSet();
 
     let wrote = 0, skipped = 0, failed = 0;
     for(let i = 0; i < chats.length; i++){
       const chat = chats[i];
+      const id = String(chat.id);
+      const known = Number(_chatIndexBytesCache.get(id)) || 0;
+      if(incremental && known > 0){ skipped++; continue; }
       try{
         // Empty chats are refused by the guard inside chatPersistNow (returns 0), so a
         // brand-new chat with no text never gets a file and never overwrites one.
         const bytes = await chatPersistNow(chat);
-        if(bytes){ _chatDiskSizes.set(String(chat.id), bytes); wrote++; }
+        if(bytes){ _chatDiskSizes.set(id, bytes); wrote++; }
         else skipped++;
       }catch(e){ failed++; console.warn("[chatBackfill] " + (chat && chat.id), e); }
       if((i + 1) % CHAT_BACKFILL_BATCH === 0) await chatDiskYield();
@@ -3890,6 +3920,10 @@ async function chatMigrateToDiskIfNeeded(){
     // ONE index write, AFTER the loop, from _chatDiskSizes + carry-over. No mid-loop
     // index write, so this pass cannot zero a sibling row.
     await chatIndexPersist();
+    // Marker last, and only on a pass that got here without aborting: a partial run
+    // leaves it unset so the next launch retries the full sweep. Set in BOTH modes —
+    // the incremental pass keeps it set, so a failure cannot demote a good workspace.
+    setChatBackfillMarker();
     if(failed) console.warn("[chatBackfill] wrote " + wrote + ", skipped " + skipped + ", failed " + failed);
     return wrote > 0;
   }catch(e){
