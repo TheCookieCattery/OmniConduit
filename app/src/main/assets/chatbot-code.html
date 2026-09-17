@@ -3919,7 +3919,10 @@ async function chatMigrateToDiskIfNeeded(){
     }
     // ONE index write, AFTER the loop, from _chatDiskSizes + carry-over. No mid-loop
     // index write, so this pass cannot zero a sibling row.
-    await chatIndexPersist();
+    // Quiet-launch skip: a pass that wrote nothing and failed nothing has no new sizes
+    // to report, so index.json is left alone and its timestamp does not move. Nothing
+    // is lost — every row keeps whatever the previous pass already recorded.
+    if(wrote > 0 || failed > 0) await chatIndexPersist();
     // Marker last, and only on a pass that got here without aborting: a partial run
     // leaves it unset so the next launch retries the full sweep. Set in BOTH modes —
     // the incremental pass keeps it set, so a failure cannot demote a good workspace.
@@ -3983,6 +3986,56 @@ function chatContentLength(chat){
   const msgs = (chat && Array.isArray(chat.messages)) ? chat.messages : [];
   for(const m of msgs) if(m && typeof m.content === "string") n += m.content.length;
   return n;
+}
+
+/* ------------------- C5b: one hydration sweep after the backfill -------------------
+   Walks every chat once per launch and fills in any slot that is empty in memory but
+   has a real body on disk. This is the counterpart to C5a (which does the same thing
+   when the user opens one chat); this one catches the rest of the list without waiting
+   for a click.
+
+   Runs ONLY after chatMigrateToDiskIfNeeded() settles, so first paint is long done and
+   the disk writes above are finished. Never awaited by boot, never re-entered, and at
+   most one sweep per launch (_chatHydrateRan).
+
+   Same hard limits as C5a: LS stays the boot source and is never evicted; a chat that
+   already has text in memory is NEVER touched; a missing/unparseable/shell file is a
+   no-op; and a chat with no file stays empty rather than being invented. */
+let _chatHydrateRan = false;
+
+async function chatHydrateEmptyFromDiskOnce(){
+  if(_chatHydrateRan) return 0;
+  _chatHydrateRan = true;
+  if(!_chatDiskReady) return 0;
+  if(!chatDiskBridge()) return 0;
+  if(typeof chatReadFile !== "function" || typeof chatHasWritableContent !== "function") return 0;
+  const chats = (state && Array.isArray(state.chats)) ? state.chats : null;
+  if(!chats || !chats.length) return 0;
+  let changed = 0;
+  try{
+    for(let i = 0; i < chats.length; i++){
+      const live = chats[i];
+      if(!live || !live.id) continue;
+      // Only empty slots are candidates. Anything with text is left exactly as LS gave
+      // it, so this sweep cannot overwrite a good in-memory transcript.
+      if(chatHasWritableContent(live)) continue;
+      const disk = chatReadFile(live);
+      if(!disk || !chatHasWritableContent(disk)) continue;   // no file, or a shell: skip
+      state.chats[i] = disk;
+      changed++;
+      // Yield between rows: a long list of empty chats must not stall the UI thread.
+      if(changed % CHAT_BACKFILL_BATCH === 0) await chatDiskYield();
+    }
+    if(changed){
+      // Same persist+repaint path switchChat uses after a C5a hydrate, so the sidebar
+      // and the open transcript both reflect what was filled in.
+      saveState(); renderChatList(); renderMessages(); updateTopBar();
+      console.info("[chatHydrate] filled " + changed + " empty chat(s) from disk");
+    }
+  }catch(e){
+    console.warn("[chatHydrate] aborted", e);
+  }
+  return changed;
 }
 
 /* Called from switchChat AFTER the live chat is selected and painted.
@@ -14937,9 +14990,20 @@ async function handoffPlanToCode(){
   // C4-fixed: give every writable chat already in localStorage a chats/ file, once per
   // run. Deliberately NOT awaited — init() has already painted, and a long history must
   // not hold up boot. It yields between batches and never touches LS.
+  // C5b: after it settles, ONE sweep that fills in slots which are empty in memory but
+  // have a real body on disk. Chained off the same promise so it can never run before
+  // the writes above finish. Still not awaited by boot.
   try{
     if(typeof chatMigrateToDiskIfNeeded === "function"){
-      chatMigrateToDiskIfNeeded().catch(e => console.warn("[chatBackfill]", e));
+      chatMigrateToDiskIfNeeded()
+        .catch(e => console.warn("[chatBackfill]", e))
+        .then(() => {
+          try{
+            if(typeof chatHydrateEmptyFromDiskOnce === "function"){
+              return chatHydrateEmptyFromDiskOnce().catch(e => console.warn("[chatHydrate]", e));
+            }
+          }catch(e){ console.warn("[chatHydrate]", e); }
+        });
     }
   }catch(e){ console.warn(e); }
 }
