@@ -41,7 +41,7 @@ import java.net.URLDecoder
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var binding: ActivityMaOKinBinding
+    private lateinit var binding: ActivityMainBinding
 
     private val assetLoader = WebViewAssetLoader.Builder()
         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))

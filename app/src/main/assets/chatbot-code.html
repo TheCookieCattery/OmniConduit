@@ -3935,8 +3935,89 @@ async function chatMigrateToDiskIfNeeded(){
   }
 }
 
-/* Trailing debounce. Safe to call as often as you like (e.g. once per turn);
-   it must NEVER be called per streamed token. */
+/* ------------------- Disk READ path (C5a, hydrate-on-open only) -------------------
+   The FIRST code in this file that reads a chats/ file back. Scope is deliberately
+   tiny: it exists so an empty in-memory chat can be filled in from its own file when
+   the user opens it. It is NOT a boot path.
+
+   Rules this must keep obeying — these are the ones the discarded C5 broke:
+     - boot still goes through loadState(); finishPageLoader() must never call these;
+     - LS under LS_KEY stays the source of truth and is never evicted or trimmed;
+     - a chat that already has text in memory is NEVER touched, so opening a normal
+       chat cannot replace good bubbles with disk contents;
+     - a null/failed/garbage read is a no-op, never a state wipe.
+   Read primitives are the same ones the writer uses: deskReadB64Sync + decodeB64Text
+   against CHAT_DISK_FOLDER, with the name from chatFileName (one naming rule, one
+   folder, no second filesystem and no new bridge API). */
+
+/* id or chat object -> chat object, or null. Never throws. Returns null when the file
+   is missing, unparseable by chatFromJson, or itself has no writable content — a shell
+   on disk is not worth hydrating (that would recreate the empty-bubble bug). */
+function chatReadFile(idOrChat){
+  try{
+    const chat = (idOrChat && typeof idOrChat === "object") ? idOrChat : null;
+    const id = String(chat ? (chat.id || "") : (idOrChat || ""));
+    if(!id) return null;
+    if(!chatDiskBridge()){ chatDiskWarn("read bridge", null); return null; }
+    if(typeof chatFromJson !== "function" || typeof deskReadB64Sync !== "function") return null;
+    // Same name rule as the write path; falls back to a synthetic {id} when the caller
+    // only has an id, so a title change cannot make an existing file unreadable.
+    const name = chatFileName(chat || { id: id });
+    if(!name) return null;
+    const b64 = deskReadB64Sync(name, CHAT_DISK_FOLDER);
+    if(!b64) return null;
+    const txt = (typeof decodeB64Text === "function") ? decodeB64Text(b64) : "";
+    if(!txt) return null;
+    const disk = chatFromJson(txt);
+    if(!disk) return null;
+    if(!chatHasWritableContent(disk)) return null;   // shell on disk: ignore it
+    if(String(disk.id || "") !== id) disk.id = id;   // file is authoritative for content, not identity
+    return disk;
+  }catch(e){ console.warn("[chatReadFile]", e); return null; }
+}
+
+/* Total characters across message contents — the "which copy is richer" yardstick.
+   Used only for a log line, never as a skip/overwrite decision. */
+function chatContentLength(chat){
+  let n = 0;
+  const msgs = (chat && Array.isArray(chat.messages)) ? chat.messages : [];
+  for(const m of msgs) if(m && typeof m.content === "string") n += m.content.length;
+  return n;
+}
+
+/* Called from switchChat AFTER the live chat is selected and painted.
+   - live chat has text  -> do nothing to state (log the comparison only);
+   - live chat is empty AND disk has a writable body -> swap that slot in.
+   The swap never touches any other chat, never rewrites LS by itself (the caller's
+   saveState handles persist), and never runs when the read returned null. */
+function maybeHydrateChatFromDisk(id){
+  try{
+    const cid = String(id || "");
+    if(!cid) return false;
+    if(!Array.isArray(state && state.chats)) return false;
+    const idx = state.chats.findIndex(c => c && c.id === cid);
+    if(idx < 0) return false;
+    const live = state.chats[idx];
+    const liveOk = chatHasWritableContent(live);
+    if(liveOk){
+      // Not a boot read, not a hydration: just report how disk compares, then stop.
+      try{
+        const disk = chatReadFile(live);
+        if(disk) console.info("[chatDisk] open " + cid + " live msgs=" + live.messages.length +
+          " (" + chatContentLength(live) + " chars) vs disk msgs=" + disk.messages.length +
+          " (" + chatContentLength(disk) + " chars) — live wins, state untouched");
+      }catch(e){}
+      return false;
+    }
+    // Live is empty/blank: this is the one case worth reading the body for.
+    const disk = chatReadFile(live);
+    if(!disk) return false;
+    state.chats[idx] = disk;
+    console.info("[chatDisk] hydrated " + cid + " from disk (" + disk.messages.length + " msgs)");
+    return true;
+  }catch(e){ console.warn("[maybeHydrateChatFromDisk]", e); return false; }
+}
+
 function chatPersistDebounced(chatId){
   const id = String(chatId || "");
   if(!id) return;
@@ -5218,6 +5299,16 @@ function switchChat(id){
   // Debug panel is per-chat: drop the stale selection, keep the in-memory ring.
   chatDebugResetView();
   queueDiagnosticSave("switchChat");
+  // C5a: if this chat is empty in memory but has a real body on disk, fill it in and
+  // repaint. LS already held the full transcript for a normal chat, so this normally
+  // does nothing but log; it exists for the case where LS is empty and the file is not.
+  // Runs last on purpose: it may replace the state slot, so it must not race the render
+  // above. Never awaited, never touches LS beyond the caller's saveState.
+  try{
+    if(typeof maybeHydrateChatFromDisk === "function" && maybeHydrateChatFromDisk(id)){
+      saveState(); renderChatList(); renderMessages(); updateTopBar();
+    }
+  }catch(e){ console.warn("[switchChat] disk hydrate", e); }
 }
 
 /* Clear the LLM context but keep visible history. Inserts a divider marker.
