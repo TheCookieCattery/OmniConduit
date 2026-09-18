@@ -407,6 +407,112 @@ object HtmlShellSaver {
         return rows > 0
     }
 
+    // ---------------- App-files root (Chunk 1: helpers only, NOT wired up) ----------------
+    //
+    // Intended destination for library writes, replacing Download/OmniConduit/:
+    //   context.getExternalFilesDir(null)/<folder>/<name>
+    // i.e. /storage/emulated/0/Android/data/<applicationId>/files/<folder>/<name>
+    //
+    // These functions have NO caller yet: save(), list(), find(), readBytes() and
+    // delete() still use MediaStore/Download/OmniConduit (saveToDownloads) and the pre-Q
+    // fallback (legacyRoot). Wiring them in is a later chunk, so device behaviour is
+    // unchanged by this section. Deliberately unrelated to legacyRoot()/("htmlshell").
+
+    /**
+     * Root for app-owned library writes: files/ directly under the app's external dir.
+     * Null when external storage is unavailable — callers must treat that as a failure.
+     * NOTE: this tree is removed on uninstall and on "Clear data".
+     */
+    fun appFilesRoot(context: Context): File? = context.getExternalFilesDir(null)
+
+    /**
+     * Absolute path for a stored file: appFilesRoot/<folder>/<name>.
+     * folder may carry additional "/" segments (e.g. "codehistory/<slug>/history"), which
+     * are honored as REAL nested directories. Returns null when the root is unavailable or
+     * the resolved path would escape the root. Display/reporting only — never creates.
+     */
+    fun appFilesPath(context: Context, name: String, folder: String): String? {
+        val root = appFilesRoot(context) ?: return null
+        val f = resolveUnderRoot(root, sanitizeRelativeFolder(folder), sanitizeName(name))
+            ?: return null
+        return f.absolutePath
+    }
+
+    /**
+     * Write bytes under appFilesRoot/<folder>/<name>. Mirror of saveToDownloads() minus
+     * MediaStore: plain java.io.File, real nested directories, and the file's own absolute
+     * path reported as BOTH privateFile and publicPath.
+     *
+     * The caller passes the folder string unchanged — it is echoed back in Result.folder
+     * exactly as received, so callers comparing folder strings keep working.
+     *
+     * Returns null instead of throwing when the root is missing, the folder is unusable
+     * (empty / "." / ".." / absolute / escaping the root), or mkdirs()/write fails.
+     * The bridge maps null to fail() -> {"ok":false,...}.
+     */
+    fun saveToAppFiles(
+        context: Context,
+        bytes: ByteArray,
+        name: String,
+        mime: String,
+        folder: String
+    ): Result? {
+        val root = appFilesRoot(context) ?: return null
+        val safeName = sanitizeName(name)
+        val rel = sanitizeRelativeFolder(folder)
+        val target = resolveUnderRoot(root, rel, safeName) ?: return null
+        val dir = target.parentFile ?: return null
+        if (!dir.exists() && !dir.mkdirs()) return null
+        if (!dir.isDirectory) return null
+        return try {
+            target.writeBytes(bytes)
+            val path = target.absolutePath
+            Result(target, path, folder)
+        } catch (e: Exception) {
+            Log.w(TAG, "saveToAppFiles failed: ${target.absolutePath}", e)
+            null
+        }
+    }
+
+    /**
+     * Sanitize a RELATIVE folder path of one or more path segments ("a", "a/b",
+     * "codehistory/<slug>/history"). Each segment goes through sanitizeSegment; "" and
+     * "." / ".." segments are dropped. Unlike sanitizeFolder() this does NOT collapse to
+     * Drafts, does NOT restrict to the two known parents, and does NOT cap the depth — it
+     * only guarantees a safe path. Returns "" for a root-level (no-subfolder) target.
+     * sanitizeSegment() already maps both "/" and "\" to "_", so no segment can smuggle
+     * a separator through.
+     */
+    private fun sanitizeRelativeFolder(raw: String?): String {
+        val t = raw?.trim().orEmpty()
+        if (t.isBlank()) return ""
+        val out = ArrayList<String>()
+        for (part in t.split('/')) {
+            val seg = sanitizeSegment(part)
+            if (seg.isNotEmpty() && seg != "." && seg != "..") out.add(seg)
+        }
+        return out.joinToString("/")
+    }
+
+    /**
+     * Build a File under root, or null when the result would escape it. Defense in depth
+     * on top of sanitizeSegment(): canonical-path prefix check (also catches symlink
+     * tricks), and sanitizeName() has already stripped any separator from name.
+     */
+    private fun resolveUnderRoot(root: File, relFolder: String, safeName: String): File? {
+        val dir = if (relFolder.isEmpty()) root else File(root, relFolder)
+        val target = File(dir, safeName)
+        return try {
+            val rootPath = root.canonicalPath
+            val targetPath = target.canonicalPath
+            if (targetPath != rootPath && !targetPath.startsWith(rootPath + File.separator)) null
+            else target
+        } catch (e: Exception) {
+            Log.w(TAG, "resolveUnderRoot failed: $relFolder/$safeName", e)
+            null
+        }
+    }
+
     // ---------------- API < 29 : legacy app-private fallback ----------------
 
     @SuppressLint("ObsoleteSdkInt")
