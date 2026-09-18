@@ -84,14 +84,26 @@ object HtmlShellSaver {
 
     /**
      * Write bytes into the current store. folder is sanitized; blank -> Drafts.
-     * On API 29+ an existing row with the same folder+name is overwritten in
-     * place (no "file (1).html").
+     *
+     * On API 29+ new library writes go to the app-owned external files dir
+     * (Android/data/<pkg>/files/<folder>/<name>) via saveToAppFiles. An existing file at
+     * the same folder+name is overwritten in place (plain File write, no "file (1).html").
+     *
+     * saveToDownloads() (MediaStore/Download/OmniConduit) is deliberately NOT called here
+     * anymore. It is retained unchanged as the READER for the old public tree until the
+     * remaining read paths move over.
+     *
+     * Note: if saveToAppFiles fails (returns null) this now throws. The existing bridge
+     * catch already turns that into {"ok":false,...}; it must not silently fall back to
+     * Download/OmniConduit or files/htmlshell, so that no new file ever lands there again.
+     * Pre-Q (API < 29) is unchanged: saveLegacy into getExternalFilesDir("htmlshell").
      */
     fun save(context: Context, bytes: ByteArray, name: String, mime: String, folder: String? = null): Result {
         val safeName = sanitizeName(name)
         val folderName = sanitizeFolder(folder)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            saveToDownloads(context, bytes, safeName, mime, folderName)
+            saveToAppFiles(context, bytes, safeName, mime, folderName)
+                ?: throw java.io.IOException("saveToAppFiles failed: $folderName/$safeName")
         } else {
             saveLegacy(context, bytes, safeName, mime, folderName)
         }

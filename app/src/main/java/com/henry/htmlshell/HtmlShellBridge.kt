@@ -51,7 +51,10 @@ class HtmlShellBridge(private val context: Context) {
         return try {
             if (name.isNullOrBlank()) return fail("empty filename")
             if (base64.isNullOrBlank()) return fail("empty content")
-            HtmlShellSaver.migrateIfNeeded(context)
+            // No migrateIfNeeded on this WRITE path: the one-shot migration copies
+            // files/htmlshell -> Download/OmniConduit, so leaving it here would re-create
+            // the public tree we are moving away from. It still runs from the read
+            // entries (listFiles/readFile/deleteFile) only.
             val bytes = Base64.decode(base64, Base64.DEFAULT)
             val mimeType = mime?.takeIf { it.isNotBlank() } ?: HtmlShellSaver.guessMime(name)
             val result = HtmlShellSaver.save(context, bytes, name, mimeType, folder)
