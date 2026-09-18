@@ -58,6 +58,10 @@ object HtmlShellSaver {
     const val MICROAPPS_FOLDER = "microapps"
     const val CODEHISTORY_FOLDER = "codehistory"
     const val CHATS_FOLDER = "chats"
+
+    /** Third level under codehistory/<slug>/, holding one file per desk history entry. */
+    private const val HISTORY_FOLDER = "history"
+
     private val NESTED_PARENTS = setOf(
         MICROAPPS_FOLDER.lowercase(),
         CODEHISTORY_FOLDER.lowercase(),
@@ -70,14 +74,16 @@ object HtmlShellSaver {
     /** Legacy prefix for files saved under the old htmlshell folder. Read-only fallback. */
     private val LEGACY_RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/htmlshell/"
 
-    /** Metadata of one stored file; uri is null on the pre-Q legacy fallback. */
+    /** Metadata of one stored file; uri is null on the pre-Q legacy fallback and on
+     *  every app-files row (those are read by savedPath, set only by appFileRow). */
     data class StoredFile(
         val name: String,
         val folder: String,
         val mime: String,
         val size: Long,
         val mtime: Long,
-        val uri: Uri?
+        val uri: Uri?,
+        val savedPath: String = ""
     )
 
     data class Result(val privateFile: File, val publicPath: String?, val folder: String)
@@ -156,26 +162,38 @@ object HtmlShellSaver {
         return Result(out, out.absolutePath, "")
     }
 
-    /** List files: folder == null -> everything under Download/OmniConduit (folder "" for
-     *  legacy rows without a subfolder); folder != null -> only that exact folder. */
+    /** List files. On Q+: app-files root FIRST (Android/data/<pkg>/files/...), then the old
+     *  Download/OmniConduit tree as a read-only fallback so files saved before the move
+     *  still appear. Nothing is copied between the two roots.
+     *  folder == null -> everything (folder "" for rows without a subfolder);
+     *  folder != null -> only that exact folder. */
     fun list(context: Context, folder: String?): List<StoredFile> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            listFromDownloads(context, folder)
+            val out = ArrayList<StoredFile>()
+            out.addAll(listFromAppFiles(context, folder))
+            out.addAll(listFromDownloads(context, folder))
+            out.sortWith(compareBy<StoredFile> { it.folder }.thenByDescending { it.mtime })
+            out
         } else {
             listLegacy(context, folder)
         }
     }
 
-    /** Newest row matching name (folder == null -> across all of OmniConduit, else exact folder). */
+    /** Newest row matching name. On Q+: app-files first (folder == null -> across the whole
+     *  app-files root, else that exact folder at any depth), then Download/OmniConduit. */
     fun find(context: Context, name: String, folder: String?): StoredFile? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            findFromDownloads(context, name, folder)
+            findFromAppFiles(context, name, folder)
+                ?: findFromDownloads(context, name, folder)
         } else {
             findLegacy(context, name, folder)
         }
     }
 
     fun readBytes(context: Context, stored: StoredFile): ByteArray? {
+        // App-files rows are identified by savedPath (uri is null for them, same as the
+        // pre-Q rows) and are always read from disk.
+        if (stored.savedPath.isNotEmpty()) return readAppFile(context, stored)
         val uri = stored.uri
         if (uri != null) {
             return try {
@@ -195,10 +213,11 @@ object HtmlShellSaver {
         }
     }
 
-    /** Delete one file in one folder. Returns false when no row/file matched. */
+    /** Delete one file in one folder. On Q+: app-files first, then Download/OmniConduit.
+     *  Returns false when neither store has a matching file. */
     fun delete(context: Context, name: String, folder: String): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            deleteFromDownloads(context, name, folder)
+            deleteFromAppFiles(context, name, folder) || deleteFromDownloads(context, name, folder)
         } else {
             deleteLegacy(context, name, folder)
         }
@@ -523,6 +542,112 @@ object HtmlShellSaver {
             Log.w(TAG, "resolveUnderRoot failed: $relFolder/$safeName", e)
             null
         }
+    }
+
+    // ---------------- App-files readers (Chunk 3: read side of the app-files root) ----------------
+
+    /**
+     * List files under appFilesRoot. folder == null -> everything reachable under the root;
+     * folder != null -> exactly that directory, non-recursive.
+     *
+     * Unlike the MediaStore fallback this walks REAL directories, so there is no
+     * one-nested-level cap: a 3-level folder ("codehistory/<slug>/history") lists fine.
+     * Rows carry uri == null, so readBytes() resolves them by path on any API level.
+     * Returns an empty list (never throws) when the root is missing or unreadable.
+     */
+    private fun listFromAppFiles(context: Context, folder: String?): List<StoredFile> {
+        val root = appFilesRoot(context) ?: return emptyList()
+        val out = ArrayList<StoredFile>()
+        try {
+            if (folder != null) {
+                val rel = sanitizeRelativeFolder(folder)
+                val dir = if (rel.isEmpty()) root else File(root, rel)
+                collectAppFilesDir(out, dir, rel)
+                return out
+            }
+            if (!root.exists()) return emptyList()
+            collectAppFilesDir(out, root, "")
+            for (d in root.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
+                collectAppFilesDir(out, d, d.name)
+                // Recurse into reserved parents so microapps/<slug> and
+                // codehistory/<slug>/history are visible in a full listing.
+                if (d.name.lowercase() in NESTED_PARENTS) {
+                    for (g in d.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
+                        collectAppFilesDir(out, g, d.name + "/" + g.name)
+                        if (g.name.equals(HISTORY_FOLDER, ignoreCase = true)) {
+                            for (h in g.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
+                                collectAppFilesDir(out, h, d.name + "/" + g.name + "/" + h.name)
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "listFromAppFiles failed", e)
+        }
+        return out
+    }
+
+    /**
+     * Newest file matching name under appFilesRoot. folder != null -> exactly that
+     * directory (works at any depth); folder == null -> search every reachable directory
+     * and take the newest mtime, mirroring findFromDownloads(folder = null).
+     */
+    private fun findFromAppFiles(context: Context, name: String, folder: String?): StoredFile? {
+        val root = appFilesRoot(context) ?: return null
+        return try {
+            if (folder != null) {
+                val rel = sanitizeRelativeFolder(folder)
+                val f = resolveUnderRoot(root, rel, sanitizeName(name)) ?: return null
+                appFileRow(f, rel)
+            } else {
+                listFromAppFiles(context, null)
+                    .filter { it.name == name }
+                    .maxByOrNull { it.mtime }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "findFromAppFiles failed", e)
+            null
+        }
+    }
+
+    /** Read one app-files row by absolute path (rows from listFromAppFiles/findFromAppFiles). */
+    private fun readAppFile(context: Context, stored: StoredFile): ByteArray? {
+        val root = appFilesRoot(context)
+        val rel = sanitizeRelativeFolder(stored.folder)
+        val f = if (stored.savedPath.isNotEmpty()) File(stored.savedPath)
+                else resolveUnderRoot(root ?: return null, rel, sanitizeName(stored.name))
+        return try {
+            if (f != null && f.isFile) f.readBytes() else null
+        } catch (e: Exception) {
+            Log.w(TAG, "app-files read failed: ${f?.absolutePath}", e)
+            null
+        }
+    }
+
+    /** Delete one app-files row. Returns false when no regular file matched. */
+    private fun deleteFromAppFiles(context: Context, name: String, folder: String): Boolean {
+        val root = appFilesRoot(context) ?: return false
+        return try {
+            val rel = sanitizeRelativeFolder(folder)
+            val f = resolveUnderRoot(root, rel, sanitizeName(name)) ?: return false
+            f.isFile && f.delete()
+        } catch (e: Exception) {
+            Log.w(TAG, "app-files delete failed", e)
+            false
+        }
+    }
+
+    /** One directory, non-recursive. Records each row's absolute path for a by-path read. */
+    private fun collectAppFilesDir(out: MutableList<StoredFile>, dir: File, folder: String) {
+        for (f in dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()) {
+            appFileRow(f, folder)?.let { out.add(it) }
+        }
+    }
+
+    private fun appFileRow(f: File, folder: String): StoredFile? {
+        if (!f.isFile || f.name.isBlank()) return null
+        return StoredFile(f.name, folder, guessMime(f.name), f.length(), f.lastModified(), null, f.absolutePath)
     }
 
     // ---------------- API < 29 : legacy app-private fallback ----------------

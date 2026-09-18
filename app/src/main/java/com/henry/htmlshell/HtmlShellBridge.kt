@@ -103,14 +103,13 @@ class HtmlShellBridge(private val context: Context) {
 
     /**
      * JS API: window.HtmlShell.listFiles() -> String (JSON array)
-     * Every file under Download/OmniConduit (root + one-level folders); NO basename
-     * dedupe. Each entry: {name, folder, mime, size, mtime} (folder "" = legacy rows
-     * without a subfolder).
+     * Every file under the app-files root, plus the old Download/OmniConduit tree as a
+     * read-only fallback; NO basename dedupe. Each entry: {name, folder, mime, size, mtime}
+     * (folder "" = rows without a subfolder).
      */
     @JavascriptInterface
     fun listFiles(): String {
         return try {
-            HtmlShellSaver.migrateIfNeeded(context)
             val arr = JSONArray()
             for (e in HtmlShellSaver.list(context, null)) addEntry(arr, e)
             arr.toString()
@@ -127,7 +126,6 @@ class HtmlShellBridge(private val context: Context) {
     @JavascriptInterface
     fun listFiles(folder: String?): String {
         return try {
-            HtmlShellSaver.migrateIfNeeded(context)
             val arr = JSONArray()
             for (e in HtmlShellSaver.list(context, HtmlShellSaver.sanitizeFolder(folder))) addEntry(arr, e)
             arr.toString()
@@ -139,13 +137,12 @@ class HtmlShellBridge(private val context: Context) {
 
     /**
      * JS API: window.HtmlShell.readFile(name) -> String (JSON object)
-     * Newest match across all of Download/OmniConduit; result includes its folder:
-     * {ok, name, folder, mime, size, base64}.
+     * Newest match across the app-files root, then Download/OmniConduit; result includes
+     * its folder: {ok, name, folder, mime, size, base64}.
      */
     @JavascriptInterface
     fun readFile(name: String?): String {
         return try {
-            HtmlShellSaver.migrateIfNeeded(context)
             val clean = validateFileName(name)
             if (clean == null) return fail("invalid filename: single path segment only (no / \\ .. or control chars)")
             val hit = HtmlShellSaver.find(context, clean, null)
@@ -164,7 +161,6 @@ class HtmlShellBridge(private val context: Context) {
     @JavascriptInterface
     fun readFile(name: String?, folder: String?): String {
         return try {
-            HtmlShellSaver.migrateIfNeeded(context)
             val clean = validateFileName(name)
             if (clean == null) return fail("invalid filename: single path segment only (no / \\ .. or control chars)")
             val hit = HtmlShellSaver.find(context, clean, HtmlShellSaver.sanitizeFolder(folder))
@@ -178,13 +174,13 @@ class HtmlShellBridge(private val context: Context) {
 
     /**
      * JS API: window.HtmlShell.deleteFile(name, folder) -> String (JSON object)
-     * Deletes one MediaStore row in one folder (blank folder -> Drafts).
+     * Deletes one file in one folder (blank folder -> Drafts) from the app-files root,
+     * falling back to the old Download/OmniConduit tree.
      * Returns {ok:true, name, folder} or {ok:false, error}.
      */
     @JavascriptInterface
     fun deleteFile(name: String?, folder: String?): String {
         return try {
-            HtmlShellSaver.migrateIfNeeded(context)
             val clean = validateFileName(name)
             if (clean == null) return fail("invalid filename: single path segment only (no / \\ .. or control chars)")
             val f = HtmlShellSaver.sanitizeFolder(folder)
