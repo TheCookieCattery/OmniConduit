@@ -464,8 +464,10 @@ object HtmlShellSaver {
      */
     fun appFilesPath(context: Context, name: String, folder: String): String? {
         val root = appFilesRoot(context) ?: return null
-        val f = resolveUnderRoot(root, sanitizeRelativeFolder(folder), sanitizeName(name))
-            ?: return null
+        val f = resolveUnderRoot(
+            root,
+            joinRelative(sanitizeRelativeFolder(folder), sanitizeRelativeName(name))
+        ) ?: return null
         return f.absolutePath
     }
 
@@ -489,9 +491,11 @@ object HtmlShellSaver {
         folder: String
     ): Result? {
         val root = appFilesRoot(context) ?: return null
-        val safeName = sanitizeName(name)
-        val rel = sanitizeRelativeFolder(folder)
-        val target = resolveUnderRoot(root, rel, safeName) ?: return null
+        // A name may carry its own relative path ("history/<id>.html" — the desk history
+        // contract). Sanitize it AS A PATH so those become real directories instead of
+        // being flattened to "history_<id>.html". A plain basename is unaffected.
+        val rel = joinRelative(sanitizeRelativeFolder(folder), sanitizeRelativeName(name))
+        val target = resolveUnderRoot(root, rel) ?: return null
         val dir = target.parentFile ?: return null
         if (!dir.exists() && !dir.mkdirs()) return null
         if (!dir.isDirectory) return null
@@ -526,20 +530,48 @@ object HtmlShellSaver {
     }
 
     /**
+     * Sanitize a file NAME that may itself be a relative path ("history/<id>.html").
+     * Splits on "/" and sanitizes each segment, so a multi-segment name builds real
+     * directories. A segment that sanitizes to nothing contributes nothing (no empty
+     * path component). The LAST surviving segment keeps sanitizeName()'s safety net
+     * (a fully mangled name still becomes "file_<ts>" rather than an empty string).
+     *
+     * Why not sanitizeName() alone: that is a SINGLE-SEGMENT sanitizer and maps "/" to "_"
+     * on purpose, which is exactly how "history/<id>.html" became the flat
+     * "history_<id>.html". It stays untouched for the MediaStore and single-segment
+     * callers; only this app-files path treats the name as a path.
+     */
+    private fun sanitizeRelativeName(raw: String?): String {
+        val t = raw?.trim().orEmpty()
+        if (t.isBlank()) return sanitizeName(t)
+        val out = ArrayList<String>()
+        for (part in t.split('/')) {
+            val seg = sanitizeSegment(part)
+            if (seg.isNotEmpty() && seg != "." && seg != "..") out.add(seg)
+        }
+        if (out.isEmpty()) return sanitizeName(t)
+        return out.joinToString("/")
+    }
+
+    /** Join two sanitized relative paths, skipping an empty side. */
+    private fun joinRelative(a: String, b: String): String =
+        if (a.isEmpty()) b else if (b.isEmpty()) a else "$a/$b"
+
+    /**
      * Build a File under root, or null when the result would escape it. Defense in depth
      * on top of sanitizeSegment(): canonical-path prefix check (also catches symlink
-     * tricks), and sanitizeName() has already stripped any separator from name.
+     * tricks). `rel` is a single relative path whose every segment has already been
+     * sanitized by sanitizeRelativeFolder()/sanitizeRelativeName().
      */
-    private fun resolveUnderRoot(root: File, relFolder: String, safeName: String): File? {
-        val dir = if (relFolder.isEmpty()) root else File(root, relFolder)
-        val target = File(dir, safeName)
+    private fun resolveUnderRoot(root: File, rel: String): File? {
+        val target = if (rel.isEmpty()) root else File(root, rel)
         return try {
             val rootPath = root.canonicalPath
             val targetPath = target.canonicalPath
             if (targetPath != rootPath && !targetPath.startsWith(rootPath + File.separator)) null
             else target
         } catch (e: Exception) {
-            Log.w(TAG, "resolveUnderRoot failed: $relFolder/$safeName", e)
+            Log.w(TAG, "resolveUnderRoot failed: $rel", e)
             null
         }
     }
@@ -563,6 +595,17 @@ object HtmlShellSaver {
                 val rel = sanitizeRelativeFolder(folder)
                 val dir = if (rel.isEmpty()) root else File(root, rel)
                 collectAppFilesDir(out, dir, rel)
+                // A requested folder ("codehistory/<slug>") also contains a real
+                // history/ subdirectory of snapshots: report those rows too, with the
+                // deeper folder so a by-path read resolves them. Nested rows are appended
+                // AFTER the direct ones rather than sorting them away.
+                for (g in dir.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
+                    if (g.name.equals(HISTORY_FOLDER, ignoreCase = true)) {
+                        for (h in g.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
+                            collectAppFilesDir(out, h, joinRelative(joinRelative(rel, g.name), h.name))
+                        }
+                    }
+                }
                 return out
             }
             if (!root.exists()) return emptyList()
@@ -598,11 +641,18 @@ object HtmlShellSaver {
         return try {
             if (folder != null) {
                 val rel = sanitizeRelativeFolder(folder)
-                val f = resolveUnderRoot(root, rel, sanitizeName(name)) ?: return null
+                // A multi-segment name ("history/<id>.html") maps to a real nested path;
+                // a leading plain name maps to rel/<name>.
+                val f = resolveUnderRoot(root, joinRelative(rel, sanitizeRelativeName(name)))
+                    ?: return null
                 appFileRow(f, rel)
+                    ?: flatHistoryFallback(context, name, rel)?.let { appFileRow(it, rel) }
             } else {
+                // folder == null: match the basename, or the FLAT pre-fix name
+                // ("history_<id>.html") so old snapshots are still findable by their
+                // original "history/<id>.html" lookup name.
                 listFromAppFiles(context, null)
-                    .filter { it.name == name }
+                    .filter { it.name == sanitizeName(name) || it.savedPath.endsWith(sanitizeName(name)) }
                     .maxByOrNull { it.mtime }
             }
         } catch (e: Exception) {
@@ -611,31 +661,61 @@ object HtmlShellSaver {
         }
     }
 
-    /** Read one app-files row by absolute path (rows from listFromAppFiles/findFromAppFiles). */
+    /**
+     * Read one app-files row by absolute path (rows from listFromAppFiles/findFromAppFiles).
+     * Falls back to the FLAT pre-fix name ("history_<id>.html") so snapshots written before
+     * the multi-segment name fix still load.
+     */
     private fun readAppFile(context: Context, stored: StoredFile): ByteArray? {
         val root = appFilesRoot(context)
         val rel = sanitizeRelativeFolder(stored.folder)
         val f = if (stored.savedPath.isNotEmpty()) File(stored.savedPath)
-                else resolveUnderRoot(root ?: return null, rel, sanitizeName(stored.name))
+                else resolveUnderRoot(root ?: return null, joinRelative(rel, sanitizeRelativeName(stored.name)))
         return try {
-            if (f != null && f.isFile) f.readBytes() else null
+            if (f != null && f.isFile) f.readBytes()
+            else {
+                val flat = flatHistoryFallback(context, stored.name, rel)
+                if (flat != null && flat.isFile) flat.readBytes() else null
+            }
         } catch (e: Exception) {
             Log.w(TAG, "app-files read failed: ${f?.absolutePath}", e)
             null
         }
     }
 
-    /** Delete one app-files row. Returns false when no regular file matched. */
+    /** Delete one app-files row. Returns false when no regular file matched.
+     *  Also removes the FLAT pre-fix name ("history_<id>.html") when that is what exists. */
     private fun deleteFromAppFiles(context: Context, name: String, folder: String): Boolean {
         val root = appFilesRoot(context) ?: return false
         return try {
             val rel = sanitizeRelativeFolder(folder)
-            val f = resolveUnderRoot(root, rel, sanitizeName(name)) ?: return false
-            f.isFile && f.delete()
+            val f = resolveUnderRoot(root, joinRelative(rel, sanitizeRelativeName(name)))
+            if (f != null && f.isFile && f.delete()) return true
+            val flat = flatHistoryFallback(context, name, rel)
+            flat != null && flat.isFile && flat.delete()
         } catch (e: Exception) {
             Log.w(TAG, "app-files delete failed", e)
             false
         }
+    }
+
+    /**
+     * Legacy flat-name fallback for a missing nested path. Before the multi-segment name
+     * fix, saveFile("history/<id>.html", ..., "codehistory/<slug>") wrote the separator
+     * flattened to "_" — one directory UP from the intended parent. So map
+     * <folder>/history/<id>.html -> <folder>/history_<id>.html. Returns null when the name
+     * has no parent segment to fold, so ordinary single-segment names are unaffected.
+     * Read-only: never rewrites or moves the old file.
+     */
+    private fun flatHistoryFallback(context: Context, name: String, relFolder: String): File? {
+        val relName = sanitizeRelativeName(name)
+        val idx = relName.lastIndexOf('/')
+        if (idx <= 0 || idx >= relName.length - 1) return null
+        val parent = relName.substring(0, idx)
+        val base = relName.substring(idx + 1)
+        val flat = parent.replace('/', '_') + "_" + base
+        val root = appFilesRoot(context) ?: return null
+        return resolveUnderRoot(root, joinRelative(relFolder, flat))
     }
 
     /** One directory, non-recursive. Records each row's absolute path for a by-path read. */
