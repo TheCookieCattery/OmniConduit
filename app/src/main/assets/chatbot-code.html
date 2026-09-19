@@ -1397,6 +1397,20 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
       <div class="tab-panel" data-panel="costs" style="display:none">
         <p class="hint" data-i18n="costs.intro">USD per 1M tokens. Estimates only — edit when the vendor changes list prices. Applied to Kimi / Moonshot and DeepSeek. Other providers show tokens only.</p>
+
+        <h4 data-i18n="costs.rc.title">Rate cards</h4>
+        <div class="form-row"><label data-i18n="costs.rc.costing">Costing AI (needs web search)</label>
+          <select id="cfg_cost_costing_model"></select>
+          <span class="hint" data-i18n="costs.rc.costing.hint">Update-from-web (next chunk) will use this model; it must be able to search the web.</span>
+        </div>
+        <div class="form-row">
+          <div id="cfg_cost_cards_list"></div>
+          <span class="hint" data-i18n="costs.rc.hint">Per-model price sheets, saved beside the rates below. A card is used when one exists for the selected model; otherwise the rows below decide the price.</span>
+        </div>
+        <div class="form-row">
+          <button type="button" class="btn ghost" id="cfg_cost_cards_copy" data-i18n="costs.rc.copy">Copy cards JSON</button>
+        </div>
+
         <h4 data-i18n="costs.kimi.title">Kimi / Moonshot</h4>
         <div class="form-row"><label data-i18n="costs.kimi.k3">Kimi K3 · miss / cache hit / output</label>
           <div class="cost-triple">
@@ -1524,6 +1538,23 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
     </div>
     <div class="modal-footer">
       <button class="btn ghost" id="versionsDoneBtn" data-i18n="versions.done">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Rate card editor. Reuses the shared .modal look; no new tab, no new navigation. -->
+<div class="modal-mask hide" id="costCardModal">
+  <div class="modal">
+    <div class="modal-header"><h3 id="costCardTitle" data-i18n="costs.card.title">Rate card</h3><button class="icon-btn" id="costCardClose" aria-label="Close">✕</button></div>
+    <div class="modal-body">
+      <p class="hint" data-i18n="costs.card.hint">JSON for one model. USD per 1M tokens. Estimate only — never an invoice.</p>
+      <textarea id="costCardText" spellcheck="false" rows="16" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;background:var(--bg-2);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:10px;resize:vertical"></textarea>
+      <p class="hint" id="costCardErr" style="color:var(--danger,#e5484d)"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn ghost" id="costCardClear" data-i18n="costs.card.clear">Clear card</button>
+      <button class="btn ghost" id="costCardCancel" data-i18n="modal.cancel">Cancel</button>
+      <button class="btn primary" id="costCardSave" data-i18n="modal.save">Save</button>
     </div>
   </div>
 </div>
@@ -2060,6 +2091,14 @@ const I18N = {
     "settings.tab.costs":"Costs",
     "settings.tab.about":"About",
     "costs.intro":"USD per 1M tokens. Estimates only — edit when the vendor changes list prices. Applied to Kimi / Moonshot and DeepSeek. Other providers show tokens only.",
+    "costs.rc.title":"Rate cards",
+    "costs.rc.costing":"Costing AI (needs web search)",
+    "costs.rc.costing.hint":"Update-from-web (next chunk) will use this model; it must be able to search the web.",
+    "costs.rc.hint":"Per-model price sheets, saved beside the rates below. A card is used when one exists for the selected model; otherwise the rows below decide the price.",
+    "costs.rc.copy":"Copy cards JSON",
+    "costs.card.title":"Rate card",
+    "costs.card.hint":"JSON for one model. USD per 1M tokens. Estimate only — never an invoice.",
+    "costs.card.clear":"Clear card",
     "costs.kimi.title":"Kimi / Moonshot",
     "costs.kimi.k3":"Kimi K3 · miss / cache hit / output",
     "costs.kimi.k26":"Kimi K2.6 · miss / cache hit / output",
@@ -2577,6 +2616,14 @@ const I18N = {
     "settings.tab.costs":"费用",
     "settings.tab.about":"说明",
     "costs.intro":"单位：美元 / 百万 tokens。仅为估算，价目变了就在这里改。只用于 Kimi / Moonshot 和 DeepSeek；其他供应商只显示 token。",
+    "costs.rc.title":"价目卡",
+    "costs.rc.costing":"计价 AI（需要联网搜索）",
+    "costs.rc.costing.hint":"下一版的“联网更新”会用这个模型；它必须能搜索网页。",
+    "costs.rc.hint":"按模型保存的价目表，与下面的费率并存。选中模型有价目卡时以卡为准，否则按下面的费率计算。",
+    "costs.rc.copy":"复制价目卡 JSON",
+    "costs.card.title":"价目卡",
+    "costs.card.hint":"单个模型的 JSON。单位美元 / 百万 tokens。仅为估算，不是账单。",
+    "costs.card.clear":"清除价目卡",
     "costs.kimi.title":"Kimi / 月之暗面",
     "costs.kimi.k3":"Kimi K3 · 未命中 / 缓存命中 / 输出",
     "costs.kimi.k26":"Kimi K2.6 · 未命中 / 缓存命中 / 输出",
@@ -11521,14 +11568,17 @@ function validateCostCard(obj){
 function costCardKey(providerId, modelId){
   return String(providerId || "") + "::" + String(modelId || "");
 }
-/* Returns a validated card for a model id, or null. Never throws. */
+/* Returns a validated card for a model id, or null. Never throws.
+   Accepts either a full "provider::model" id or a bare model name; the key is
+   providerId::modelId, matching what setCostCard() stores. A bare name that
+   costProviderKind cannot attribute resolves to "::name" and simply misses,
+   which is the same as having no card. */
 function getCostCard(modelId){
   try{
     const info = costProviderKind(modelId);
     const store = getCosts().cards;
     if(!store) return null;
-    const key = costCardKey(info.prov, info.model);
-    const raw = store[key];
+    const raw = store[costCardKey(info.prov, info.model)];
     if(!raw) return null;
     const v = validateCostCard(raw);
     return v.ok ? v.card : null;
@@ -11537,17 +11587,30 @@ function getCostCard(modelId){
     return null;
   }
 }
-/* Validates then writes state.costs.cards[key] and persists. Returns {ok, card, error}. */
-function setCostCard(card){
+/* Validates then writes state.costs.cards[key] and persists. Returns {ok, card, error}.
+   The key is providerId::modelId. A card's own model_id is a BARE model name with no
+   "::", so it cannot carry the provider on its own — the caller that knows which row
+   was edited must pass the provider in. Falling back to costProviderKind(bare) would
+   resolve prov to "" and file the card under "::model", which getCostCard() never
+   looks up. */
+function setCostCard(card, providerId){
   const v = validateCostCard(card);
   if(!v.ok) return v;
   try{
-    const info = costProviderKind(v.card.model_id);
-    const prov = info.prov;
-    const model = info.model;
+    const model = String(v.card.model_id || "").trim();
+    let prov = String(providerId || "").trim();
+    if(!prov && model.includes("::")){
+      const split = costProviderKind(model);
+      prov = split.prov;
+    }
     const key = costCardKey(prov, model);
     if(!state.costs || typeof state.costs !== "object") state.costs = {};
     if(!state.costs.cards || typeof state.costs.cards !== "object") state.costs.cards = {};
+    /* Stamp BOTH counters. Without costsVer, a fresh install persisted a blob whose
+       costsVer was undefined, so the next getCosts() ran the one-time migration again
+       on every load. That migration preserves cards, but leaving the stamp off keeps
+       the "runs once" contract honest. cardsVer records the card schema. */
+    state.costs.costsVer = DEFAULT_COSTS.costsVer;
     state.costs.cardsVer = DEFAULT_COSTS.cardsVer;
     state.costs.cards[key] = v.card;
     try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
@@ -13098,6 +13161,9 @@ function openSettings(){
   document.getElementById("cfg_ollama_protocol").value = c.ollama.protocol || "auto";
   const cfgGen = document.getElementById("cfg_general_system"); if(cfgGen) cfgGen.value = state.general.generalSystemPrompt || state.general.systemPrompt || "";
   populateTitleModelSelect();
+  /* Rate cards: dropdown + per-model rows. Read-only rebuild, no network. */
+  if(typeof populateCostingModelSelect === "function") populateCostingModelSelect();
+  if(typeof renderCostCards === "function") renderCostCards();
   const sef = document.getElementById("cfg_search_effort"); if(sef) sef.value = state.general.searchEffort || "low";
   const _tpc = document.getElementById("cfg_title_prompt_chat");
   const _tpk = document.getElementById("cfg_title_prompt_code");
@@ -14006,6 +14072,284 @@ function resolveCostingModelId(){
     || tryId(state.general && state.general.titleModel)
     || (all[0] && all[0].id)
     || "";
+}
+/* ===================== Rate cards UI (chunk 2) =====================
+   Settings > Costs: one dropdown that pins the costing model, one row per
+   selectable model with a badge + Edit, and a single footer Copy button.
+   Rows are read from state.config, NOT from a hardcoded list, so the panel
+   tracks whatever providers the user actually configured. No network here:
+   nothing in this block calls fetch/oneShotLLM, and changing the dropdown
+   only writes state. Update-from-web is a later chunk and hangs off the
+   costingModelId this section persists. */
+function costCardProviderIds(){
+  const ids = ["openai","kimi","claude","gemini","ollama"];
+  try{
+    const slotCount = Array.isArray(state.config && state.config.compat) ? state.config.compat.length : 0;
+    for(let i=0;i<slotCount;i++) ids.push("compat"+i);
+  }catch(e){ /* no compat configured */ }
+  return ids;
+}
+/* [{providerId, modelId, key}] for every model in every provider's newline list. */
+function costCardSelectableModels(){
+  const out = [];
+  for(const pid of costCardProviderIds()){
+    const cfg = (state.config && state.config[pid]) || {};
+    const lines = (typeof parseModelLines === "function")
+      ? parseModelLines(cfg.models || "")
+      : String(cfg.models || "").split(/\r?\n/);
+    for(const raw of lines){
+      const modelId = String(raw || "").trim();
+      if(!modelId) continue;
+      out.push({ providerId: pid, modelId: modelId, key: costCardKey(pid, modelId) });
+    }
+  }
+  return out;
+}
+function costCardBaseFor(providerId){
+  const cfg = (state.config && state.config[providerId]) || {};
+  return String(cfg.base || "").trim();
+}
+/* "no card" | "ok" | "stale" | "fx". Stale = retrieved_at + ttl_days < now. */
+function costCardBadge(card){
+  if(!card) return "no card";
+  if(card.usd_source === "fx") return "fx";
+  const ttl = Number.isFinite(Number(card.ttl_days)) && Number(card.ttl_days) > 0 ? Number(card.ttl_days) : 30;
+  const t = Date.parse(card.retrieved_at);
+  if(!Number.isFinite(t)) return "stale";
+  if(t + ttl*86400000 < Date.now()) return "stale";
+  return "ok";
+}
+/* Minimal valid template for a model with no card yet. */
+function costCardTemplate(providerId, modelId){
+  return {
+    ok: true,
+    estimate: true,
+    provider_host: hostOf(costCardBaseFor(providerId)) || "",
+    model_id: modelId,
+    unit: "usd_per_1m_tokens",
+    usd_source: "official_usd",
+    rates: { input_miss: 0, input_hit: 0, output: 0 },
+    peak: null,
+    thresholds: [],
+    source_url: null,
+    retrieved_at: new Date().toISOString(),
+    expires_at: null,
+    ttl_days: 30
+  };
+}
+function renderCostCards(){
+  const box = document.getElementById("cfg_cost_cards_list");
+  if(!box) return;
+  const models = costCardSelectableModels();
+  box.innerHTML = "";
+  if(!models.length){
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = "No models configured. Add provider models to get rate cards.";
+    box.appendChild(p);
+    return;
+  }
+  for(const m of models){
+    /* Look up by this row's own key first: a card is filed providerId::modelId, and
+       getCostCard() re-derives the provider from costProviderKind, which can route a
+       bare model name elsewhere. The row key is the authoritative address. */
+    const card = (function(){
+      try{
+        const store = getCosts().cards || {};
+        const raw = store[m.key];
+        if(!raw) return null;
+        const v = validateCostCard(raw);
+        return v.ok ? v.card : null;
+      }catch(e){ return null; }
+    })();
+    const badge = costCardBadge(card);
+    const row = document.createElement("div");
+    row.className = "cost-card-row";
+    row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)";
+    const name = document.createElement("span");
+    name.style.cssText = "flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+    name.textContent = m.providerId + " · " + m.modelId;
+    const tag = document.createElement("span");
+    tag.className = "hint cost-card-badge";
+    tag.textContent = badge;
+    tag.style.cssText = "flex:0 0 auto;font-size:11px;padding:2px 6px;border:1px solid var(--border);border-radius:999px";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "btn ghost";
+    edit.textContent = "Edit";
+    edit.style.cssText = "flex:0 0 auto;padding:4px 10px;font-size:12px";
+    edit.addEventListener("click", ()=>costCardOpen(m.providerId, m.modelId));
+    /* No per-row Update button in this chunk. The refresh action lands next
+       chunk and will hang off this same row. */
+    row.appendChild(name);
+    row.appendChild(tag);
+    row.appendChild(edit);
+    box.appendChild(row);
+  }
+}
+function populateCostingModelSelect(){
+  const sel = document.getElementById("cfg_cost_costing_model");
+  if(!sel) return;
+  const cur = (function(){ try{ return getCosts().costingModelId || ""; }catch(e){ return ""; } })();
+  const models = (typeof getAllModels === "function") ? getAllModels() : [];
+  sel.innerHTML = "";
+  const o0 = document.createElement("option");
+  o0.value = "";
+  o0.textContent = "Same as current model";
+  sel.appendChild(o0);
+  for(const m of models){
+    const o = document.createElement("option");
+    o.value = m.id; o.textContent = m.label;
+    sel.appendChild(o);
+  }
+  /* Only write back a value that still exists; an unknown pinned id shows as
+     "Same as current model" without silently clearing the stored setting. */
+  sel.value = (cur && models.some(m => m.id === cur)) ? cur : "";
+}
+let _costCardEdit = { providerId:"", modelId:"", key:"" };
+function costCardOpen(providerId, modelId){
+  const key = costCardKey(providerId, modelId);
+  let card = null;
+  try{
+    const store = getCosts().cards || {};
+    const raw = store[key];
+    if(raw){ const v = validateCostCard(raw); card = v.ok ? v.card : null; }
+  }catch(e){ card = null; }
+  _costCardEdit = { providerId: providerId, modelId: modelId, key: key };
+  const titleEl = document.getElementById("costCardTitle");
+  if(titleEl) titleEl.textContent = key;
+  const errEl = document.getElementById("costCardErr");
+  if(errEl) errEl.textContent = "";
+  const ta = document.getElementById("costCardText");
+  if(ta){
+    let shown = card;
+    if(!shown){
+      /* A stored-but-invalid card is preserved verbatim rather than replaced by
+         the template, so a broken paste stays visible and fixable. */
+      try{
+        const store = getCosts().cards || {};
+        if(store[key]) shown = store[key];
+      }catch(e){}
+    }
+    ta.value = JSON.stringify(shown || costCardTemplate(providerId, modelId), null, 2);
+  }
+  const mask = document.getElementById("costCardModal");
+  if(mask){
+    if(typeof closeAllOverlays === "function") closeAllOverlays("costCardModal");
+    mask.classList.remove("hide");
+  }
+}
+function costCardClose(){
+  const mask = document.getElementById("costCardModal");
+  if(mask) mask.classList.add("hide");
+}
+function costCardSave(){
+  const ta = document.getElementById("costCardText");
+  const errEl = document.getElementById("costCardErr");
+  const setErr = (msg)=>{ if(errEl) errEl.textContent = msg || ""; };
+  if(!ta) return;
+  let parsed = null;
+  try{
+    parsed = JSON.parse(ta.value);
+  }catch(e){
+    /* Parse failure leaves the last-good stored card untouched. */
+    setErr("Invalid JSON: " + String((e && e.message) || e));
+    return;
+  }
+  const v = validateCostCard(parsed);
+  if(!v.ok){ setErr(v.error); return; }
+  const res = setCostCard(v.card, _costCardEdit.providerId);
+  if(!res.ok){ setErr(res.error); return; }
+  setErr("");
+  costCardClose();
+  renderCostCards();
+  if(typeof flashStatus === "function") flashStatus("Rate card saved");
+}
+function costCardClear(){
+  const key = _costCardEdit.key;
+  if(!key) return;
+  try{
+    if(state.costs && state.costs.cards){ delete state.costs.cards[key]; }
+    if(typeof saveState === "function") saveState();
+  }catch(e){ console.warn("[costCard] clear failed", e); }
+  costCardClose();
+  renderCostCards();
+  if(typeof flashStatus === "function") flashStatus("Rate card cleared");
+}
+/* Reads the ONE cards map that setCostCard() writes. state.costs.cards is the
+   authoritative store; getCosts() returns that same object by reference, but it is
+   also the function that runs the costsVer migration, so going to state first keeps
+   this path working even if getCosts() is ever changed to return a clone. Never
+   stringify getCosts() itself (that would include the k3/dsf trios), and never a
+   freshly allocated {} — an empty store legitimately copies "{}", so a silent
+   fallback would be indistinguishable from a real bug. */
+function costCardsMap(){
+  if(state && state.costs && typeof state.costs === "object" &&
+     state.costs.cards && typeof state.costs.cards === "object"){
+    return state.costs.cards;
+  }
+  try{
+    const c = getCosts().cards;
+    if(c && typeof c === "object") return c;
+  }catch(e){ /* fall through to an empty map */ }
+  return {};
+}
+function costCardCopyAll(){
+  let text = "{}";
+  try{
+    text = JSON.stringify(costCardsMap(), null, 2);
+  }catch(e){
+    console.warn("[costCard] copy stringify failed", e);
+    text = "{}";
+  }
+  const n = (function(){
+    try{ return Object.keys(JSON.parse(text)).length; }catch(e){ return 0; }
+  })();
+  const done = ()=>{
+    try{
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(text).then(
+          ()=>{ if(typeof flashStatus === "function") flashStatus(n ? ("Cards JSON copied (" + n + ")") : "Cards JSON copied (empty)"); },
+          ()=>{ if(typeof flashStatus === "function") flashStatus("Copy failed"); }
+        );
+      }else{
+        const ta2 = document.createElement("textarea");
+        ta2.value = text;
+        ta2.style.cssText = "position:fixed;left:-9999px;top:0";
+        document.body.appendChild(ta2);
+        ta2.select();
+        const ok = document.execCommand && document.execCommand("copy");
+        document.body.removeChild(ta2);
+        if(typeof flashStatus === "function"){
+          flashStatus(ok ? (n ? ("Cards JSON copied (" + n + ")") : "Cards JSON copied (empty)") : "Copy failed");
+        }
+      }
+    }catch(e){
+      if(typeof flashStatus === "function") flashStatus("Copy failed");
+    }
+  };
+  done();
+}
+function wireCostCardUI(){
+  const save = document.getElementById("costCardSave");
+  if(save) save.addEventListener("click", costCardSave);
+  const cancel = document.getElementById("costCardCancel");
+  if(cancel) cancel.addEventListener("click", costCardClose);
+  const close = document.getElementById("costCardClose");
+  if(close) close.addEventListener("click", costCardClose);
+  const clr = document.getElementById("costCardClear");
+  if(clr) clr.addEventListener("click", costCardClear);
+  const copy = document.getElementById("cfg_cost_cards_copy");
+  if(copy) copy.addEventListener("click", costCardCopyAll);
+  const sel = document.getElementById("cfg_cost_costing_model");
+  if(sel) sel.addEventListener("change", ()=>{
+    /* Writes the setting only. Deliberately no fetch, no job kick-off. */
+    try{
+      if(!state.costs || typeof state.costs !== "object") state.costs = {};
+      state.costs.costingModelId = String(sel.value || "");
+      if(typeof saveState === "function") saveState();
+    }catch(e){ console.warn("[costCard] costing model save failed", e); }
+  });
 }
 function resolveSearchModelId(){  const all = (typeof getAllModels === "function") ? getAllModels() : [];
   const tryId = (id)=>{
@@ -15075,6 +15419,7 @@ function init(){
   document.getElementById("runRotateBtn")?.addEventListener("click", toggleRunRotation);
   document.getElementById("codeVersionsBtn")?.addEventListener("click", ()=>versionsOpen());
   document.getElementById("closeVersionsBtn")?.addEventListener("click", versionsClose);
+  if(typeof wireCostCardUI === "function") wireCostCardUI();
   document.getElementById("versionsDoneBtn")?.addEventListener("click", versionsClose);
   window.addEventListener("resize", ()=>{ if(codeSubMode === "run") layoutRunRotation(); }, {passive:true});
   document.getElementById("runSaveBtn")?.addEventListener("click", runSaveCurrent);
