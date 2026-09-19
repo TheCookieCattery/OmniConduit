@@ -36,6 +36,16 @@
   --bubble-ai-fg:#3a3631;
   --danger:#b85c5c;
   --warn:#c2861a;         /* 临近提醒：琥珀 */
+  /* Mode accent = the composer's resting border AND the send button, so the two
+     always agree. Chat/general inherits --accent (set per mode below). */
+  --mode-send:#0c9384;
+  --mode-send-hover:#0a7d70;
+  --mode-border:#0c9384;
+  --mode-border-focus:#0a7d70;
+  /* Message text colours. Overwritten at runtime by applyTextColors() from the
+     single stored hex per role (see textFromHexForBg). */
+  --user-text:#3a3631;
+  --ai-text:#3a3631;
 }
 html[data-theme="dark"]{
   /* 深色：暖深灰 + 雾青点缀 — 替代纯黑 */
@@ -53,9 +63,19 @@ html[data-theme="dark"]{
   --bubble-ai-fg:#e3ddd1;
   --danger:#d18484;
   --warn:#e0a94a;         /* 临近提醒：暖琥珀 */
+  --user-text:#e3ddd1;
+  --ai-text:#e3ddd1;
 }
 
-/* Plan mode keeps default warm paper. Code mode: light green so mode is obvious. */
+/* Plan mode keeps default warm paper. Code mode: light green so mode is obvious.
+   Each mode also declares its accent trio (send / border / border-focus). Code
+   keeps its own green border (#2f9e55) which is deliberately NOT its send colour. */
+html[data-app-mode="plan"]{
+  --mode-send:#c26a12;
+  --mode-send-hover:#a0550f;
+  --mode-border:#c26a12;
+  --mode-border-focus:#a0550f;
+}
 html[data-app-mode="code"]{
   --bg:#eef7f1;
   --bg-2:#e2f0e7;
@@ -64,6 +84,10 @@ html[data-app-mode="code"]{
   --accent:#0c9384;
   --accent-2:#0a7d70;
   --bubble-ai:#e2f0e7;
+  --mode-send:#1a7a3c;
+  --mode-send-hover:#145c2d;
+  --mode-border:#2f9e55;
+  --mode-border-focus:#1a7a3c;
 }
 html[data-theme="dark"][data-app-mode="code"]{
   --bg:#1a231e;
@@ -73,6 +97,10 @@ html[data-theme="dark"][data-app-mode="code"]{
   --accent:#23b3a2;
   --accent-2:#46ccbb;
   --bubble-ai:#222c26;
+  --mode-send:#1a7a3c;
+  --mode-send-hover:#145c2d;
+  --mode-border:#2f9e55;
+  --mode-border-focus:#1a7a3c;
 }
 
 *{box-sizing:border-box}
@@ -308,6 +336,11 @@ html[data-theme="dark"] .run-frame{background:#111}
 .msg .msg-actions .copy:hover,.msg .msg-actions .act:hover{color:var(--accent)}
 .msg .msg-actions svg.mi{width:13px;height:13px;flex-shrink:0}
 .msg .content{line-height:1.75;font-size:15px;word-wrap:break-word;overflow-wrap:anywhere;color:var(--fg);min-width:0;max-width:100%}
+/* Message text colour only. Scoped to the message bubble text, so chrome
+   (timestamps, .role, code blocks, plan cards, system lines, settings labels)
+   keeps --fg / --fg-2. Vars are written at runtime by applyTextColors(). */
+.msg.user .content{color:var(--user-text)}
+.msg.assistant .content{color:var(--ai-text)}
 .msg .content p{margin:0.4em 0}
 .msg .content p:first-child{margin-top:0}
 .msg .content p:last-child{margin-bottom:0}
@@ -432,19 +465,23 @@ html[data-theme="dark"] .run-frame{background:#111}
 .scroll-bottom-btn.has-new .new-dot{display:block}
 html[data-theme="dark"] .scroll-bottom-btn{box-shadow:0 2px 12px rgba(0,0,0,.4)}
 .composer{max-width:840px;margin:0 auto;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px;position:relative}
-.composer:focus-within{border-color:var(--accent)}
-html[data-app-mode="plan"] .composer:focus-within{border-color:#c26a12}
-/* Code mode: keep the typing box green at rest, not only while focused. */
-html[data-app-mode="code"] .composer{border-color:#2f9e55}
-html[data-theme="dark"][data-app-mode="code"] .composer{border-color:#2f9e55}
-html[data-app-mode="code"] .composer:focus-within{border-color:#1a7a3c}
+.composer:focus-within{border-color:var(--mode-border-focus)}
+/* Resting border per mode: each mode shows its accent at rest (code green keeps
+   its own --mode-border), so the three modes read as one control with a different
+   accent. Geometry (width / radius / inset) comes from the base .composer rule. */
+html[data-app-mode="general"] .composer{border-color:var(--mode-border)}
+html[data-app-mode="plan"] .composer{border-color:var(--mode-border)}
+html[data-app-mode="code"] .composer{border-color:var(--mode-border)}
+html[data-theme="dark"][data-app-mode="code"] .composer{border-color:var(--mode-border)}
+html[data-app-mode="plan"] .composer:focus-within{border-color:var(--mode-border-focus)}
+html[data-app-mode="code"] .composer:focus-within{border-color:var(--mode-border-focus)}
 /* Harness indicator uses the same green; the glow ring marks the on-state. */
 html[data-app-mode="code"] .composer.harness-on{
-  border-color:#2f9e55;
+  border-color:var(--mode-border);
   box-shadow:0 0 0 1px rgba(47,158,85,.35);
 }
 html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
-  border-color:#2f9e55;
+  border-color:var(--mode-border);
   box-shadow:0 0 0 1px rgba(47,158,85,.45);
 }
 
@@ -550,15 +587,12 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
   opacity:.01;overflow:hidden;z-index:0;border:0;clip:auto;
 }
 .composer-sep{display:inline-block;width:1px;height:18px;background:var(--border);margin:0 6px;align-self:center;flex-shrink:0}
-.send-btn{background:var(--accent);color:#fff;width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.send-btn{background:var(--mode-send);color:#fff;width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .send-btn svg{width:18px;height:18px;display:block;pointer-events:none;flex-shrink:0}
-.send-btn:hover{background:var(--accent-2)}
+.send-btn:hover{background:var(--mode-send-hover)}
 .send-btn:disabled{background:var(--bg-3);color:var(--fg-2);cursor:not-allowed}
-/* Send button matches the mode tab colour (general/chat keeps the accent default). */
-html[data-app-mode="code"] .send-btn{background:#1a7a3c}
-html[data-app-mode="code"] .send-btn:hover{background:#145c2d}
-html[data-app-mode="plan"] .send-btn{background:#c26a12}
-html[data-app-mode="plan"] .send-btn:hover{background:#a0550f}
+/* Send button + composer border share --mode-*, so a mode always shows one accent.
+   Chat/general keeps --accent (the :root default of --mode-send). */
 html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-btn:disabled{background:var(--bg-3);color:var(--fg-2)}
 .stop-btn{background:var(--danger);color:#fff}
 
@@ -763,6 +797,12 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .provider-block{padding:12px;background:var(--bg-2);border-radius:10px;margin-bottom:10px}
 .provider-block h4{margin:0 0 10px;font-size:13.5px;display:flex;align-items:center;gap:8px}
 .row-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+/* Message text colour picker: one full-width hex field per role + a ~28px
+   swatch on the same row. No canvas picker, no eyedropper, no palette page.
+   flex-wrap drops the swatch under the field on very narrow WebViews. */
+.hex-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hex-row .hex-input{flex:1 1 120px;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;letter-spacing:.04em;text-transform:lowercase}
+.hex-swatch{width:28px;height:28px;border-radius:6px;border:1px solid var(--border);flex:0 0 auto;background:var(--fg)}
 .memory-history-row{display:flex;gap:8px;margin-top:6px}
 .memory-history-row select{flex:1;min-width:0}
 .memory-history-row .btn{padding:6px 12px;font-size:12px;white-space:nowrap}
@@ -1223,6 +1263,19 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div class="row-2">
           <div class="form-row"><label data-i18n="general.userName.label">User name (display)</label><input id="cfg_user_name" data-i18n-placeholder="general.userName.placeholder" placeholder="Me / Hen / Alex" /><span class="hint" data-i18n="general.userName.hint">Shown above your avatar and messages. The avatar uses the first character.</span></div>
           <div class="form-row"><label data-i18n="general.aiName.label">AI name (display)</label><input id="cfg_ai_name" data-i18n-placeholder="general.aiName.placeholder" placeholder="AI / Claude / GPT" /><span class="hint" data-i18n="general.aiName.hint">Shown above the assistant's avatar and messages.</span></div>
+        </div>
+        <div class="form-row"><label data-i18n="general.textColor.label">Message text color</label><span class="hint" data-i18n="general.textColor.hint">6-digit hex. One each. Light/dark keeps the hue and shifts brightness for contrast.</span></div>
+        <div class="form-row"><label data-i18n="general.textColor.user">Me</label>
+          <div class="hex-row">
+            <input id="cfg_user_hex" class="hex-input" type="text" inputmode="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="7" data-i18n-placeholder="general.textColor.placeholder" placeholder="#rrggbb" />
+            <span class="hex-swatch" id="cfg_user_swatch" aria-hidden="true"></span>
+          </div>
+        </div>
+        <div class="form-row"><label data-i18n="general.textColor.ai">AI</label>
+          <div class="hex-row">
+            <input id="cfg_ai_hex" class="hex-input" type="text" inputmode="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="7" data-i18n-placeholder="general.textColor.placeholder" placeholder="#rrggbb" />
+            <span class="hex-swatch" id="cfg_ai_swatch" aria-hidden="true"></span>
+          </div>
         </div>
         <div class="form-row"><label data-i18n="general.titleModel.label">Title model (session names)</label>
           <select id="cfg_title_model"></select>
@@ -1714,8 +1767,7 @@ const DEFAULT_STATE = {
     saveDebug:false,        // on-screen save diagnostics panel (Settings → General)
     tavilyKey:"",
     numCtx:"",              // Ollama num_ctx，留空 = 用服务端默认（常见 4096）
-    keepAlive:"30m",        // Ollama keep_alive，避免每轮冷加载撞上连接看门狗
-    contextTokenBudget:"",  // token 预算二级裁剪，留空 = 不启用
+    keepAlive:"30m",        // Ollama keep_alive，避免每轮冷加载撞上连接看门狗    contextTokenBudget:"",  // token 预算二级裁剪，留空 = 不启用
     historyN:100,
     dataCutoffDays:90,      // Settings → Data: age cutoff for unstarred chats, in days
     favsOnly:false,         // sidebar filter: show starred chats only
@@ -1727,6 +1779,11 @@ const DEFAULT_STATE = {
     searchEffort:"low",
     userName:"",
     aiName:"AI",
+    // Message text colours: ONE 6-digit hex per role. "" = use the theme default.
+    // Legacy {h,s,v} from the earlier picker is converted once on load
+    // (migrateTextColorKeys) — userTextHsv / aiTextHsv are then removed.
+    userTextHex:"",
+    aiTextHex:"",
     scenarioAutoCompress:true,
     scenarioCompressChars:4000,
     scenarioMemoryMaxChars:800,
@@ -2054,6 +2111,17 @@ const I18N = {
     "general.aiName.label":"AI name (display)",
     "general.aiName.placeholder":"AI / Claude / GPT",
     "general.aiName.hint":"Shown above the assistant's avatar and messages.",
+    "general.textColor.label":"Message text color",
+    "general.textColor.hint":"6-digit hex. One each. Light/dark keeps the hue and shifts brightness for contrast.",
+    "general.textColor.user":"Me",
+    "general.textColor.ai":"AI",
+    "general.textColor.placeholder":"#rrggbb",
+    "general.titlePromptChat.label":"Naming prompt · Chat & Plan",
+    "general.titlePromptChat.hint":"System prompt for titles in General and Plan. First user message only.",
+    "general.titlePromptCode.label":"Naming prompt · Code",
+    "general.titlePromptCode.hint":"System prompt for Code-mode titles. Prefer Goal / Features.",
+    "general.generalSystem.label":"General mode · system prompt",
+    "general.generalSystem.hint":"Used for every message in General chat. Independent from Plan/Code.",
     "general.titleModel.label":"Title model (session names)",
     "general.titleModel.hint":"Used only to name chats after the first message. Prefer a cheap fast model; leave as Same as chat to reuse the send model.",
     "general.titleModel.same":"Same as chat model",
@@ -2560,6 +2628,17 @@ const I18N = {
     "general.aiName.label":"AI 名称（显示）",
     "general.aiName.placeholder":"AI / Claude / GPT",
     "general.aiName.hint":"显示在助手一侧的头像和消息上方。",
+    "general.textColor.label":"消息文字颜色",
+    "general.textColor.hint":"6 位十六进制。各一个。浅色/深色会保留色相，只调整明度以保证对比度。",
+    "general.textColor.user":"我",
+    "general.textColor.ai":"AI",
+    "general.textColor.placeholder":"#rrggbb",
+    "general.titlePromptChat.label":"命名提示词 · 对话与规划",
+    "general.titlePromptChat.hint":"用于对话和规划模式的会话命名系统提示词。只在首条用户消息时使用。",
+    "general.titlePromptCode.label":"命名提示词 · 代码",
+    "general.titlePromptCode.hint":"用于代码模式的会话命名系统提示词。建议围绕目标/功能命名。",
+    "general.generalSystem.label":"对话模式 · 系统提示词",
+    "general.generalSystem.hint":"用于对话模式的每一条消息。与规划/代码模式相互独立。",
     "general.titleModel.label":"标题模型（会话命名）",
     "general.titleModel.hint":"仅用于首条消息后自动命名会话。建议选便宜快速的模型；留空/「与对话相同」则用本次发送的模型。",
     "general.titleModel.same":"与对话模型相同",
@@ -3299,6 +3378,7 @@ function loadState(){
         gg.reasoningEffortCode = gg.reasoningEffort;
     }
     merged.general = gg;
+    migrateTextColorKeys(merged);
     logSaveDebug("loadState() merged chats=" + (Array.isArray(merged.chats) ? merged.chats.length : 0), "ok");
     // C5-boot-await: remember whether localStorage actually handed us a chat with real
     // text. This is the ONLY honest "is LS empty" signal, because init() seeds a welcome
@@ -11235,6 +11315,7 @@ function formatUsageMeta(u, extra){
    state.costs was frozen by an earlier Settings save; bump it when DeepSeek rates change. */
 const DEFAULT_COSTS = {
   costsVer: 2,
+  cardsVer: 1,
   k3:     { miss:3,    hit:0.30,  out:15 },
   k26:    { miss:0.95, hit:0.16,  out:4 },
   k27:    { miss:0.95, hit:0.19,  out:4 },
@@ -11243,6 +11324,8 @@ const DEFAULT_COSTS = {
   dsWeekdaysOnly: true,
   dsPeak1: "09:00-12:00",
   dsPeak2: "14:00-18:00",
+  /* No cards by default. state.costs.cards / costingModelId are created lazily
+     by setCostCard() / the settings save handler. */
   dsfOff: { miss:0.15, hit:0.003, out:0.60 },
   dsfPk:  { miss:0.30, hit:0.006, out:1.20 },
   dspOff: { miss:0.66, hit:0.022, out:1.98 },
@@ -11262,7 +11345,11 @@ function getCosts(){
   /* One-time migration for installs whose state.costs was frozen by an earlier Settings
      save: take the DeepSeek rate keys + costsVer from DEFAULT_COSTS, keep every user
      value (Kimi rates, custom peak windows, time zone). Runs once per bump; persisting
-     it immediately keeps the next load a no-op. */
+     it immediately keeps the next load a no-op.
+     The rate-card store (cards / cardsVer) and costingModelId are NOT part of that
+     overwrite: Object.assign copies c first and only replaces the DeepSeek keys, so
+     cards survive untouched. Never rewrite this as a fresh literal — that would drop
+     every fetched card. */
   if(c.costsVer !== DEFAULT_COSTS.costsVer){
     c = state.costs = Object.assign({}, c, {
       costsVer: DEFAULT_COSTS.costsVer,
@@ -11285,8 +11372,221 @@ function getCosts(){
     dsfOff: trioFrom(c.dsfOff, DEFAULT_COSTS.dsfOff),
     dsfPk: trioFrom(c.dsfPk, DEFAULT_COSTS.dsfPk),
     dspOff: trioFrom(c.dspOff, DEFAULT_COSTS.dspOff),
-    dspPk: trioFrom(c.dspPk, DEFAULT_COSTS.dspPk)
+    dspPk: trioFrom(c.dspPk, DEFAULT_COSTS.dspPk),
+    cards: (c.cards && typeof c.cards === "object") ? c.cards : {},
+    cardsVer: Number.isFinite(Number(c.cardsVer)) ? Number(c.cardsVer) : DEFAULT_COSTS.cardsVer,
+    costingModelId: typeof c.costingModelId === "string" ? c.costingModelId : ""
   };
+}
+/* ---------------------------------------------------------------------------
+   RATE CARDS (chunk 1: store + calculator seam only).
+   A card is a per-model price sheet fetched out of band. It lives beside the hand
+   typed rates in state.costs.cards, keyed providerId::modelId — the same split
+   costProviderKind() already performs. Cards are OPTIONAL: ratesForCall() falls
+   back to the hardcoded table whenever a card is missing or invalid, so an empty
+   store changes nothing.
+
+   Card shape (all USD per 1M tokens):
+     {
+       ok: true,
+       estimate: true,
+       provider_host: "api.deepseek.com",
+       model_id: "deepseek-flash",
+       unit: "usd_per_1m_tokens",
+       usd_source: "official_usd" | "fx",
+       rates: { input_miss, input_hit, output },
+       peak: null | { input_miss, input_hit, output, timezone, days:[], ranges:[[a,b]] },
+       thresholds: [ { min_input_tokens, rates:{...}, peak?: same|null } ],
+       source_url: string|null,
+       retrieved_at: ISO, expires_at: ISO|null, ttl_days: number,
+       aliases:[], notes:[], fx_rate, native_currency, cache_write, reasoning_as, raw
+     }
+   The trailing group is stored but NOT read by the calculator in this chunk.
+
+   @typedef {Object} CostCard
+   @property {boolean} ok
+   @property {true} estimate
+   @property {string} provider_host
+   @property {string} model_id
+   @property {"usd_per_1m_tokens"} unit
+   @property {"official_usd"|"fx"} usd_source
+   @property {{input_miss:number, input_hit:number, output:number}} rates
+   @property {null|{input_miss:number, input_hit:number, output:number, timezone:string, days:string[], ranges:Array<[string,string]>}} peak
+   @property {Array<{min_input_tokens:number, rates:Object, peak:Object|null}>} thresholds
+   @property {string|null} source_url
+   @property {string} retrieved_at
+   @property {string|null} expires_at
+   @property {number} ttl_days
+   @returns {{ok:boolean, card:(CostCard|null), error:string}}
+*/
+const COST_CARD_UNIT = "usd_per_1m_tokens";
+const COST_CARD_SOURCES = ["official_usd", "fx"];
+const COST_CARD_DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+function cardRateTrio(src){
+  src = src || {};
+  const miss = Number(src.input_miss);
+  const hit = Number(src.input_hit);
+  const out = Number(src.output);
+  if(!Number.isFinite(miss) || miss < 0) return null;
+  if(!Number.isFinite(out) || out < 0) return null;
+  if(!Number.isFinite(hit) || hit < 0) return null;
+  return { input_miss: miss, input_hit: hit, output: out };
+}
+function cardPeakOf(src){
+  if(src == null) return null;
+  if(typeof src !== "object") return undefined;
+  const trio = cardRateTrio(src);
+  if(!trio) return undefined;
+  const tz = String(src.timezone || "").trim();
+  if(!tz) return undefined;
+  const daysIn = Array.isArray(src.days) ? src.days : [];
+  const days = daysIn
+    .map(d => String(d||"").trim().slice(0,3).toLowerCase())
+    .map(d => COST_CARD_DAYS.find(x => x.toLowerCase() === d))
+    .filter(Boolean);
+  const rangesIn = Array.isArray(src.ranges) ? src.ranges : [];
+  const ranges = [];
+  for(const r of rangesIn){
+    if(!Array.isArray(r) || r.length < 2) continue;
+    const win = parseWindowMins(String(r[0]) + "-" + String(r[1]));
+    if(win) ranges.push([String(r[0]), String(r[1])]);
+  }
+  if(!ranges.length) return undefined;
+  return {
+    input_miss: trio.input_miss,
+    input_hit: trio.input_hit,
+    output: trio.output,
+    timezone: tz,
+    days: days,
+    ranges: ranges
+  };
+}
+function validateCostCard(obj){
+  const fail = (msg)=>({ ok:false, card:null, error:msg });
+  if(!obj || typeof obj !== "object" || Array.isArray(obj)) return fail("not an object");
+  const base = cardRateTrio(obj.rates);
+  if(!base) return fail("rates need finite >= 0 input_miss, input_hit, output");
+  const unit = String(obj.unit || "");
+  if(unit !== COST_CARD_UNIT) return fail("unit must be " + COST_CARD_UNIT);
+  const source = String(obj.usd_source || "");
+  if(COST_CARD_SOURCES.indexOf(source) < 0) return fail("usd_source must be official_usd or fx");
+  const host = String(obj.provider_host || "").trim();
+  if(!host) return fail("provider_host required");
+  const modelId = String(obj.model_id || "").trim();
+  if(!modelId) return fail("model_id required");
+  const peak = cardPeakOf(obj.peak);
+  if(peak === undefined) return fail("peak must be null or a complete window block");
+  const thresholds = [];
+  const rawTh = Array.isArray(obj.thresholds) ? obj.thresholds : [];
+  for(const t of rawTh){
+    if(!t || typeof t !== "object") continue;
+    const min = Number(t.min_input_tokens);
+    if(!Number.isFinite(min) || min < 0) return fail("threshold min_input_tokens must be >= 0");
+    const trio = cardRateTrio(t.rates);
+    if(!trio) return fail("threshold rates invalid");
+    const tPeak = cardPeakOf(t.peak);
+    if(tPeak === undefined) return fail("threshold peak must be null or a complete window block");
+    thresholds.push({ min_input_tokens: min, rates: trio, peak: tPeak });
+  }
+  thresholds.sort((a,b) => a.min_input_tokens - b.min_input_tokens);
+  const retrieved = String(obj.retrieved_at || "").trim();
+  if(!retrieved) return fail("retrieved_at required");
+  const ttlIn = Number(obj.ttl_days);
+  const ttl = Number.isFinite(ttlIn) && ttlIn > 0 ? ttlIn : 30;
+  const card = {
+    ok: true,
+    estimate: true,
+    provider_host: host,
+    model_id: modelId,
+    unit: COST_CARD_UNIT,
+    usd_source: source,
+    rates: base,
+    peak: peak,
+    thresholds: thresholds,
+    source_url: (typeof obj.source_url === "string" && obj.source_url.trim()) ? obj.source_url.trim() : null,
+    retrieved_at: retrieved,
+    expires_at: (typeof obj.expires_at === "string" && obj.expires_at.trim()) ? obj.expires_at.trim() : null,
+    ttl_days: ttl,
+    /* Stored but not read by the calculator in this chunk. */
+    aliases: Array.isArray(obj.aliases) ? obj.aliases : [],
+    notes: Array.isArray(obj.notes) ? obj.notes : [],
+    fx_rate: Number.isFinite(Number(obj.fx_rate)) ? Number(obj.fx_rate) : null,
+    native_currency: typeof obj.native_currency === "string" ? obj.native_currency : "",
+    cache_write: Number.isFinite(Number(obj.cache_write)) ? Number(obj.cache_write) : null,
+    reasoning_as: typeof obj.reasoning_as === "string" ? obj.reasoning_as : "",
+    raw: (obj.raw && typeof obj.raw === "object") ? obj.raw : null
+  };
+  return { ok:true, card:card, error:"" };
+}
+function costCardKey(providerId, modelId){
+  return String(providerId || "") + "::" + String(modelId || "");
+}
+/* Returns a validated card for a model id, or null. Never throws. */
+function getCostCard(modelId){
+  try{
+    const info = costProviderKind(modelId);
+    const store = getCosts().cards;
+    if(!store) return null;
+    const key = costCardKey(info.prov, info.model);
+    const raw = store[key];
+    if(!raw) return null;
+    const v = validateCostCard(raw);
+    return v.ok ? v.card : null;
+  }catch(e){
+    console.warn("[costCard] get failed", e);
+    return null;
+  }
+}
+/* Validates then writes state.costs.cards[key] and persists. Returns {ok, card, error}. */
+function setCostCard(card){
+  const v = validateCostCard(card);
+  if(!v.ok) return v;
+  try{
+    const info = costProviderKind(v.card.model_id);
+    const prov = info.prov;
+    const model = info.model;
+    const key = costCardKey(prov, model);
+    if(!state.costs || typeof state.costs !== "object") state.costs = {};
+    if(!state.costs.cards || typeof state.costs.cards !== "object") state.costs.cards = {};
+    state.costs.cardsVer = DEFAULT_COSTS.cardsVer;
+    state.costs.cards[key] = v.card;
+    try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
+    return { ok:true, card:v.card, error:"" };
+  }catch(e){
+    console.warn("[costCard] set failed", e);
+    return { ok:false, card:null, error:String((e && e.message) || e) };
+  }
+}
+/* True when ts falls inside a card peak block: day list (empty = every day)
+   and any of its HH:MM-HH:MM ranges, evaluated in the block's own timezone. */
+function cardPeakActive(peak, ts){
+  if(!peak) return false;
+  const clk = clockInTz(ts, peak.timezone);
+  if(peak.days && peak.days.length && peak.days.indexOf(clk.wd) < 0) return false;
+  for(const r of (peak.ranges || [])){
+    if(inWindow(clk.mins, parseWindowMins(r[0] + "-" + r[1]))) return true;
+  }
+  return false;
+}
+/* Rates for one call. Picks the latest threshold whose min_input_tokens is <=
+   promptTokens (the card's base rates when none qualify, or when promptTokens is 0),
+   then applies that tier's peak block if the timestamp lands inside it. Falls back to
+   the card's own peak block when the tier does not define one.
+   Returns {miss, hit, out} — the same shape ratesForCall() already returns. */
+function cardRatesAt(card, ts, promptTokens){
+  if(!card) return null;
+  const tokens = Number.isFinite(Number(promptTokens)) ? Number(promptTokens) : 0;
+  let rates = card.rates;
+  let peak = card.peak;
+  for(const t of (card.thresholds || [])){
+    if(tokens >= t.min_input_tokens){
+      rates = t.rates;
+      peak = t.peak || card.peak;
+    }
+  }
+  if(cardPeakActive(peak, ts)) rates = peak;
+  if(!rates) return null;
+  return { miss: rates.input_miss, hit: rates.input_hit, out: rates.output };
 }
 function usageHit(u){ return (u && u.cached != null) ? Math.max(0, u.cached) : 0; }
 function usageOut(u){ return (u && u.completion != null) ? Math.max(0, u.completion) : 0; }
@@ -11341,7 +11641,18 @@ function costProviderKind(modelId){
   if(isDeepSeekEndpoint(base) || /deepseek/i.test(model||"") || /deepseek/i.test(base)) return { kind:"ds", model, prov };
   return { kind:"", model, prov };
 }
-function ratesForCall(modelId, ts){
+function ratesForCall(modelId, ts, promptTokens){
+  /* Card first. getCostCard() returns null for a missing or invalid card, and
+     cardRatesAt() can also return null — either way we fall through to the
+     hardcoded table below rather than reporting a bogus $0. */
+  const card = (typeof getCostCard === "function") ? getCostCard(modelId) : null;
+  if(card){
+    /* CHUNK 1: estimateUsageUsd() has no prompt count to hand, so this is 0 and the
+       card's base rates win over its thresholds. Threading usage.prompt in here is
+       chunk 2+; until then tiered cards price at their first tier. */
+    const cardRates = cardRatesAt(card, ts, promptTokens);
+    if(cardRates) return cardRates;
+  }
   const { kind, model } = costProviderKind(modelId);
   const c = getCosts();
   if(kind === "kimi"){
@@ -12513,6 +12824,194 @@ function autoresize(el){
 
 function applyTheme(){
   document.documentElement.dataset.theme = state.theme;
+  applyTextColors();
+}
+
+/* ------------------- Message text colours (one hex per role) -------------------
+   The user stores ONE 6-digit hex per role (Me / AI) — a hue identity, not a
+   finished pair of theme tokens. Backgrounds flip with light/dark, so the same
+   raw brightness is not readable in both modes. Rather than store a second hex,
+   we keep H and rematch S/V against the CURRENT mode's message background until
+   contrast is readable. Hue is never inverted and no "complement" is ever
+   picked. Vars --user-text / --ai-text are consumed ONLY by
+   .msg.user/.msg.assistant .content (see CSS), so chrome is unaffected. */
+
+// h:0-360, s/v:0-100 → [r,g,b] 0-255
+function hsvToRgb(h,s,v){
+  h = ((Number(h)||0) % 360 + 360) % 360;
+  s = Math.min(100, Math.max(0, Number(s)||0)) / 100;
+  v = Math.min(100, Math.max(0, Number(v)||0)) / 100;
+  const c = v * s;
+  const x = c * (1 - Math.abs(((h/60) % 2) - 1));
+  const m = v - c;
+  let r=0,g=0,b=0;
+  if(h < 60){ r=c; g=x; }
+  else if(h < 120){ r=x; g=c; }
+  else if(h < 180){ g=c; b=x; }
+  else if(h < 240){ g=x; b=c; }
+  else if(h < 300){ r=x; b=c; }
+  else { r=c; b=x; }
+  return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
+}
+function rgbToHsv(r,g,b){
+  r/=255; g/=255; b/=255;
+  const max=Math.max(r,g,b), min=Math.min(r,g,b), d=max-min;
+  let h=0;
+  if(d){
+    if(max===r) h = 60 * (((g-b)/d) % 6);
+    else if(max===g) h = 60 * ((b-r)/d + 2);
+    else h = 60 * ((r-g)/d + 4);
+  }
+  if(h<0) h += 360;
+  return { h:Math.round(h), s:Math.round((max? d/max : 0)*100), v:Math.round(max*100) };
+}
+function parseHexColor(str){
+  let s = String(str||"").trim().replace(/^#/,"");
+  if(s.length===3) s = s.split("").map(ch=>ch+ch).join("");
+  if(!/^[0-9a-fA-F]{6}$/.test(s)) return null;
+  return [parseInt(s.slice(0,2),16), parseInt(s.slice(2,4),16), parseInt(s.slice(4,6),16)];
+}
+// sRGB → relative luminance (WCAG 2.1)
+function relLuminance(r,g,b){
+  const ch = v => { v/=255; return v <= 0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); };
+  return 0.2126*ch(r) + 0.7152*ch(g) + 0.0722*ch(b);
+}
+function contrastRatio(fg,bg){
+  const L1 = relLuminance(fg[0],fg[1],fg[2]);
+  const L2 = relLuminance(bg[0],bg[1],bg[2]);
+  const hi = Math.max(L1,L2), lo = Math.min(L1,L2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+const TEXT_CONTRAST_TARGET = 4.5;
+
+/* Read the live message background from the DOM so this tracks theme AND the
+   per-mode palettes (code mode swaps --bg) without hardcoding any hex. */
+function currentMsgBgRgb(){
+  try{
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;left:-9999px;top:0;width:1px;height:1px;background:var(--bg)";
+    document.body.appendChild(probe);
+    const bg = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const m = /rgba?\(([^)]+)\)/.exec(bg||"");
+    if(m){
+      const p = m[1].split(",").map(x=>parseFloat(x));
+      if(p.length>=3 && !isNaN(p[0])) return [p[0],p[1],p[2]];
+    }
+  }catch(e){}
+  return document.documentElement.dataset.theme === "dark" ? [31,29,27] : [250,248,243];
+}
+function cssRgb(rgb){ return "rgb("+rgb[0]+","+rgb[1]+","+rgb[2]+")"; }
+
+/* Start from the user's colour, keep H, and only rematch S/V for readability.
+   Accepts rgb directly (the stored value is already a hex). */
+function textFromRgbForBg(rgb0, bgRgb){
+  const inHsv = rgbToHsv(rgb0[0], rgb0[1], rgb0[2]);
+  const h = ((Number(inHsv.h)||0) % 360 + 360) % 360;
+  const s0 = Math.min(100, Math.max(0, Number(inHsv.s)||0));
+  const v0 = Math.min(100, Math.max(0, Number(inHsv.v)||0));
+  const dark = relLuminance(bgRgb[0],bgRgb[1],bgRgb[2]) < 0.5;
+
+  let rgb = hsvToRgb(h,s0,v0);
+  if(contrastRatio(rgb,bgRgb) >= TEXT_CONTRAST_TARGET) return rgb;
+
+  // Keep hue. Clamp saturation into a sane band, then walk V in the direction
+  // that moves away from the background.
+  const sClamped = Math.min(80, Math.max(35, s0));
+  const step = dark ? 2 : -2;
+  const limit = dark ? 100 : 12;
+  for(let v = v0; dark ? v <= limit : v >= limit; v += step){
+    rgb = hsvToRgb(h,sClamped,v);
+    if(contrastRatio(rgb,bgRgb) >= TEXT_CONTRAST_TARGET) return rgb;
+  }
+  // Still short (e.g. mid-hue yellow on light bg): desaturate toward white/black
+  // on the SAME hue. Hue is never inverted.
+  const edge = dark ? 100 : 12;
+  rgb = hsvToRgb(h,sClamped,edge);
+  if(contrastRatio(rgb,bgRgb) >= TEXT_CONTRAST_TARGET) return rgb;
+  for(let k = sClamped; k >= 0; k -= 5){
+    rgb = hsvToRgb(h,k,edge);
+    if(contrastRatio(rgb,bgRgb) >= TEXT_CONTRAST_TARGET) return rgb;
+  }
+  return dark ? [255,255,255] : [0,0,0];
+}
+
+/* One-time migration: the earlier picker stored {h,s,v} per role. Convert each
+   once to "#rrggbb" and drop the legacy keys, so hex is the only form written
+   from here on. Called from loadState() after the general merge. */
+function migrateTextColorKeys(s){
+  try{
+    const g = s && s.general;
+    if(!g) return s;
+    for(const [hsvKey, hexKey] of [["userTextHsv","userTextHex"], ["aiTextHsv","aiTextHex"]]){
+      const legacy = g[hsvKey];
+      if(legacy && typeof legacy === "object"
+         && Number.isFinite(Number(legacy.h))
+         && Number.isFinite(Number(legacy.s))
+         && Number.isFinite(Number(legacy.v))){
+        // Only fill the hex when the user has not already set one.
+        if(!normalizeHex(g[hexKey])){
+          g[hexKey] = rgbToHex(hsvToRgb(Number(legacy.h), Number(legacy.s), Number(legacy.v)));
+        }
+      }
+      delete g[hsvKey];
+    }
+  }catch(e){}
+  return s;
+}
+
+/* Defaults = the app's existing message text colour (--fg) for that theme, so an
+   unset/invalid hex keeps today's look instead of jumping to something neon.
+   Returned as a normalized #rrggbb string. */
+function defaultTextHexFor(theme){
+  const dark = theme === "dark";
+  let rgb = parseHexColor(dark ? "#e3ddd1" : "#3a3631");
+  try{
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;left:-9999px;top:0;width:1px;height:1px;color:var(--fg)";
+    document.body.appendChild(probe);
+    const col = getComputedStyle(probe).color;
+    probe.remove();
+    const m = /rgba?\(([^)]+)\)/.exec(col||"");
+    if(m){
+      const p = m[1].split(",").map(x=>parseFloat(x));
+      if(p.length>=3 && !isNaN(p[0])) rgb = [p[0],p[1],p[2]];
+    }
+  }catch(e){}
+  return rgbToHex(rgb);
+}
+function rgbToHex(rgb){
+  return "#" + rgb.slice(0,3).map(v=>{
+    const n = Math.min(255, Math.max(0, Math.round(Number(v)||0)));
+    return (n < 16 ? "0" : "") + n.toString(16);
+  }).join("");
+}
+/* Accept #rgb / #rrggbb (with or without leading #) → "#rrggbb", else null. */
+function normalizeHex(input){
+  let s = String(input == null ? "" : input).trim().replace(/^#/, "");
+  if(!s) return null;
+  if(/^[0-9a-fA-F]{3}$/.test(s)) s = s.split("").map(ch=>ch+ch).join("");
+  if(!/^[0-9a-fA-F]{6}$/.test(s)) return null;
+  return "#" + s.toLowerCase();
+}
+/* Stored hex → rgb, falling back to the theme default when unset/invalid. */
+function resolveTextRgb(role, theme){
+  const key = role === "user" ? "userTextHex" : "aiTextHex";
+  const stored = normalizeHex(state.general && state.general[key]);
+  const hex = stored || defaultTextHexFor(theme);
+  return parseHexColor(hex) || parseHexColor(defaultTextHexFor(theme));
+}
+/* Write both CSS vars. Called on boot, theme toggle, mode palette change, field
+   input and Save. */
+/* Write both CSS vars. Called on boot, theme toggle, mode palette change,
+   field input and Save. */
+function applyTextColors(){
+  const theme = document.documentElement.dataset.theme || state.theme || "dark";
+  const root = document.documentElement;
+  try{
+    root.style.setProperty("--user-text", cssRgb(textFromRgbForBg(resolveTextRgb("user", theme), currentMsgBgRgb())));
+    root.style.setProperty("--ai-text", cssRgb(textFromRgbForBg(resolveTextRgb("ai", theme), currentMsgBgRgb())));
+  }catch(e){}
 }
 
 function compatBlockHtml(idx){
@@ -12637,6 +13136,7 @@ function openSettings(){
   document.getElementById("cfg_show_thinking").checked = !!state.general.showThinking;
   document.getElementById("cfg_user_name").value = state.general.userName || "";
   document.getElementById("cfg_ai_name").value = state.general.aiName || "";
+  syncTextColorFields();
   const costs = getCosts();
   const fillTrio = (prefix, trio)=>{
     const a = document.getElementById(prefix+"_miss");
@@ -12660,6 +13160,85 @@ function openSettings(){
   fillTrio("cfg_cost_dsp_pk", costs.dspPk);
 }
 function closeSettings(){ document.getElementById("settingsModal").classList.add("hide"); }
+
+/* -------- Message text colour fields (one hex per role) --------
+   These edit state.general.userTextHex / aiTextHex. Only the hex is stored; the
+   readable per-theme colour is derived on demand (applyTextColors). */
+function hexFieldEl(role){ return document.getElementById("cfg_"+role+"_hex"); }
+function hexSwatchEl(role){ return document.getElementById("cfg_"+role+"_swatch"); }
+function storedHexFor(role, theme){
+  const key = role === "user" ? "userTextHex" : "aiTextHex";
+  return normalizeHex(state.general && state.general[key]) || defaultTextHexFor(theme);
+}
+function updateHexSwatch(role, hex){
+  const sw = hexSwatchEl(role);
+  if(!sw) return;
+  const rgb = parseHexColor(hex);
+  if(rgb) sw.style.background = rgbToHex(rgb);
+}
+/* Paint the field + swatch from state. Never leaves the field empty. */
+function syncTextColorFields(){
+  const theme = document.documentElement.dataset.theme || state.theme || "dark";
+  for(const role of ["user","ai"]){
+    const hex = storedHexFor(role, theme);
+    const el = hexFieldEl(role);
+    if(el) el.value = hex;
+    updateHexSwatch(role, hex);
+  }
+}
+/* Preview one role from a hex without persisting (live preview). */
+function previewRole(role, hex){
+  updateHexSwatch(role, hex);
+  const rgb = parseHexColor(hex);
+  if(!rgb) return;
+  const css = role === "user" ? "--user-text" : "--ai-text";
+  document.documentElement.style.setProperty(css, cssRgb(textFromRgbForBg(rgb, currentMsgBgRgb())));
+}
+function commitHexField(role){
+  const el = hexFieldEl(role);
+  if(!el) return;
+  const theme = document.documentElement.dataset.theme || state.theme || "dark";
+  const key = role === "user" ? "userTextHex" : "aiTextHex";
+  const normalized = normalizeHex(el.value);
+  if(normalized){
+    // Good value: store normalized #rrggbb and show it.
+    state.general[key] = normalized;
+    el.value = normalized;
+    previewRole(role, normalized);
+  }else{
+    // Junk or empty: do NOT wipe the field — snap back to the last good value
+    // (or the theme default when nothing was ever stored).
+    const fallback = storedHexFor(role, theme);
+    el.value = fallback;
+    previewRole(role, fallback);
+  }
+}
+function collectTextColorFields(){
+  for(const role of ["user","ai"]){
+    const el = hexFieldEl(role);
+    if(!el) continue;
+    const key = role === "user" ? "userTextHex" : "aiTextHex";
+    const normalized = normalizeHex(el.value);
+    if(normalized) state.general[key] = normalized;
+    else delete state.general[key];   // invalid → theme-derived default
+  }
+  applyTextColors();
+}
+/* Live preview on input; normalize + validate on blur. */
+function bindTextColorInputs(){
+  for(const role of ["user","ai"]){
+    const el = hexFieldEl(role);
+    if(!el) continue;
+    el.addEventListener("input", ()=>{
+      const normalized = normalizeHex(el.value);
+      // Preview only while typed text is valid; do not persist until Save.
+      if(normalized) previewRole(role, normalized);
+      else updateHexSwatch(role, storedHexFor(role, document.documentElement.dataset.theme || state.theme || "dark"));
+    });
+    el.addEventListener("blur", ()=>commitHexField(role));
+    el.addEventListener("change", ()=>commitHexField(role));
+  }
+}
 function saveSettings(){
   const c = state.config;
   if(!c.kimi) c.kimi = { base:"https://api.moonshot.cn/v1", key:"", models:"" };
@@ -12728,13 +13307,21 @@ function saveSettings(){
   state.general.showThinking = document.getElementById("cfg_show_thinking").checked;
   state.general.userName = document.getElementById("cfg_user_name").value.trim() || t("userName.default");
   state.general.aiName = document.getElementById("cfg_ai_name").value.trim() || t("aiName.default");
+  collectTextColorFields();
   const readTrio = (prefix, fb)=>({
     miss: numRate(document.getElementById(prefix+"_miss") && document.getElementById(prefix+"_miss").value, fb.miss),
     hit: numRate(document.getElementById(prefix+"_hit") && document.getElementById(prefix+"_hit").value, fb.hit),
     out: numRate(document.getElementById(prefix+"_out") && document.getElementById(prefix+"_out").value, fb.out)
   });
+  /* state.costs is rebuilt as a literal here, so the rate-card store and the pinned
+     costing model id must be carried over explicitly or a Settings save would wipe
+     every fetched card. Both are read back from the current blob, not from the DOM. */
+  const prevCosts = (state.costs && typeof state.costs === "object") ? state.costs : {};
   state.costs = {
     costsVer: DEFAULT_COSTS.costsVer,
+    cardsVer: DEFAULT_COSTS.cardsVer,
+    cards: (prevCosts.cards && typeof prevCosts.cards === "object") ? prevCosts.cards : {},
+    costingModelId: typeof prevCosts.costingModelId === "string" ? prevCosts.costingModelId : "",
     k3: readTrio("cfg_cost_k3", DEFAULT_COSTS.k3),
     k26: readTrio("cfg_cost_k26", DEFAULT_COSTS.k26),
     k27: readTrio("cfg_cost_k27", DEFAULT_COSTS.k27),
@@ -13396,8 +13983,31 @@ function runSearchNow(){
   renderSearchList();
   renderSearchStatsAndPreview();
 }
-function resolveSearchModelId(){
+/* Which model the pricing job should read rates for. "" in state.costs.costingModelId
+   means "follow the currently selected chat model", so this mirrors
+   resolveTitleModelId / resolveSearchModelId: use the pinned id when it is still in a
+   provider model list, otherwise fall back down the same chain they use. No DOM is
+   built for this in chunk 1 — the dropdown lands later. */
+function resolveCostingModelId(){
   const all = (typeof getAllModels === "function") ? getAllModels() : [];
+  const tryId = (id)=>{
+    id = String(id||"").trim();
+    if(!id) return "";
+    if(all.some(m => m.id === id)) return id;
+    const hit = all.find(m => m.model === id || m.id.endsWith("::"+id));
+    return hit ? hit.id : "";
+  };
+  let pinned = "";
+  try{ pinned = getCosts().costingModelId || ""; }catch(e){ pinned = ""; }
+  return tryId(pinned)
+    || tryId(typeof currentChat === "function" && currentChat() && currentChat().model)
+    || tryId(document.getElementById("modelSelect") && document.getElementById("modelSelect").value)
+    || tryId(state.lastModel)
+    || tryId(state.general && state.general.titleModel)
+    || (all[0] && all[0].id)
+    || "";
+}
+function resolveSearchModelId(){  const all = (typeof getAllModels === "function") ? getAllModels() : [];
   const tryId = (id)=>{
     id = String(id||"").trim();
     if(!id) return "";
@@ -14395,6 +15005,8 @@ function init(){
     if(h) document.getElementById("sc_summary").value = h.text;
   };
   document.getElementById("themeBtn").onclick = ()=>{ state.theme = state.theme==="dark"?"light":"dark"; saveState(); applyTheme(); reRenderAllMermaid(); };
+  // One hex per role; the readable colour is re-derived per theme in applyTheme().
+  bindTextColorInputs();
   document.getElementById("favsBtn").onclick = ()=>{
     state.general.favsOnly = !state.general.favsOnly;
     saveState(); applyI18n(); renderChatList();
