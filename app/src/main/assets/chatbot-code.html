@@ -1405,6 +1405,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         </div>
         <div class="form-row">
           <div id="cfg_cost_cards_list"></div>
+          <span class="hint" id="cfg_cost_cards_status"></span>
           <span class="hint" data-i18n="costs.rc.hint">Per-model price sheets, saved beside the rates below. A card is used when one exists for the selected model; otherwise the rows below decide the price.</span>
         </div>
         <div class="form-row">
@@ -2099,6 +2100,13 @@ const I18N = {
     "costs.card.title":"Rate card",
     "costs.card.hint":"JSON for one model. USD per 1M tokens. Estimate only — never an invoice.",
     "costs.card.clear":"Clear card",
+    "costs.rc.update":"Update",
+    "costs.rc.busy":"Update already running",
+    "costs.rc.nomodel":"No costing model configured",
+    "costs.rc.updated":"Rate card updated",
+    "costs.rc.parse":"Update: unparseable reply",
+    "costs.rc.timeout":"Update timed out",
+    "costs.rc.failed":"Update failed",
     "costs.kimi.title":"Kimi / Moonshot",
     "costs.kimi.k3":"Kimi K3 · miss / cache hit / output",
     "costs.kimi.k26":"Kimi K2.6 · miss / cache hit / output",
@@ -2624,6 +2632,13 @@ const I18N = {
     "costs.card.title":"价目卡",
     "costs.card.hint":"单个模型的 JSON。单位美元 / 百万 tokens。仅为估算，不是账单。",
     "costs.card.clear":"清除价目卡",
+    "costs.rc.update":"更新",
+    "costs.rc.busy":"已有更新在进行中",
+    "costs.rc.nomodel":"未配置计价模型",
+    "costs.rc.updated":"价目卡已更新",
+    "costs.rc.parse":"更新：回复无法解析",
+    "costs.rc.timeout":"更新超时",
+    "costs.rc.failed":"更新失败",
     "costs.kimi.title":"Kimi / 月之暗面",
     "costs.kimi.k3":"Kimi K3 · 未命中 / 缓存命中 / 输出",
     "costs.kimi.k26":"Kimi K2.6 · 未命中 / 缓存命中 / 输出",
@@ -11508,6 +11523,150 @@ function cardPeakOf(src){
     ranges: ranges
   };
 }
+/* ---- Peak normalizer -------------------------------------------------------
+   Models write peak blocks in loose shapes: days as "Mon-Fri" / "Mon–Fri" /
+   "weekdays", ranges as "01:00-04:00" or "01:00–04:00" instead of [[a,b]]. A
+   perfectly good price estimate used to be thrown away over that formatting, so
+   normalize BEFORE validate and treat an unrepairable peak as "drop the windows,
+   keep the rates" rather than rejecting the whole card. */
+const COST_DAY_ALIASES = {
+  weekday:"Mon,Tue,Wed,Thu,Fri", weekdays:"Mon,Tue,Wed,Thu,Fri",
+  "mon-fri":"Mon,Tue,Wed,Thu,Fri", "mon–fri":"Mon,Tue,Wed,Thu,Fri", "mon—fri":"Mon,Tue,Wed,Thu,Fri",
+  "mon-sun":"Mon,Tue,Wed,Thu,Fri,Sat,Sun", "mon–sun":"Mon,Tue,Wed,Thu,Fri,Sat,Sun",
+  weekdayonly:"Mon,Tue,Wed,Thu,Fri", business:"Mon,Tue,Wed,Thu,Fri"
+};
+/* "Mon-Fri" -> ["Mon".."Fri"]; "weekdays" -> Mon..Fri; "Sat,Sun" -> as given. */
+function costNormalizeDays(input){
+  const raw = Array.isArray(input) ? input.join(",") : String(input == null ? "" : input);
+  const s = raw.trim().toLowerCase();
+  if(!s) return [];
+  const alias = COST_DAY_ALIASES[s.replace(/\s+/g,"")];
+  if(alias) return alias.split(",");
+  const out = [];
+  const push = (d)=>{ const hit = COST_CARD_DAYS.find(x => x.toLowerCase() === String(d).slice(0,3).toLowerCase()); if(hit && out.indexOf(hit) < 0) out.push(hit); };
+  /* Expand any "a-b" spans first, then take bare names. */
+  const spanRe = /([a-z]{3,9})\s*[-–—~]\s*([a-z]{3,9})/gi;
+  let m;
+  const stripped = s.replace(spanRe, (all, a, b)=>{
+    const ia = COST_CARD_DAYS.findIndex(x => x.toLowerCase().indexOf(String(a).slice(0,3).toLowerCase()) === 0);
+    const ib = COST_CARD_DAYS.findIndex(x => x.toLowerCase().indexOf(String(b).slice(0,3).toLowerCase()) === 0);
+    if(ia < 0 || ib < 0) return all;
+    let i = ia, guard = 0;
+    while(guard++ < 7){ push(COST_CARD_DAYS[i]); if(i === ib) break; i = (i + 1) % 7; }
+    return ",";
+  });
+  for(const tok of stripped.split(/[^a-z]+/i)){ if(tok) push(tok); }
+  return out;
+}
+/* "01:00-04:00" | "01:00–04:00" | ["01:00","04:00"] -> [["01:00","04:00"]] */
+function costNormalizeRanges(input){
+  const out = [];
+  const addPair = (a, b)=>{
+    const s = String(a == null ? "" : a).trim();
+    const e = String(b == null ? "" : b).trim();
+    if(!s || !e) return;
+    if(parseWindowMins(s + "-" + e)) out.push([s, e]);
+  };
+  const list = Array.isArray(input) ? input : (input == null || input === "" ? [] : [input]);
+  for(const r of list){
+    if(Array.isArray(r)){ addPair(r[0], r[1]); continue; }
+    if(r && typeof r === "object"){ addPair(r.start != null ? r.start : r.from, r.end != null ? r.end : r.to); continue; }
+    const str = String(r || "");
+    /* Every "HH:MM - HH:MM" pair in the string, en/em dash and ~ included. */
+    const re = /(\d{1,2}:\d{2})\s*[-–—~]\s*(\d{1,2}:\d{2})/g;
+    let m;
+    while((m = re.exec(str))) addPair(m[1], m[2]);
+  }
+  return out;
+}
+/* Pull the first number that follows a label, e.g. "off-peak ... 0.15". Used only
+   to recover tiers the model already stated; never to invent a price. */
+function costNumberNearLabel(text, labels){
+  const s = String(text || "");
+  for(const lab of labels){
+    const re = new RegExp(lab + "[^0-9]{0,40}?(\\d+(?:\\.\\d+)?)", "i");
+    const m = s.match(re);
+    if(m && Number.isFinite(Number(m[1]))) return Number(m[1]);
+  }
+  return null;
+}
+/* Recover an off-peak pair from prose. Notes are written in many shapes —
+   "off-peak input 0.15, output 0.60", "Off-peak: 0.15 / 0.60 (input/output)",
+   "off-peak is 0.15 in and 0.60 out" — so this tries labeled patterns first and
+   only then falls back to positional pairing. Deliberately strict: it returns
+   null unless it is confident, because a wrong swap is worse than no swap.
+   Never invents a figure that is not in the text. */
+function costOffPeakTrioFromText(text){
+  const s = String(text || "");
+  if(!/off[\s-]?peak|谷时|非高峰/i.test(s)) return null;
+  /* Sentence split; the dot is NOT a bare class member or "0.15" would split. */
+  const chunks = s.split(/(?:[!?;。；\n]+|\.(?=\s|$))+/).filter(c => /off[\s-]?peak|谷时|非高峰/i.test(c));
+  if(!chunks.length) return null;
+  /* Prices only: a number that carries a decimal point, or >= 2 digits, and is
+     not immediately followed by "M" (the "per 1M" unit, not a price). */
+  const PRICE = "(\\d+\\.\\d+|\\d{2,})(?!\\s*[Mm]\\b)";
+  const pairs = [
+    /* off-peak input X ... output Y. The gap tolerates an intervening labeled
+       price (a cache-hit number sits between input and output on DeepSeek pages:
+       "input 0.15, cache hit 0.003, output 0.60"), so digits AND their labels are
+       allowed through rather than only non-digits. */
+    new RegExp("off[\\s-]?peak[\\s\\S]{0,80}?(?:input|miss|prompt|输入|未命中)[^0-9]{0,20}?" + PRICE + "[\\s\\S]{0,60}?(?:output|completion|输出)[^0-9]{0,20}?" + PRICE, "i"),
+    /* off-peak ... input X ... output Y (label first, roles later) */
+    new RegExp("off[\\s-]?peak[\\s\\S]{0,80}?(?:input|miss|prompt|输入)[^0-9]{0,20}?" + PRICE, "i"),
+    /* off-peak X ... Y  (positional: first two prices on the off-peak sentence) */
+    new RegExp("off[\\s-]?peak[^0-9]{0,30}?" + PRICE + "[^0-9]{0,40}?" + PRICE, "i"),
+    /* Chinese: 谷时 ... 输入 X 输出 Y */
+    new RegExp("谷时[^0-9]{0,40}?" + PRICE + "[^0-9]{0,40}?" + PRICE, "i")
+  ];
+  for(const re of pairs){
+    for(const chunk of chunks){
+      const m = chunk.match(re);
+      if(!m) continue;
+      let a = m[1], b = m[2];
+      const num = (v)=>{
+        if(v == null) return null;
+        let lit = String(v);
+        if(lit.indexOf(",") >= 0) lit = lit.replace(",", ".");
+        const n = Number(lit);
+        return Number.isFinite(n) && n >= 0 ? n : null;
+      };
+      /* A 1-arg pattern (no second price) cannot form a pair. */
+      if(b == null){
+        /* Try the positional form against the same chunk before giving up. */
+        const pos = chunk.match(new RegExp("off[\\s-]?peak[^0-9]{0,30}?" + PRICE + "[^0-9]{0,40}?" + PRICE, "i"));
+        if(!pos) continue;
+        a = pos[1]; b = pos[2];
+      }
+      const input = num(a), output = num(b);
+      if(input == null || output == null) continue;
+      if(input === output) continue;
+      return { input: input, output: output };
+    }
+  }
+  return null;
+}
+/* Returns {peak, changed, dropped, swapped}. Never throws. */
+function costNormalizePeak(obj, notes){
+  const peak = obj && obj.peak;
+  if(peak == null) return { peak:null, changed:false, dropped:false, swapped:false };
+  if(typeof peak !== "object" || Array.isArray(peak)) return { peak:null, changed:false, dropped:true, swapped:false };
+  const trio = cardRateTrio(peak);
+  const tz = String(peak.timezone || "").trim();
+  const days = costNormalizeDays(peak.days);
+  const ranges = costNormalizeRanges(peak.ranges);
+  const changed = (Array.isArray(peak.days) ? peak.days.join(",") : String(peak.days||"")) !== days.join(",")
+    || !Array.isArray(peak.ranges);
+  if(!trio || !tz || !days.length || !ranges.length){
+    /* Unrepairable window: keep the prices, drop the schedule. */
+    return { peak:null, changed:changed, dropped:true, swapped:false };
+  }
+  return {
+    peak: { input_miss: trio.input_miss, input_hit: trio.input_hit, output: trio.output, timezone: tz, days: days, ranges: ranges },
+    changed: changed,
+    dropped: false,
+    swapped: false
+  };
+}
 function validateCostCard(obj){
   const fail = (msg)=>({ ok:false, card:null, error:msg });
   if(!obj || typeof obj !== "object" || Array.isArray(obj)) return fail("not an object");
@@ -11521,8 +11680,11 @@ function validateCostCard(obj){
   if(!host) return fail("provider_host required");
   const modelId = String(obj.model_id || "").trim();
   if(!modelId) return fail("model_id required");
-  const peak = cardPeakOf(obj.peak);
-  if(peak === undefined) return fail("peak must be null or a complete window block");
+  /* Peak is best-effort. The rates are what price a call, so a missing or
+     unrepairable window must never reject an otherwise valid card — the
+     normalizer already tried to repair the shape before we got here. */
+  const peakN = costNormalizePeak(obj, obj.notes);
+  const peak = peakN.peak;
   const thresholds = [];
   const rawTh = Array.isArray(obj.thresholds) ? obj.thresholds : [];
   for(const t of rawTh){
@@ -11531,8 +11693,7 @@ function validateCostCard(obj){
     if(!Number.isFinite(min) || min < 0) return fail("threshold min_input_tokens must be >= 0");
     const trio = cardRateTrio(t.rates);
     if(!trio) return fail("threshold rates invalid");
-    const tPeak = cardPeakOf(t.peak);
-    if(tPeak === undefined) return fail("threshold peak must be null or a complete window block");
+    const tPeak = costNormalizePeak(t, obj.notes).peak;
     thresholds.push({ min_input_tokens: min, rates: trio, peak: tPeak });
   }
   thresholds.sort((a,b) => a.min_input_tokens - b.min_input_tokens);
@@ -11561,9 +11722,13 @@ function validateCostCard(obj){
     native_currency: typeof obj.native_currency === "string" ? obj.native_currency : "",
     cache_write: Number.isFinite(Number(obj.cache_write)) ? Number(obj.cache_write) : null,
     reasoning_as: typeof obj.reasoning_as === "string" ? obj.reasoning_as : "",
-    raw: (obj.raw && typeof obj.raw === "object") ? obj.raw : null
+    /* PASS 1 notes live here as a STRING (schema says raw is free-form). An older
+       object-shaped raw is still accepted so nothing already saved is lost. */
+    raw: (typeof obj.raw === "string") ? obj.raw
+       : (obj.raw && typeof obj.raw === "object") ? obj.raw
+       : null
   };
-  return { ok:true, card:card, error:"" };
+  return { ok:true, card:card, error:"", peakChanged:!!peakN.changed, peakDropped:!!peakN.dropped };
 }
 function costCardKey(providerId, modelId){
   return String(providerId || "") + "::" + String(modelId || "");
@@ -12065,7 +12230,11 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   // pack is actually attached — not only when the Tavily/webSearch toggle is ON.
   // kimi-formula (Kimi OFF) is a search pack too and must get the stamp.
   const harnessPack = (typeof pickCodeHarnessTools === "function") ? pickCodeHarnessTools(cfg, chat) : null;
-  const search = harnessPack ? null : pickSearchTools(cfg);
+  /* suppressSearch is the ONLY way to get a genuinely tool-less call on a DeepSeek
+     or Kimi host: pickSearchTools() treats !webSearch as "use the vendor-native
+     engine", so clearing that flag switches engines instead of removing search.
+     The two-pass cost-card job sets this for PASS 2 (extract only, no retrieval). */
+  const search = (harnessPack || chat._costNoSearch) ? null : pickSearchTools(cfg);
   if(search){
     // Never stamp system — a changing token-0 prefix kills the entire cache.
     // The rider is persisted onto one stored user message on the first stamped
@@ -14137,6 +14306,477 @@ function costCardTemplate(providerId, modelId){
     ttl_days: 30
   };
 }
+/* ===================== Rate card refresh (chunk 3) =====================
+   Per-row Update asks the Costing AI to fill ONE CostCard. The app NEVER fetches
+   the pricing page itself: the WebView has no CORS path to those hosts, so the
+   model does the web step and we only validate + store its JSON. The model that
+   RUNS the job is resolveCostingModelId() (the Costing AI dropdown); the model
+   being priced is the row. They are different things and must not be confused. */
+const COST_PRICING_PINS = {
+  "api.deepseek.com": "https://api-docs.deepseek.com/quick_start/pricing",
+  "api.openai.com": "https://openai.com/api/pricing",
+  "api.anthropic.com": "https://www.anthropic.com/pricing#api",
+  "generativelanguage.googleapis.com": "https://ai.google.dev/pricing",
+  "openrouter.ai": "https://openrouter.ai/api/v1/models"
+};
+function costPricingPinFor(host){
+  const h = String(host || "").toLowerCase();
+  return COST_PRICING_PINS[h] || "";
+}
+/* Registrable-ish domain for site: restriction. Deliberately naive: last two
+   labels, with a small public-suffix carve-out for the hosts this app uses.
+   Never used to invent a URL — only to scope a search. */
+function costRegistrableDomain(host){
+  const h = String(host || "").toLowerCase().replace(/^www\./, "");
+  if(!h) return "";
+  const parts = h.split(".").filter(Boolean);
+  if(parts.length <= 2) return h;
+  const last2 = parts.slice(-2).join(".");
+  const last3 = parts.slice(-3).join(".");
+  if(/\.(com|net|org|gov|edu|co|ac)\.[a-z]{2}$/.test(last3)) return last3;
+  return last2;
+}
+function costCardSystemPrompt(){
+  return "You output ONE JSON CostCard. No markdown. No prose.\n"
+    + "Price only this model_id on this provider_host.\n"
+    + "Prefer official USD. usd_source official_usd unless you had to FX (then usd_source fx + fx_rate).\n"
+    + "Copy peak/off-peak and cache hit/miss if the official page has them. Dropping peak for DeepSeek is a failed parse.\n"
+    + "Schema keys: ok, estimate, provider_host, model_id, unit (usd_per_1m_tokens), usd_source,\n"
+    + "rates {input_miss,input_hit,output}, peak null|{input_miss,input_hit,output,timezone,days,ranges},\n"
+    + "thresholds [], source_url, retrieved_at (ISO), expires_at null, ttl_days 30.\n"
+    + "Optional unused: aliases, notes, raw.\n"
+    + "All rates are USD per 1,000,000 tokens as plain numbers (never a string, never a currency symbol).\n"
+    + "days uses three-letter names Mon..Sun. ranges uses [[\"HH:MM\",\"HH:MM\"]] in the page's own local time; set timezone to the IANA zone those hours belong to.\n"
+    + "If a model has no cache pricing, set input_hit equal to input_miss and note that in notes.\n"
+    + "If you cannot find an official row: {\"ok\":false,\"error\":\"no_official_row\",\"model_id\":\"...\",\"provider_host\":\"...\"}.";
+}
+function costCardUserPrompt(providerId, modelId){
+  const base = costCardBaseFor(providerId);
+  const host = hostOf(base) || "";
+  const pin = costPricingPinFor(host);
+  const dom = costRegistrableDomain(host);
+  const where = pin
+    ? ("Official pricing page: " + pin + "\nUse that page. If it does not list this model, search only: " + (dom || host))
+    : (dom || host)
+      ? ("No pinned pricing page for this host. Search ONLY this query and do not open other vendors:\n"
+         + "  pricing OR \"per 1M\" OR \"per million tokens\" site:" + (dom || host))
+      : "No pinned pricing page and no provider base URL for this row. Search ONLY for the official "
+        + "pricing page of model_id " + modelId + ", and do not open other vendors.";
+  return "base_url: " + (base || "(none)") + "\n"
+    + "provider_host: " + (host || "(unknown)") + "\n"
+    + "model_id: " + modelId + "\n"
+    + where + "\n"
+    + "now: " + new Date().toISOString() + "\n"
+    + "Return the JSON CostCard for model_id " + modelId + " only.";
+}
+/* Strips ```json fences when the model wraps its answer anyway. */
+function costCardStripFences(raw){
+  let s = String(raw || "").trim();
+  const fence = s.match(/^```[a-zA-Z]*\s*\n?([\s\S]*?)\n?```$/);
+  if(fence) s = fence[1].trim();
+  s = s.replace(/^```[a-zA-Z]*\s*/, "").replace(/```$/, "").trim();
+  return s;
+}
+/* ===================== Two-pass Update prompt builders =====================
+   PASS 1 is a normal chat turn WITH search attached: no schema, no JSON, no
+   "fail if the heading differs" trap. It just asks the model what the official
+   price is and quotes the URL. PASS 2 is the same model with search REMOVED: it
+   sees only pass 1's prose and must emit one CostCard. Splitting the jobs is what
+   stops the search model from failing the task just because it narrated. */
+function costCardSearchSystemPrompt(){
+  return "Answer like a normal chat. Use web search. Prefer the official docs for this API host.\n"
+    + "Report current official API prices for the given model id. Include input, output,\n"
+    + "cache hit/miss, peak vs off-peak if published. Quote the URL. If the live SKU name\n"
+    + "differs from the wire id, say so. Prefer USD. If the official page is CNY, give the\n"
+    + "CNY numbers AND convert to USD per 1M (state the FX you used). A short paragraph\n"
+    + "plus a mini table is enough. Do not output the CostCard schema.";
+}
+function costCardSearchUserPrompt(providerId, modelId){
+  const base = costCardBaseFor(providerId);
+  const host = hostOf(base) || "";
+  const pin = costPricingPinFor(host);
+  const dom = costRegistrableDomain(host);
+  const hint = pin
+    ? ("Hint (optional): official docs may be at " + pin)
+    : ((dom || host)
+        ? ("If no pin: search " + (dom || host) + " for API pricing.")
+        : "If no pin: search that provider's domain for API pricing.");
+  return "Official API base: " + (base || "(none)") + "\n"
+    + "Host: " + (host || "(unknown)") + "\n"
+    + "Model id on the wire: " + modelId + "\n"
+    + hint + "\n"
+    + "Question: What is the current official API price for this model from this provider?";
+}
+function costCardExtractSystemPrompt(){
+  return "Read only the notes. Output ONE CostCard JSON. No markdown, no prose.\n"
+    + "model_id and provider_host are given by the app — do not rename them.\n"
+    + "If notes contain prices, ok:true and estimate:true.\n"
+    + "If notes found no numbers, {\"ok\":false,\"error\":\"no_official_row\",\"model_id\":\"...\",\"provider_host\":\"...\"}.\n"
+    + "All rates USD per 1M tokens, plain numbers.\n"
+    + "If notes give CNY, convert to USD, usd_source=\"fx\", set fx_rate (CNY per 1 USD), put original CNY in notes or raw.\n"
+    + "If notes already give official USD, usd_source=\"official_usd\", do not reconvert.\n"
+    + "If notes have peak/off-peak, fill peak {input_miss,input_hit,output,timezone,days,ranges}.\n"
+    + "If no peak in notes, peak:null.\n"
+    + "If no cache in notes, input_hit = input_miss and note that.\n"
+    + "Schema: ok, estimate, provider_host, model_id, unit=usd_per_1m_tokens, usd_source,\n"
+    + "rates{input_miss,input_hit,output}, peak, thresholds[], source_url, retrieved_at,\n"
+    + "expires_at, ttl_days, notes[], fx_rate, native_currency, raw.";
+}
+function costCardExtractUserPrompt(modelId, host, notes){
+  return "model_id: " + modelId + "\n"
+    + "provider_host: " + (host || "(unknown)") + "\n"
+    + "--- notes from pass 1 ---\n"
+    + String(notes || "(empty)");
+}
+let _costUpdateBusy = false;
+/* Optional new-model auto-fetch. Default OFF: opening the Costs tab must never
+   start a network job by itself. Flip to true only to opt into a single fetch
+   for a row that has no card yet. */
+let COST_AUTO_FETCH_ON_OPEN = false;
+/* Reports a card-update outcome. flashStatus() writes to #statusHint in the CHAT
+   COMPOSER, which the Settings modal covers — that is why Update first looked silent.
+   This writes to #cfg_cost_cards_status, which lives OUTSIDE #cfg_cost_cards_list so
+   renderCostCards()'s innerHTML="" cannot delete it. If the node is ever missing it
+   is created as a sibling of the list on the spot, and a text fallback still tells
+   the user something happened. Always a literal English string: a missing i18n key
+   must never be able to swallow the message. */
+function costCardStatus(msg, ms){
+  const text = String(msg || "");
+  try{ console.warn("[costCardUpdate]", text); }catch(e){}
+  let el = document.getElementById("cfg_cost_cards_status");
+  if(!el){
+    /* Self-heal: rebuild the node next to the list rather than reporting into a void. */
+    try{
+      const list = document.getElementById("cfg_cost_cards_list");
+      if(list && list.parentNode){
+        el = document.createElement("span");
+        el.className = "hint";
+        el.id = "cfg_cost_cards_status";
+        list.parentNode.insertBefore(el, list.nextSibling);
+      }
+    }catch(e){ el = null; }
+  }
+  if(el){
+    el.textContent = text;
+    clearTimeout(costCardStatus._t);
+    if(text){
+      costCardStatus._t = setTimeout(()=>{ if(el.textContent === text) el.textContent = ""; }, ms || 2600);
+    }
+  }else if(text){
+    /* Last resort so the outcome is never invisible. */
+    try{ if(typeof flashStatus === "function") flashStatus(text, ms || 2600); }catch(e){}
+  }
+  return text;
+}
+/* ===================== Update log (live, in the Edit textarea) =====================
+   The user cannot see #statusHint (it sits under the chat composer, behind the
+   Settings modal), so the Update job narrates itself into the SAME textarea the
+   Edit button uses. Log mode is entered BEFORE any network work, so an instant
+   revert can no longer be mistaken for "the job ran and said nothing". */
+function costCardLogOpen(providerId, modelId){
+  try{
+    _costCardEdit = { providerId: providerId, modelId: modelId, key: costCardKey(providerId, modelId) };
+    const titleEl = document.getElementById("costCardTitle");
+    if(titleEl) titleEl.textContent = "Update — " + costCardKey(providerId, modelId);
+    const errEl = document.getElementById("costCardErr");
+    if(errEl) errEl.textContent = "";
+    const ta = document.getElementById("costCardText");
+    if(ta){
+      ta.value = "";
+      ta.readOnly = true;
+      ta.setAttribute("data-mode", "log");
+    }
+    const mask = document.getElementById("costCardModal");
+    if(mask){
+      if(typeof closeAllOverlays === "function") closeAllOverlays("costCardModal");
+      mask.classList.remove("hide");
+    }
+  }catch(e){ console.warn("[costCardUpdate]", "log open failed " + String((e && e.message) || e)); }
+}
+function costCardLog(line){
+  try{
+    const ta = document.getElementById("costCardText");
+    if(!ta) return;
+    const d = new Date();
+    const p2 = (n)=> String(n).padStart(2, "0");
+    const t = p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":" + p2(d.getSeconds());
+    ta.value += "[" + t + "] " + String(line == null ? "" : line) + "\n";
+    ta.scrollTop = ta.scrollHeight;   /* keep the newest line visible */
+  }catch(e){}
+}
+async function costCardUpdateRow(providerId, modelId, btnEl){
+  /* TEMPORARY BUILD PROOF — remove once the user confirms they saw it. */
+  alert("costCardUpdate " + providerId + " " + modelId);
+  const trace = (step, err)=>{
+    try{
+      console.warn("[costCardUpdate]", {
+        step: step,
+        providerId: providerId,
+        modelId: modelId,
+        costingId: (typeof resolveCostingModelId === "function") ? resolveCostingModelId() : "",
+        base: costCardBaseFor(providerId),
+        pin: costPricingPinFor(hostOf(costCardBaseFor(providerId))),
+        err: err ? String((err && err.message) || err) : null
+      });
+    }catch(e){}
+  };
+  /* Log mode is entered BEFORE any network work so the textarea always explains
+     itself, even on an instant failure. */
+  costCardLogOpen(providerId, modelId);
+  const t0 = Date.now();
+  costCardLog("click provider=" + providerId + " model=" + modelId);
+  trace("click");
+  if(_costUpdateBusy){
+    costCardLog("BLOCKED: an update is already running");
+    costCardStatus("Update already running");
+    trace("return:busy");
+    return { ok:false, error:"busy" };
+  }
+  /* "" in the dropdown means "follow the current chat model". resolveCostingModelId()
+     encodes that chain; fall back to the title resolver before giving up. */
+  let jobModel = (typeof resolveCostingModelId === "function") ? resolveCostingModelId() : "";
+  if(!jobModel && typeof resolveTitleModelId === "function"){
+    try{ jobModel = resolveTitleModelId() || ""; }catch(e){ jobModel = ""; }
+  }
+  costCardLog("costingModel=" + (jobModel || "(none)"));
+  trace("resolved", jobModel ? null : "no model");
+  if(!jobModel){
+    costCardLog("ABORT: no costing model (set the Costing AI dropdown)");
+    costCardStatus("No costing model");
+    trace("return:no_model");
+    return { ok:false, error:"no_model" };
+  }
+  const base = costCardBaseFor(providerId);
+  const host = hostOf(base) || "";
+  const pin = costPricingPinFor(host);
+  costCardLog("base=" + (base || "(none)") + " host=" + (host || "(none)") + (pin ? (" pin=" + pin) : " search-rule=site:" + (costRegistrableDomain(host) || "(none)")));
+  /* ---- transport: the SAME search-capable path normal chat uses ---- */
+  const jobCfg = (typeof getProviderCfg === "function") ? getProviderCfg(jobModel.split("::")[0]) : null;
+  if(!jobCfg){
+    costCardLog("ABORT: provider config missing for " + jobModel);
+    costCardStatus("Update failed");
+    trace("return:no_cfg");
+    return { ok:false, error:"no_cfg" };
+  }
+  const opt = jobModel.split("::");
+  const jobProvider = opt[0];
+  const jobModelName = opt.slice(1).join("::");
+  /* PASS 1 search state. pickSearchTools() reads the LIVE global state.general.webSearch,
+     and for DeepSeek/Kimi hosts !webSearch means "vendor-native engine" — it does NOT
+     mean "no search". So pass 1 forces the flag ON (Tavily on DeepSeek/Kimi when a key
+     exists) and pass 2 suppresses tools outright via chat._costNoSearch rather than by
+     flipping this flag, which would just swap engines. The user's setting is remembered
+     and restored in a finally so the composer lens never shows a mutated state. */
+  const userHadSearch = !!state.general.webSearch;
+  const pass1Pack = (function(){
+    state.general.webSearch = true;
+    try{ return pickSearchTools(jobCfg); }
+    finally{ state.general.webSearch = userHadSearch; }
+  })();
+  costCardLog("pass1 search field: optional.tools (webSearch forced ON) -> " + (pass1Pack ? pass1Pack.kind : "NONE"));
+  costCardLog("request search/tools: " + (pass1Pack ? "YES" : "NO") + "  (field: optional.tools -> " + (pass1Pack ? pass1Pack.tools.map(x=>x.name).join(",") : "none") + ")");
+  if(!pass1Pack){
+    costCardLog("WARNING: no search pack for this provider (needs a Tavily key when the lens is ON, or a DeepSeek/Kimi host). Pass 1 will ask without tools.");
+  }
+  /* Throwaway chats keep the real transcript untouched. exactSystemPrompt is what
+     effectiveSystemPrompt() honours verbatim — without it the app's general/code
+     prompt would replace ours. No chatId means nothing can be persisted.
+     noSearch=true marks PASS 2: callOpenAICompat then attaches NO tools at all. */
+  const mkChat = (sys, usr, noSearch)=>({
+    id: "__costcard_job__",
+    mode: "general",
+    model: jobModel,
+    exactSystemPrompt: sys,
+    _costNoSearch: !!noSearch,
+    messages: [{ role:"user", content: usr, time: Date.now() }]
+  });
+  _costUpdateBusy = true;
+  const prevLabel = btnEl ? btnEl.textContent : "";
+  costCardStatus("Updating " + modelId + "… (search)", 180000);
+  if(btnEl){ btnEl.textContent = "…"; btnEl.disabled = true; }
+  try{
+    /* ================= PASS 1 — casual search chat ================= */
+    const p1sys = costCardSearchSystemPrompt();
+    const p1usr = costCardSearchUserPrompt(providerId, modelId);
+    costCardLog("");
+    costCardLog("========== PASS1 START (search) ==========");
+    costCardLog("provider=" + jobProvider + " model=" + jobModelName + " search=" + (pass1Pack ? pass1Pack.kind : "none"));
+    costCardLog("--- pass1 system ---");
+    costCardLog(p1sys);
+    costCardLog("--- pass1 user ---");
+    costCardLog(p1usr);
+    trace("pass1:call");
+    const c1 = new AbortController();
+    /* 120s: DeepSeek native search is slow. */
+    const t1 = setTimeout(() => { try{ c1.abort(); }catch(e){} }, 120000);
+    let notes = "", notesReasoning = "";
+    try{
+      state.general.webSearch = true;            /* forced ON for pass 1 only */
+      await callOpenAICompat({
+        cfg: jobCfg,
+        model: jobModelName,
+        chat: mkChat(p1sys, p1usr),
+        signal: c1.signal,
+        onContent: (d)=>{ notes += d; },
+        onReasoning: (d)=>{ notesReasoning += d; }
+      });
+    }finally{
+      clearTimeout(t1);
+      state.general.webSearch = userHadSearch;   /* restore immediately */
+    }
+    costCardLog("PASS1 RETURN len=" + notes.length + (notesReasoning ? (" reasoningLen=" + notesReasoning.length) : ""));
+    trace("pass1:reply len=" + notes.length);
+    costCardLog("--- pass1 raw ---");
+    costCardLog(notes || "(empty)");
+    if(!notes.trim()){
+      costCardLog("ABORT: pass 1 returned no text");
+      costCardStatus("Update: empty search reply");
+      return { ok:false, error:"pass1_empty" };
+    }
+    /* ================= PASS 2 — extract, search OFF ================= */
+    const p2sys = costCardExtractSystemPrompt();
+    const p2usr = costCardExtractUserPrompt(modelId, host, notes);
+    costCardLog("");
+    costCardLog("========== PASS2 START (no search) ==========");
+    costCardLog("--- pass2 system ---");
+    costCardLog(p2sys);
+    costCardLog("--- pass2 user ---");
+    costCardLog(p2usr);
+    /* pickSearchTools() is bypassed entirely: chat._costNoSearch makes
+       callOpenAICompat skip the tool pack, so optional.tools is never set and
+       no web_search is offered — a real extract-only pass. */
+    costCardLog("pass2 search field: optional.tools NOT set (chat._costNoSearch -> search=null)");
+    trace("pass2:call");
+    const c2 = new AbortController();
+    const t2 = setTimeout(() => { try{ c2.abort(); }catch(e){} }, 30000);
+    let raw = "", reasoning = "";
+    try{
+      await callOpenAICompat({
+        cfg: jobCfg,
+        model: jobModelName,
+        chat: mkChat(p2sys, p2usr, true),
+        signal: c2.signal,
+        onContent: (d)=>{ raw += d; },
+        onReasoning: (d)=>{ reasoning += d; }
+      });
+    }finally{
+      clearTimeout(t2);
+      state.general.webSearch = userHadSearch;   /* restore no matter what */
+    }
+    const ms = Date.now() - t0;
+    costCardLog("PASS2 RETURN ms=" + ms + " len=" + raw.length);
+    trace("pass2:reply len=" + raw.length);
+    /* The JSON should be the whole reply; salvage a {...} block if it narrated. */
+    let payload = costCardStripFences(raw);
+    if(payload.indexOf("{") < 0 && reasoning.indexOf("{") >= 0) payload = costCardStripFences(reasoning);
+    if(payload.indexOf("{") > 0){
+      const first = payload.indexOf("{");
+      const last = payload.lastIndexOf("}");
+      if(last > first) payload = payload.slice(first, last + 1);
+    }
+    costCardLog("--- pass2 raw ---");
+    costCardLog(raw || "(empty)");
+    let parsed = null;
+    try{
+      parsed = JSON.parse(payload);
+      costCardLog("parse: ok");
+    }catch(e){
+      costCardLog("parse: fail " + String((e && e.message) || e));
+      costCardStatus("Update: parse");
+      trace("return:parse", e);
+      return { ok:false, error:"parse" };
+    }
+    if(parsed && parsed.ok === false){
+      const why = String(parsed.error || "no_official_row");
+      costCardLog("model says ok:false error=" + why);
+      costCardStatus("Update: " + why);
+      trace("return:ok_false");
+      return { ok:false, error:why };
+    }
+    /* The row owns the identity. The model must not rename the key. */
+    parsed = Object.assign({}, parsed, { model_id: modelId });
+    if(!parsed.provider_host) parsed.provider_host = host;
+    if(!parsed.retrieved_at) parsed.retrieved_at = new Date().toISOString();
+    /* Keep PASS 1 verbatim. This is the audit trail for every number below: if the
+       card is wrong, the notes that produced it are still readable in the card. */
+    parsed.raw = notes;
+    parsed.notes = Array.isArray(parsed.notes) ? parsed.notes.slice() : [];
+    /* ---- pre-validate peak repair ---- */
+    const notesBlob = notes + "\n" + (typeof raw === "string" ? raw : "") + "\n" + JSON.stringify(parsed.notes || []);
+    const mentionsOffPeak = /off[\s-]?peak|谷时|非高峰/i.test(notesBlob);
+    if(parsed.peak && typeof parsed.peak === "object" && !Array.isArray(parsed.peak)){
+      const inDays = Array.isArray(parsed.peak.days) ? parsed.peak.days.join(",") : String(parsed.peak.days || "");
+      const inRanges = JSON.stringify(parsed.peak.ranges || null);
+      const norm = costNormalizePeak(parsed, parsed.notes);
+      if(norm.changed){
+        costCardLog("peak normalize: days=" + JSON.stringify(inDays) + " ranges=" + inRanges
+          + " -> days=" + JSON.stringify(norm.peak ? norm.peak.days : null)
+          + " ranges=" + JSON.stringify(norm.peak ? norm.peak.ranges : null));
+      }
+      if(norm.dropped){
+        costCardLog("peak normalize: dropped (unrepairable window); rates kept");
+      }
+      /* If the card's own rates ARE the peak trio and the notes also mention an
+         off-peak half, the model likely promoted peak into rates. Recover the
+         off-peak numbers ONLY if the notes actually state them next to an
+         "off-peak" label — never substitute a remembered official figure. */
+      if(norm.peak && mentionsOffPeak){
+        const same = Number(parsed.rates && parsed.rates.input_miss) === Number(norm.peak.input_miss)
+          && Number(parsed.rates && parsed.rates.output) === Number(norm.peak.output);
+        if(same){
+          /* Only rewrite rates when the notes actually state an off-peak pair.
+             Never substitute a remembered official figure. */
+          const off = costOffPeakTrioFromText(notesBlob);
+          if(off && (off.input !== Number(norm.peak.input_miss) || off.output !== Number(norm.peak.output))){
+            costCardLog("peak swap: rates looked like peak; off-peak from notes miss=" + off.input + " out=" + off.output);
+            parsed.rates = { input_miss: off.input, input_hit: Number(parsed.rates.input_hit), output: off.output };
+          }else{
+            costCardLog("peak swap: rates equal peak trio but notes give no off-peak pair; rates left as-is");
+            parsed.notes.push("rates may be peak-tier; notes did not state an off-peak pair");
+          }
+        }
+      }
+    }
+    const v = validateCostCard(parsed);
+    if(!v.ok){
+      costCardLog("validate: fail " + v.error);
+      costCardStatus("Update: " + v.error);
+      trace("return:validate");
+      return { ok:false, error:v.error };
+    }
+    costCardLog("validate: " + (v.peakDropped ? "ok (peak dropped)" : v.peakChanged ? "ok (peak normalized)" : "ok"));
+    costCardLog("--- parsed card ---");
+    costCardLog(JSON.stringify(v.card, null, 2));
+    const res = setCostCard(v.card, providerId);
+    costCardLog("setCostCard: " + (res.ok ? "yes" : "no " + res.error));
+    if(!res.ok){
+      costCardStatus("Update: " + res.error);
+      trace("return:set");
+      return { ok:false, error:res.error };
+    }
+    /* Only now, after BOTH passes: rebuilding rows earlier would destroy the button. */
+    renderCostCards();
+    costCardLog("DONE in " + (Date.now() - t0) + "ms");
+    /* Swap the live log for the saved card + PASS 1 notes. The log did its job
+       while the job ran; leaving [HH:MM:SS] lines in the box would make the next
+       Save try to JSON.parse a transcript. */
+    costCardShowSaved(providerId, modelId, res.card || v.card, notes);
+    costCardStatus("Cards updated");
+    trace("return:ok");
+    return { ok:true, card:v.card };
+  }catch(e){
+    const aborted = !!(e && (e.name === "AbortError" || /abort/i.test(String(e.message || ""))));
+    costCardLog(aborted ? "ABORTED after " + (Date.now() - t0) + "ms (timeout)" : ("ERROR after " + (Date.now() - t0) + "ms: " + String((e && e.message) || e)));
+    costCardStatus(aborted ? "Update timed out" : "Update failed");
+    trace(aborted ? "return:abort" : "return:throw", e);
+    return { ok:false, error: aborted ? "abort" : String((e && e.message) || e) };
+  }finally{
+    /* Belt and braces: the search flag must never survive this job in a mutated state. */
+    try{ state.general.webSearch = userHadSearch; }catch(e){}
+    _costUpdateBusy = false;
+    if(btnEl){ btnEl.textContent = prevLabel || "Update"; btnEl.disabled = false; }
+  }
+}
 function renderCostCards(){
   const box = document.getElementById("cfg_cost_cards_list");
   if(!box) return;
@@ -14178,11 +14818,27 @@ function renderCostCards(){
     edit.className = "btn ghost";
     edit.textContent = "Edit";
     edit.style.cssText = "flex:0 0 auto;padding:4px 10px;font-size:12px";
-    edit.addEventListener("click", ()=>costCardOpen(m.providerId, m.modelId));
-    /* No per-row Update button in this chunk. The refresh action lands next
-       chunk and will hang off this same row. */
+    /* DELEGATED: no per-row listener. renderCostCards() does box.innerHTML="" and
+       rebuilds every row, so any listener bound directly to this button would be
+       thrown away with the node it was attached to. The single listener lives on
+       #cfg_cost_cards_list (wireCostCardUI) and reads these data-* attributes. */
+    edit.setAttribute("data-action", "edit");
+    edit.setAttribute("data-provider", m.providerId);
+    edit.setAttribute("data-model", m.modelId);
+    /* Update asks the Costing AI to fill this one row. It never touches the pricing
+       page itself — see costCardUpdateRow. type="button" so it can never submit an
+       enclosing form. Delegated for the same reason as Edit above. */
+    const upd = document.createElement("button");
+    upd.type = "button";
+    upd.className = "btn ghost";
+    upd.textContent = "Update";
+    upd.style.cssText = "flex:0 0 auto;padding:4px 10px;font-size:12px";
+    upd.setAttribute("data-action", "update");
+    upd.setAttribute("data-provider", m.providerId);
+    upd.setAttribute("data-model", m.modelId);
     row.appendChild(name);
     row.appendChild(tag);
+    row.appendChild(upd);
     row.appendChild(edit);
     box.appendChild(row);
   }
@@ -14207,6 +14863,56 @@ function populateCostingModelSelect(){
   sel.value = (cur && models.some(m => m.id === cur)) ? cur : "";
 }
 let _costCardEdit = { providerId:"", modelId:"", key:"" };
+/* ---- pass1 comment round trip --------------------------------------------
+   After a save the Edit box shows the card JSON followed by the PASS 1 notes in
+   a /* ... *​/ comment, so the numbers and the prose that produced them stay
+   together. Users are free to leave the comment in the box, so Save strips a
+   trailing block comment before parsing. */
+function costCardWithNotesComment(card, pass1Raw){
+  const json = JSON.stringify(card, null, 2);
+  /* Prefer the explicit pass1 text; fall back to card.raw so a card loaded from
+     storage still shows its notes. */
+  const src = (typeof pass1Raw === "string" && pass1Raw.trim())
+    ? pass1Raw
+    : (card && typeof card.raw === "string" ? card.raw : "");
+  const raw = String(src || "").trim();
+  if(!raw) return json;
+  const safe = raw.split("*/").join("*\\/");
+  return json + "\n\n/* ---- pass1 ----\n" + safe + "\n*/";
+}
+/* After a successful Update, replace the [HH:MM:SS] debug log in the box with the
+   saved card JSON plus the PASS 1 notes comment. The live log stays visible for
+   the whole job; this runs only once the card is actually stored. */
+function costCardShowSaved(providerId, modelId, card, pass1Raw){
+  try{
+    _costCardEdit = { providerId: providerId, modelId: modelId, key: costCardKey(providerId, modelId) };
+    const titleEl = document.getElementById("costCardTitle");
+    if(titleEl) titleEl.textContent = costCardKey(providerId, modelId);
+    const errEl = document.getElementById("costCardErr");
+    if(errEl) errEl.textContent = "";
+    const ta = document.getElementById("costCardText");
+    if(ta){
+      ta.value = costCardWithNotesComment(card, pass1Raw);
+      ta.readOnly = false;
+      ta.removeAttribute("data-mode");
+      ta.scrollTop = 0;
+    }
+  }catch(e){
+    try{ console.warn("[costCardUpdate]", "show saved failed " + String((e && e.message) || e)); }catch(_){}
+  }
+}
+/* Removes a trailing /* ... *​/ block (the pass1 comment) from the box text.
+   Only strips the LAST comment, and only if it is the tail, so a JSON string
+   containing "/*" is never touched. */
+function costCardStripTrailingComment(text){
+  const s = String(text == null ? "" : text);
+  const end = s.lastIndexOf("*/");
+  if(end < 0) return s;
+  if(s.slice(end + 2).trim() !== "") return s;
+  const start = s.lastIndexOf("/*", end);
+  if(start < 0) return s;
+  return s.slice(0, start);
+}
 function costCardOpen(providerId, modelId){
   const key = costCardKey(providerId, modelId);
   let card = null;
@@ -14222,6 +14928,9 @@ function costCardOpen(providerId, modelId){
   if(errEl) errEl.textContent = "";
   const ta = document.getElementById("costCardText");
   if(ta){
+    /* Edit mode is the default: leave log mode and make the box writable again. */
+    ta.readOnly = false;
+    ta.removeAttribute("data-mode");
     let shown = card;
     if(!shown){
       /* A stored-but-invalid card is preserved verbatim rather than replaced by
@@ -14231,7 +14940,9 @@ function costCardOpen(providerId, modelId){
         if(store[key]) shown = store[key];
       }catch(e){}
     }
-    ta.value = JSON.stringify(shown || costCardTemplate(providerId, modelId), null, 2);
+    ta.value = shown
+      ? costCardWithNotesComment(shown)
+      : JSON.stringify(costCardTemplate(providerId, modelId), null, 2);
   }
   const mask = document.getElementById("costCardModal");
   if(mask){
@@ -14247,14 +14958,41 @@ function costCardSave(){
   const ta = document.getElementById("costCardText");
   const errEl = document.getElementById("costCardErr");
   const setErr = (msg)=>{ if(errEl) errEl.textContent = msg || ""; };
+  const toast = (msg)=>{
+    try{ if(typeof costCardStatus === "function") costCardStatus(msg); }catch(e){}
+  };
   if(!ta) return;
+  /* 1. strip a trailing /* ... *​/ comment (the pass1 block)
+     2. trim
+     3. JSON.parse
+     Order matters: the comment is removed before trimming so trailing whitespace
+     after the terminator cannot hide it. */
+  const body = costCardStripTrailingComment(ta.value).trim();
+  /* A leftover [HH:MM:SS] debug transcript is the most likely thing to land here
+     (e.g. the box was never swapped after a failed job). Say so plainly instead
+     of dumping a JSON parse error, and never touch the stored card. */
+  if(body.charAt(0) !== "{"){
+    setErr("Not JSON (debug log?)");
+    toast("Not JSON (debug log?)");
+    return;
+  }
   let parsed = null;
   try{
-    parsed = JSON.parse(ta.value);
+    parsed = JSON.parse(body);
   }catch(e){
     /* Parse failure leaves the last-good stored card untouched. */
     setErr("Invalid JSON: " + String((e && e.message) || e));
     return;
+  }
+  /* Re-attach the pass1 notes if the user's JSON did not carry them. */
+  if(parsed && typeof parsed === "object" && !Array.isArray(parsed)){
+    if(typeof parsed.raw !== "string" || !parsed.raw.trim()){
+      try{
+        const store = getCosts().cards || {};
+        const prev = store[_costCardEdit.key];
+        if(prev && typeof prev.raw === "string" && prev.raw.trim()) parsed.raw = prev.raw;
+      }catch(e){}
+    }
   }
   const v = validateCostCard(parsed);
   if(!v.ok){ setErr(v.error); return; }
@@ -14341,6 +15079,39 @@ function wireCostCardUI(){
   if(clr) clr.addEventListener("click", costCardClear);
   const copy = document.getElementById("cfg_cost_cards_copy");
   if(copy) copy.addEventListener("click", costCardCopyAll);
+  /* ONE delegated listener for every row button. Rows are rebuilt by
+     renderCostCards() (box.innerHTML=""), so per-button listeners die with their
+     nodes — that was why Update only ever produced a one-frame text flicker.
+     Bound once on the parent, with no { once:true }, so it survives every rebuild. */
+  const list = document.getElementById("cfg_cost_cards_list");
+  if(list && !list._costCardsDelegated){
+    list._costCardsDelegated = true;
+    list.addEventListener("click", (ev)=>{
+      const btn = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
+      if(!btn || !list.contains(btn)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const action = btn.getAttribute("data-action");
+      const providerId = btn.getAttribute("data-provider") || "";
+      const modelId = btn.getAttribute("data-model") || "";
+      try{ console.warn("[costCardUpdate]", { step:"delegate:" + action, providerId: providerId, modelId: modelId }); }catch(e){}
+      if(action === "edit"){
+        costCardOpen(providerId, modelId);
+        return;
+      }
+      if(action === "update"){
+        Promise.resolve(costCardUpdateRow(providerId, modelId, btn)).catch((err)=>{
+          try{
+            console.warn("[costCardUpdate]", {
+              step: "return:unhandled", providerId: providerId, modelId: modelId,
+              err: String((err && err.message) || err)
+            });
+          }catch(e){}
+          costCardStatus("Update failed");
+        });
+      }
+    });
+  }
   const sel = document.getElementById("cfg_cost_costing_model");
   if(sel) sel.addEventListener("change", ()=>{
     /* Writes the setting only. Deliberately no fetch, no job kick-off. */
