@@ -157,13 +157,19 @@ class HtmlShellBridge(private val context: Context) {
     /**
      * JS API: window.HtmlShell.readFile(name, folder) -> String (JSON object)
      * Exact folder + name. Blank folder -> Drafts.
+     *
+     * `name` may be a relative path ("history/<id>.html" — the desk-history contract);
+     * it is resolved as real directories under the folder, so a snapshot written to
+     * files/codehistory/<slug>/history/<id>.html reads back by that same JS name. A plain
+     * basename behaves exactly as before. `folder` is passed through sanitizeFolder()'s
+     * known two-level rule when it matches one, else the deeper app-files rule.
      */
     @JavascriptInterface
     fun readFile(name: String?, folder: String?): String {
         return try {
-            val clean = validateFileName(name)
-            if (clean == null) return fail("invalid filename: single path segment only (no / \\ .. or control chars)")
-            val hit = HtmlShellSaver.find(context, clean, HtmlShellSaver.sanitizeFolder(folder))
+            val clean = validateReadName(name)
+            if (clean == null) return fail("invalid filename: no \\ .. or control chars")
+            val hit = HtmlShellSaver.find(context, clean, HtmlShellSaver.sanitizeFolderOrRelative(folder))
             if (hit == null) return fail("not found: $clean")
             readResult(context, hit, clean)
         } catch (e: Exception) {
@@ -222,6 +228,23 @@ class HtmlShellBridge(private val context: Context) {
         if (n.isEmpty() || n == "." || n == "..") return null
         if (n.length > 255) return null
         if (n.contains("..") || n.any { it == '/' || it == '\\' || it < ' ' }) return null
+        return n
+    }
+
+    /**
+     * Name for a READ: like validateFileName(), but a relative path with "/" separators is
+     * allowed (the desk-history read is readFile("history/<id>.html", "codehistory/<slug>")).
+     * Still rejects traversal, backslashes and control chars, so it cannot escape the
+     * folder it is joined to. Kept separate from validateFileName() so every WRITE and the
+     * delete path keep the strict single-segment rule.
+     */
+    private fun validateReadName(name: String?): String? {
+        if (name == null) return null
+        val n = name.trim()
+        if (n.isEmpty() || n == "." || n == "..") return null
+        if (n.length > 255) return null
+        if (n.contains("..") || n.any { it == '\\' || it < ' ' }) return null
+        if (n.split('/').any { it.isBlank() || it == "." || it == ".." }) return null
         return n
     }
 

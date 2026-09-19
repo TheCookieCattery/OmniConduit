@@ -95,6 +95,13 @@ object HtmlShellSaver {
      * (Android/data/<pkg>/files/<folder>/<name>) via saveToAppFiles. An existing file at
      * the same folder+name is overwritten in place (plain File write, no "file (1).html").
      *
+     * The NAME may be a relative path ("history/<id>.html"): on the app-files path it is
+     * resolved as real directories, so the desk history lands at
+     * files/codehistory/<slug>/history/<id>.html. sanitizeName() (single segment, "/" -> "_")
+     * is still what the flat callers get — saveLegacy below, saveToSystemDownloads and the
+     * MediaStore DISPLAY_NAME writers — so no separator can ever reach a single-segment
+     * destination. Only the folder is normalized by sanitizeFolder()'s two-level rule.
+     *
      * saveToDownloads() (MediaStore/Download/OmniConduit) is deliberately NOT called here
      * anymore. It is retained unchanged as the READER for the old public tree until the
      * remaining read paths move over.
@@ -105,13 +112,20 @@ object HtmlShellSaver {
      * Pre-Q (API < 29) is unchanged: saveLegacy into getExternalFilesDir("htmlshell").
      */
     fun save(context: Context, bytes: ByteArray, name: String, mime: String, folder: String? = null): Result {
-        val safeName = sanitizeName(name)
-        val folderName = sanitizeFolder(folder)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            saveToAppFiles(context, bytes, safeName, mime, folderName)
-                ?: throw java.io.IOException("saveToAppFiles failed: $folderName/$safeName")
+            // App-files writes keep the caller's relative NAME intact so the desk-history
+            // contract (saveFile("history/<id>.html", ..., "codehistory/<slug>")) creates a
+            // real history/ directory. sanitizeRelativeName() splits on "/" and sanitizes
+            // each segment, so this is the same single-segment safety net as sanitizeName()
+            // plus real nesting — NOT a loosened sanitizer. flattening the name here first
+            // (sanitizeName) is exactly what used to produce the flat "history_<id>.html".
+            val folderName = sanitizeAppFilesFolder(folder)
+            saveToAppFiles(context, bytes, name, mime, folderName)
+                ?: throw java.io.IOException("saveToAppFiles failed: $folderName/$name")
         } else {
-            saveLegacy(context, bytes, safeName, mime, folderName)
+            // Pre-Q legacy store is a flat single-segment tree: one directory, one name.
+            val safeName = sanitizeName(name)
+            saveLegacy(context, bytes, safeName, mime, sanitizeFolder(folder))
         }
     }
 
@@ -530,6 +544,47 @@ object HtmlShellSaver {
     }
 
     /**
+     * Folder for the JSON APIs (find/list/read/delete). sanitizeFolder() first, so every
+     * existing caller keeps the exact two-segment behaviour and the Drafts mapping; when
+     * it collapses a deeper path (only "codehistory/<slug>/history" and similar reach
+     * here), fall back to the app-files rule that preserves the given segments.
+     */
+    fun sanitizeFolderOrRelative(raw: String?): String {
+        val strict = sanitizeFolder(raw)
+        val t = raw?.trim().orEmpty()
+        if (t.count { it == '/' } < 2) return strict
+        return sanitizeAppFilesFolder(t)
+    }
+
+    /**
+     * Folder for an app-files write. sanitizeFolder() only understands the two-segment
+     * "<known parent>/<slug>" shapes, so a deeper request — the desk-history write passes
+     * folder "codehistory/<slug>/history" — would fall through to its single-segment rule
+     * and collapse to "codehistory_slug_history", losing the slug. This preserves every
+     * segment given (the same rule sanitizeRelativeFolder applies to the name), and keeps
+     * sanitizeFolder()'s Drafts mapping for blank/unknown input so a blank folder still
+     * means Drafts rather than the root.
+     *
+     * Nothing is loosened: each segment still goes through sanitizeSegment().
+     */
+    private fun sanitizeAppFilesFolder(raw: String?): String {
+        val t = raw?.trim().orEmpty()
+        if (t.isBlank()) return sanitizeFolder(raw)
+        val out = ArrayList<String>()
+        for (part in t.split('/')) {
+            val seg = sanitizeSegment(part)
+            if (seg.isNotEmpty() && seg != "." && seg != "..") out.add(seg)
+        }
+        if (out.isEmpty()) return sanitizeFolder(raw)
+        // First segment keeps sanitizeFolder()'s normalization for the known single-segment
+        // sentinels (legacy lowercase "drafts" -> "Drafts") and the reserved-name guard.
+        val first = out[0]
+        if (out.size == 1) return sanitizeFolder(first)
+        out[0] = if (first.lowercase() in NESTED_PARENTS) first.lowercase() else first
+        return out.joinToString("/")
+    }
+
+    /**
      * Sanitize a file NAME that may itself be a relative path ("history/<id>.html").
      * Splits on "/" and sanitizes each segment, so a multi-segment name builds real
      * directories. A segment that sanitizes to nothing contributes nothing (no empty
@@ -601,9 +656,7 @@ object HtmlShellSaver {
                 // AFTER the direct ones rather than sorting them away.
                 for (g in dir.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
                     if (g.name.equals(HISTORY_FOLDER, ignoreCase = true)) {
-                        for (h in g.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
-                            collectAppFilesDir(out, h, joinRelative(joinRelative(rel, g.name), h.name))
-                        }
+                        collectAppFilesDir(out, g, joinRelative(rel, g.name))
                     }
                 }
                 return out
@@ -617,8 +670,13 @@ object HtmlShellSaver {
                 if (d.name.lowercase() in NESTED_PARENTS) {
                     for (g in d.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
                         collectAppFilesDir(out, g, d.name + "/" + g.name)
+                        // <parent>/<slug>/history/<id>.html — one real level deeper.
                         if (g.name.equals(HISTORY_FOLDER, ignoreCase = true)) {
-                            for (h in g.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
+                            collectAppFilesDir(out, g, d.name + "/" + g.name)
+                            continue
+                        }
+                        for (h in g.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()) {
+                            if (h.name.equals(HISTORY_FOLDER, ignoreCase = true)) {
                                 collectAppFilesDir(out, h, d.name + "/" + g.name + "/" + h.name)
                             }
                         }
