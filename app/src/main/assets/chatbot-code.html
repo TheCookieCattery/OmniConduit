@@ -1396,22 +1396,25 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       </div>
 
       <div class="tab-panel" data-panel="costs" style="display:none">
-        <p class="hint" data-i18n="costs.intro">USD per 1M tokens. Estimates only — edit when the vendor changes list prices. Applied to Kimi / Moonshot and DeepSeek. Other providers show tokens only.</p>
+        <p class="hint" data-i18n="costs.intro">Estimated USD from tokens. Not a bill. If a number looks wrong, Edit the card and fix the JSON.</p>
 
         <h4 data-i18n="costs.rc.title">Rate cards</h4>
+        <div class="form-row"><label style="display:flex;align-items:center;gap:6px"><input id="cfg_cost_debug" type="checkbox" style="width:auto" /><span data-i18n="costs.debug.label">Debug</span></label>
+          <span class="hint" data-i18n="costs.debug.hint">Shows the old rate grid. Turning on clears cards.</span>
+        </div>
         <div class="form-row"><label data-i18n="costs.rc.costing">Costing AI (needs web search)</label>
           <select id="cfg_cost_costing_model"></select>
-          <span class="hint" data-i18n="costs.rc.costing.hint">Update-from-web (next chunk) will use this model; it must be able to search the web.</span>
+          <span class="hint" data-i18n="costs.rc.costing.hint">Update asks this model about official prices. It must be able to search the web.</span>
         </div>
         <div class="form-row">
           <div id="cfg_cost_cards_list"></div>
           <span class="hint" id="cfg_cost_cards_status"></span>
-          <span class="hint" data-i18n="costs.rc.hint">Per-model price sheets, saved beside the rates below. A card is used when one exists for the selected model; otherwise the rows below decide the price.</span>
-        </div>
-        <div class="form-row">
-          <button type="button" class="btn ghost" id="cfg_cost_cards_copy" data-i18n="costs.rc.copy">Copy cards JSON</button>
+          <span class="hint" data-i18n="costs.rc.hint">One card per model in the chat picker. Update writes a card; Edit opens its JSON.</span>
         </div>
 
+        <!-- Hardcoded fallback grid. Hidden unless Debug is ON; the numbers are never
+             cleared when hidden. Used for pricing ONLY while Debug is on. -->
+        <div id="cfg_cost_manual_block" style="display:none">
         <h4 data-i18n="costs.kimi.title">Kimi / Moonshot</h4>
         <div class="form-row"><label data-i18n="costs.kimi.k3">Kimi K3 · miss / cache hit / output</label>
           <div class="cost-triple">
@@ -1477,6 +1480,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <input id="cfg_cost_dsp_pk_out" type="number" min="0" step="0.001" inputmode="decimal" />
           </div>
         </div>
+        </div><!-- /cfg_cost_manual_block -->
       </div>
 
       <div class="tab-panel" data-panel="about" style="display:none">
@@ -1553,6 +1557,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <p class="hint" id="costCardErr" style="color:var(--danger,#e5484d)"></p>
     </div>
     <div class="modal-footer">
+      <button class="btn ghost" id="costCardCopy" data-i18n="costs.card.copy">Copy JSON</button>
       <button class="btn ghost" id="costCardClear" data-i18n="costs.card.clear">Clear card</button>
       <button class="btn ghost" id="costCardCancel" data-i18n="modal.cancel">Cancel</button>
       <button class="btn primary" id="costCardSave" data-i18n="modal.save">Save</button>
@@ -2091,15 +2096,17 @@ const I18N = {
     "settings.tab.data":"Data",
     "settings.tab.costs":"Costs",
     "settings.tab.about":"About",
-    "costs.intro":"USD per 1M tokens. Estimates only — edit when the vendor changes list prices. Applied to Kimi / Moonshot and DeepSeek. Other providers show tokens only.",
+    "costs.intro":"Estimated USD from tokens. Not a bill. If a number looks wrong, Edit the card and fix the JSON.",
     "costs.rc.title":"Rate cards",
     "costs.rc.costing":"Costing AI (needs web search)",
-    "costs.rc.costing.hint":"Update-from-web (next chunk) will use this model; it must be able to search the web.",
-    "costs.rc.hint":"Per-model price sheets, saved beside the rates below. A card is used when one exists for the selected model; otherwise the rows below decide the price.",
-    "costs.rc.copy":"Copy cards JSON",
+    "costs.rc.costing.hint":"Update asks this model about official prices. It must be able to search the web.",
+    "costs.rc.hint":"One card per model in the chat picker. Update writes a card; Edit opens its JSON.",
     "costs.card.title":"Rate card",
     "costs.card.hint":"JSON for one model. USD per 1M tokens. Estimate only — never an invoice.",
+    "costs.card.copy":"Copy JSON",
     "costs.card.clear":"Clear card",
+    "costs.debug.label":"Debug",
+    "costs.debug.hint":"Shows the old rate grid. Turning on clears cards.",
     "costs.rc.update":"Update",
     "costs.rc.busy":"Update already running",
     "costs.rc.nomodel":"No costing model configured",
@@ -2623,15 +2630,17 @@ const I18N = {
     "settings.tab.data":"数据",
     "settings.tab.costs":"费用",
     "settings.tab.about":"说明",
-    "costs.intro":"单位：美元 / 百万 tokens。仅为估算，价目变了就在这里改。只用于 Kimi / Moonshot 和 DeepSeek；其他供应商只显示 token。",
+    "costs.intro":"费用为估算，非账单。数字不对请到 Edit 改 JSON.",
     "costs.rc.title":"价目卡",
     "costs.rc.costing":"计价 AI（需要联网搜索）",
-    "costs.rc.costing.hint":"下一版的“联网更新”会用这个模型；它必须能搜索网页。",
-    "costs.rc.hint":"按模型保存的价目表，与下面的费率并存。选中模型有价目卡时以卡为准，否则按下面的费率计算。",
-    "costs.rc.copy":"复制价目卡 JSON",
+    "costs.rc.costing.hint":"更新会用这个模型查官方价格；它必须能搜索网页。",
+    "costs.rc.hint":"聊天选择器里每个模型一张卡。Update 写入卡片，Edit 打开其 JSON。",
     "costs.card.title":"价目卡",
     "costs.card.hint":"单个模型的 JSON。单位美元 / 百万 tokens。仅为估算，不是账单。",
+    "costs.card.copy":"复制 JSON",
     "costs.card.clear":"清除价目卡",
+    "costs.debug.label":"Debug",
+    "costs.debug.hint":"显示旧费率表。打开会清空价目卡。",
     "costs.rc.update":"更新",
     "costs.rc.busy":"已有更新在进行中",
     "costs.rc.nomodel":"未配置计价模型",
@@ -11437,7 +11446,8 @@ function getCosts(){
     dspPk: trioFrom(c.dspPk, DEFAULT_COSTS.dspPk),
     cards: (c.cards && typeof c.cards === "object") ? c.cards : {},
     cardsVer: Number.isFinite(Number(c.cardsVer)) ? Number(c.cardsVer) : DEFAULT_COSTS.cardsVer,
-    costingModelId: typeof c.costingModelId === "string" ? c.costingModelId : ""
+    costingModelId: typeof c.costingModelId === "string" ? c.costingModelId : "",
+    debugCards: c.debugCards === true
   };
 }
 /* ---------------------------------------------------------------------------
@@ -11737,7 +11747,10 @@ function costCardKey(providerId, modelId){
    Accepts either a full "provider::model" id or a bare model name; the key is
    providerId::modelId, matching what setCostCard() stores. A bare name that
    costProviderKind cannot attribute resolves to "::name" and simply misses,
-   which is the same as having no card. */
+   which is the same as having no card.
+   A "failed" stub has no rates and is rejected by validateCostCard, so it also
+   returns null — the calculator falls through to the hardcoded table instead of
+   pricing anything at zero. */
 function getCostCard(modelId){
   try{
     const info = costProviderKind(modelId);
@@ -11745,6 +11758,7 @@ function getCostCard(modelId){
     if(!store) return null;
     const raw = store[costCardKey(info.prov, info.model)];
     if(!raw) return null;
+    if(costCardIsFailed(raw)) return null;   /* marker, not a price sheet */
     const v = validateCostCard(raw);
     return v.ok ? v.card : null;
   }catch(e){
@@ -11870,19 +11884,23 @@ function costProviderKind(modelId){
   return { kind:"", model, prov };
 }
 function ratesForCall(modelId, ts, promptTokens){
-  /* Card first. getCostCard() returns null for a missing or invalid card, and
-     cardRatesAt() can also return null — either way we fall through to the
-     hardcoded table below rather than reporting a bogus $0. */
+  /* Card first, and with Debug OFF the card is the ONLY source. getCostCard()
+     returns null for a missing entry, a failed stub, or an unparseable card; all
+     three then return null here so the footer shows tokens with no $ figure.
+     That is the intended normal mode: no silent pricing from a table the user
+     cannot see. */
   const card = (typeof getCostCard === "function") ? getCostCard(modelId) : null;
   if(card){
-    /* CHUNK 1: estimateUsageUsd() has no prompt count to hand, so this is 0 and the
-       card's base rates win over its thresholds. Threading usage.prompt in here is
-       chunk 2+; until then tiered cards price at their first tier. */
+    /* estimateUsageUsd() has no prompt count to hand, so this is 0 and the card's
+       base rates win over its thresholds. */
     const cardRates = cardRatesAt(card, ts, promptTokens);
     if(cardRates) return cardRates;
   }
-  const { kind, model } = costProviderKind(modelId);
+  /* Hardcoded table is a DEBUG-ONLY fallback. With Debug off we stop here and
+     price nothing, rather than quietly using numbers the user cannot see or edit. */
   const c = getCosts();
+  if(!c.debugCards) return null;
+  const { kind, model } = costProviderKind(modelId);
   if(kind === "kimi"){
     const fam = kimiFamily(model);
     if(fam === "k3") return c.k3;
@@ -13332,6 +13350,7 @@ function openSettings(){
   populateTitleModelSelect();
   /* Rate cards: dropdown + per-model rows. Read-only rebuild, no network. */
   if(typeof populateCostingModelSelect === "function") populateCostingModelSelect();
+  if(typeof applyCostDebugVisibility === "function") applyCostDebugVisibility();
   if(typeof renderCostCards === "function") renderCostCards();
   const sef = document.getElementById("cfg_search_effort"); if(sef) sef.value = state.general.searchEffort || "low";
   const _tpc = document.getElementById("cfg_title_prompt_chat");
@@ -13557,6 +13576,14 @@ function saveSettings(){
     cardsVer: DEFAULT_COSTS.cardsVer,
     cards: (prevCosts.cards && typeof prevCosts.cards === "object") ? prevCosts.cards : {},
     costingModelId: typeof prevCosts.costingModelId === "string" ? prevCosts.costingModelId : "",
+    /* Debug flag is owned by the checkbox (the toggle writes it immediately); fall
+       back to the stored value when the box is not on screen. The manual numbers
+       below are still read and saved even while hidden, so nothing is lost. */
+    debugCards: (function(){
+      const el = document.getElementById("cfg_cost_debug");
+      if(el) return !!el.checked;
+      return !!prevCosts.debugCards;
+    })(),
     k3: readTrio("cfg_cost_k3", DEFAULT_COSTS.k3),
     k26: readTrio("cfg_cost_k26", DEFAULT_COSTS.k26),
     k27: readTrio("cfg_cost_k27", DEFAULT_COSTS.k27),
@@ -13571,6 +13598,10 @@ function saveSettings(){
     dspPk: readTrio("cfg_cost_dsp_pk", DEFAULT_COSTS.dspPk)
   };
   saveState(); populateModelSelect(); updateThinkingToggle(); updateSearchToggle(); updateEffortSelect(); renderMessages(); closeSettings();
+  /* Provider key / base / model-list edits change which rows exist and which cards
+     are current, so sweep once after a save. costQueueRefresh() is a no-op when
+     Debug is ON or a costing model is unset. */
+  if(typeof costQueueRefresh === "function") costQueueRefresh("settings");
 }
 
 function restoreDefaultSystemPrompts(){
@@ -14250,27 +14281,19 @@ function resolveCostingModelId(){
    nothing in this block calls fetch/oneShotLLM, and changing the dropdown
    only writes state. Update-from-web is a later chunk and hangs off the
    costingModelId this section persists. */
-function costCardProviderIds(){
-  const ids = ["openai","kimi","claude","gemini","ollama"];
-  try{
-    const slotCount = Array.isArray(state.config && state.config.compat) ? state.config.compat.length : 0;
-    for(let i=0;i<slotCount;i++) ids.push("compat"+i);
-  }catch(e){ /* no compat configured */ }
-  return ids;
-}
-/* [{providerId, modelId, key}] for every model in every provider's newline list. */
+/* [{providerId, modelId, key}] for exactly the models the CHAT PICKER offers.
+   Sourced from getAllModels() — the same function populateModelSelect() uses — so
+   the Rate cards list can never drift from the composer dropdown. getAllModels()
+   already gates each provider through isProviderUsable(), which skips a provider
+   with no usable models and (for ollama) no base URL, and requires a key for the
+   cloud providers. We do not add rows for providers the picker does not show. */
 function costCardSelectableModels(){
   const out = [];
-  for(const pid of costCardProviderIds()){
-    const cfg = (state.config && state.config[pid]) || {};
-    const lines = (typeof parseModelLines === "function")
-      ? parseModelLines(cfg.models || "")
-      : String(cfg.models || "").split(/\r?\n/);
-    for(const raw of lines){
-      const modelId = String(raw || "").trim();
-      if(!modelId) continue;
-      out.push({ providerId: pid, modelId: modelId, key: costCardKey(pid, modelId) });
-    }
+  let all = [];
+  try{ all = (typeof getAllModels === "function") ? getAllModels() : []; }catch(e){ all = []; }
+  for(const m of all){
+    if(!m || !m.provider || !m.model) continue;
+    out.push({ providerId: m.provider, modelId: m.model, key: costCardKey(m.provider, m.model) });
   }
   return out;
 }
@@ -14278,15 +14301,38 @@ function costCardBaseFor(providerId){
   const cfg = (state.config && state.config[providerId]) || {};
   return String(cfg.base || "").trim();
 }
-/* "no card" | "ok" | "stale" | "fx". Stale = retrieved_at + ttl_days < now. */
+/* "no card" | "ok" | "failed". Exactly three states — no stale/fx chips.
+   A card older than its TTL still reads "ok" (the monthly refresh is a later
+   chunk); a stub written after two failed Updates reads "failed". */
+function costCardIsFailed(raw){
+  return !!(raw && typeof raw === "object" && raw.ok === false);
+}
 function costCardBadge(card){
   if(!card) return "no card";
-  if(card.usd_source === "fx") return "fx";
-  const ttl = Number.isFinite(Number(card.ttl_days)) && Number(card.ttl_days) > 0 ? Number(card.ttl_days) : 30;
-  const t = Date.parse(card.retrieved_at);
-  if(!Number.isFinite(t)) return "stale";
-  if(t + ttl*86400000 < Date.now()) return "stale";
+  if(card.ok === false) return "failed";
   return "ok";
+}
+/* Writes the failure stub for a row so its badge reads "failed". Deliberately NOT
+   routed through validateCostCard: a stub has no rates and would be rejected.
+   It is a marker, never a price source. */
+function costCardSetFailed(providerId, modelId, error){
+  try{
+    if(!state.costs || typeof state.costs !== "object") state.costs = {};
+    if(!state.costs.cards || typeof state.costs.cards !== "object") state.costs.cards = {};
+    const stub = {
+      ok: false,
+      error: String(error || "update_failed"),
+      retrieved_at: new Date().toISOString(),
+      model_id: modelId,
+      provider_host: hostOf(costCardBaseFor(providerId)) || ""
+    };
+    state.costs.cards[costCardKey(providerId, modelId)] = stub;
+    try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
+    return stub;
+  }catch(e){
+    try{ console.warn("[costCard]", "failed stub write failed " + String((e && e.message) || e)); }catch(_){}
+    return null;
+  }
 }
 /* Minimal valid template for a model with no card yet. */
 function costCardTemplate(providerId, modelId){
@@ -14433,6 +14479,22 @@ let _costUpdateBusy = false;
    start a network job by itself. Flip to true only to opt into a single fetch
    for a row that has no card yet. */
 let COST_AUTO_FETCH_ON_OPEN = false;
+/* Debug cards (default OFF). OFF hides #cfg_cost_manual_block — the original 12
+   number inputs plus the DeepSeek TZ/peak fields — and the Update job swaps the
+   Edit box straight to JSON. ON reveals the grid and lets the [HH:MM:SS] live log
+   stay in the box. Hiding never clears the stored numbers, so getCosts() and the
+   ratesForCall() fallback behave identically either way. */
+function costDebugOn(){
+  try{ return !!(state.costs && state.costs.debugCards); }catch(e){ return false; }
+}
+function applyCostDebugVisibility(){
+  try{
+    const block = document.getElementById("cfg_cost_manual_block");
+    if(block) block.style.display = costDebugOn() ? "" : "none";
+    const cb = document.getElementById("cfg_cost_debug");
+    if(cb) cb.checked = costDebugOn();
+  }catch(e){}
+}
 /* Reports a card-update outcome. flashStatus() writes to #statusHint in the CHAT
    COMPOSER, which the Settings modal covers — that is why Update first looked silent.
    This writes to #cfg_cost_cards_status, which lives OUTSIDE #cfg_cost_cards_list so
@@ -14486,6 +14548,15 @@ function costCardLogOpen(providerId, modelId){
       ta.readOnly = true;
       ta.setAttribute("data-mode", "log");
     }
+    /* With Debug cards OFF the Update job must not steal the screen: the row badge
+       and #cfg_cost_cards_status already report progress. The log is still written
+       into the textarea, so opening Edit during or after the run shows it. With
+       debug ON the box is brought to the front so the [t] log is watchable live. */
+    if(!costDebugOn()){
+      const mask = document.getElementById("costCardModal");
+      if(mask) mask.classList.add("hide");
+      return;
+    }
     const mask = document.getElementById("costCardModal");
     if(mask){
       if(typeof closeAllOverlays === "function") closeAllOverlays("costCardModal");
@@ -14494,6 +14565,13 @@ function costCardLogOpen(providerId, modelId){
   }catch(e){ console.warn("[costCardUpdate]", "log open failed " + String((e && e.message) || e)); }
 }
 function costCardLog(line){
+  /* With Debug OFF there is no live [t] log: the textarea is reserved for the card
+     JSON, and the row badge + #cfg_cost_cards_status carry progress. The console
+     trace (costCardUpdate) still records everything for diagnosis. */
+  if(!costDebugOn()){
+    try{ console.warn("[costCardUpdate]", String(line == null ? "" : line)); }catch(e){}
+    return;
+  }
   try{
     const ta = document.getElementById("costCardText");
     if(!ta) return;
@@ -14504,9 +14582,9 @@ function costCardLog(line){
     ta.scrollTop = ta.scrollHeight;   /* keep the newest line visible */
   }catch(e){}
 }
-async function costCardUpdateRow(providerId, modelId, btnEl){
-  /* TEMPORARY BUILD PROOF — remove once the user confirms they saw it. */
-  alert("costCardUpdate " + providerId + " " + modelId);
+/* Runs the whole two-pass job ONCE. The public entry point below wraps this so a
+   failure can be retried before it is recorded. */
+async function costCardUpdateOnce(providerId, modelId, btnEl){
   const trace = (step, err)=>{
     try{
       console.warn("[costCardUpdate]", {
@@ -14777,6 +14855,180 @@ async function costCardUpdateRow(providerId, modelId, btnEl){
     if(btnEl){ btnEl.textContent = prevLabel || "Update"; btnEl.disabled = false; }
   }
 }
+/* Public entry point: one retry, then record the failure as a "failed" stub so the
+   row is not silently stuck on "no card" forever.
+   Reasons that are NOT retried and NOT recorded as failed:
+     - busy / no_model / no_cfg: nothing was attempted, the setup is wrong. Writing
+       "failed" would be misleading and would also blow away a good existing card.
+   Everything else (parse, validate, transport, timeout, ok:false) earns exactly one
+   more attempt, because the most common cause is a single bad model reply.
+   A successful retry never writes a stub. */
+async function costCardUpdateRow(providerId, modelId, btnEl){
+  const first = await costCardUpdateOnce(providerId, modelId, btnEl);
+  if(first && first.ok) return first;
+  const reason = String((first && first.error) || "failed");
+  if(reason === "busy" || reason === "no_model" || reason === "no_cfg"){
+    return first;   /* setup problem: not a pricing failure, leave the card alone */
+  }
+  try{
+    if(typeof costCardLog === "function"){
+      costCardLog("");
+      costCardLog("RETRY once (previous: " + reason + ")");
+    }
+  }catch(e){}
+  const second = await costCardUpdateOnce(providerId, modelId, btnEl);
+  if(second && second.ok) return second;
+  const why = String((second && second.error) || reason);
+  try{ costCardSetFailed(providerId, modelId, why); }catch(e){}
+  try{ if(typeof costCardLog === "function") costCardLog("FAILED twice (" + why + "): row marked failed"); }catch(e){}
+  try{ renderCostCards(); }catch(e){}
+  if(typeof costCardStatus === "function") costCardStatus("Update failed — needs Edit or Update");
+  return { ok:false, error: why, failed:true };
+}
+/* ===================== Auto refresh queue (chunk 5) =====================
+   When Debug is OFF, opening the Costs tab (or changing settings/models) sweeps
+   the rows and refreshes the ones that need it. Strictly ONE job at a time, FIFO
+   — six parallel DeepSeek searches would be slow, rate-limit-prone, and would
+   fight over the single shared state.general.webSearch flag the job toggles.
+   Nothing extra is persisted: the queue lives in memory and only the cards /
+   failed stubs land in state.costs.cards. */
+
+/* True when a row needs a refresh: no card at all, or a good card whose
+   retrieved_at + ttl_days is in the past. Failed stubs do NOT qualify — those
+   need a human to Edit or press Update, and auto-retrying them every time the
+   tab opens would hammer a model that is already known to be failing. */
+function costCardIsStaleForQueue(stored){
+  if(!stored) return true;                       /* no card -> fetch it */
+  if(costCardIsFailed(stored)) return false;     /* failed -> manual only */
+  const ttlDays = Number(stored.ttl_days);
+  const ttl = (Number.isFinite(ttlDays) && ttlDays > 0) ? ttlDays : 30;
+  const t = Date.parse(stored.retrieved_at);
+  if(!Number.isFinite(t)) return true;           /* unreadable stamp -> refresh */
+  return (t + ttl*86400000) < Date.now();
+}
+let _costQueue = [];          /* [{providerId, modelId}] FIFO */
+let _costQueueRunning = false;
+let _costQueueAgain = false;  /* a request arrived while a sweep was in flight */
+let _costQueueActive = null;  /* the row currently in flight, already shifted off */
+/* Session-scoped latch for the boot failure notice. In-process only (a plain let,
+   never persisted): rotating the Android WebView away and back re-runs init() but
+   must not fire the same toast twice in one session. */
+let _costFailNoticeShown = false;
+
+/* Boot notice: failed stubs need a HUMAN (Update or Edit-save), so the app says so
+   once per session instead of silently showing "failed" badges. Deliberately does
+   NOT start the auto queue — a failed row is never auto-retried. No-op when there
+   is nothing failed, or when Debug is on (the manual grid is visible then). */
+function costQueueBootNotice(){
+  try{
+    if(_costFailNoticeShown) return 0;
+    _costFailNoticeShown = true;
+    if(costDebugOn()) return 0;
+    let store = {};
+    try{ store = getCosts().cards || {}; }catch(e){ store = {}; }
+    let n = 0;
+    for(const k of Object.keys(store)){
+      if(costCardIsFailed(store[k])) n++;
+    }
+    if(!n) return 0;
+    if(typeof flashStatus === "function"){
+      flashStatus("Cost estimate failed for " + n + " model(s). Open Settings > Costs.", 4200);
+    }
+    try{ console.warn("[costCardUpdate]", { step: "boot:failed", failed: n }); }catch(e){}
+    return n;
+  }catch(e){
+    return 0;
+  }
+}
+
+/* Rows needing work, in the same order the list renders them. */
+function costQueueCandidates(){
+  const out = [];
+  let store = {};
+  try{ store = getCosts().cards || {}; }catch(e){ store = {}; }
+  for(const m of costCardSelectableModels()){
+    if(costCardIsStaleForQueue(store[m.key])) out.push({ providerId: m.providerId, modelId: m.modelId });
+  }
+  return out;
+}
+/* Enqueue a sweep. Safe to call repeatedly: duplicates already queued are skipped
+   and a call during a running sweep schedules exactly one more pass. */
+function costQueueRefresh(reason){
+  try{
+    if(costDebugOn()) return;                             /* debug ON -> no queue */
+    const jobModel = (typeof resolveCostingModelId === "function") ? resolveCostingModelId() : "";
+    if(!jobModel){
+      costCardStatus("No costing model");
+      return;
+    }
+    const cands = costQueueCandidates();
+    if(!cands.length) return;                             /* nothing to do, no noise */
+    /* Dedupe against BOTH the pending queue and the row currently in flight: the
+       active row has already been shifted off _costQueue, so checking the array
+       alone would re-enqueue it and run the same model twice. */
+    const busy = (c)=>{
+      if(_costQueueActive && _costQueueActive.providerId === c.providerId && _costQueueActive.modelId === c.modelId) return true;
+      return _costQueue.some(q => q.providerId === c.providerId && q.modelId === c.modelId);
+    };
+    for(const c of cands){
+      if(busy(c)) continue;
+      _costQueue.push(c);
+    }
+    if(_costQueueRunning){ _costQueueAgain = false; return; }
+    if(!_costQueue.length) return;                        /* everything was already busy */
+    if(typeof costCardStatus === "function") costCardStatus("Refreshing " + _costQueue.length + " card(s)…", 60000);
+    costQueueRun();
+  }catch(e){
+    try{ console.warn("[costCardUpdate]", "queue kick failed " + String((e && e.message) || e)); }catch(_){}
+  }
+}
+/* Drains the queue one row at a time. costCardUpdateRow() already does pass1+pass2
+   with a single retry and writes the failed stub on a second failure, so the queue
+   adds no retry policy of its own. */
+async function costQueueRun(){
+  if(_costQueueRunning) return;
+  _costQueueRunning = true;
+  try{
+    while(_costQueue.length){
+      const job = _costQueue.shift();
+      if(costDebugOn()) break;                            /* user flipped debug mid-sweep */
+      _costQueueActive = job;                             /* dedupe target while in flight */
+      const label = job.providerId + " · " + job.modelId;
+      if(typeof costCardStatus === "function") costCardStatus("Updating " + job.modelId + "…", 180000);
+      let res = null;
+      try{
+        res = await costCardUpdateRow(job.providerId, job.modelId, null);
+      }catch(e){
+        res = { ok:false, error:String((e && e.message) || e) };
+      }finally{
+        _costQueueActive = null;
+      }
+      try{
+        console.warn("[costCardUpdate]", {
+          step: "queue:done", providerId: job.providerId, modelId: job.modelId,
+          ok: !!(res && res.ok), err: (res && res.ok) ? null : String((res && res.error) || "failed")
+        });
+      }catch(e){}
+      /* renderCostCards() already ran inside the job on success; repaint the badge
+         either way so a "failed" stub shows the moment it is written. */
+      try{ renderCostCards(); }catch(e){}
+      if(typeof costCardStatus === "function"){
+        costCardStatus((res && res.ok) ? ("ok " + job.modelId) : ("failed " + job.modelId), 2600);
+      }
+      void label;
+    }
+  }finally{
+    _costQueueRunning = false;
+    if(_costQueue.length){
+      costQueueRun();                                     /* more arrived mid-sweep */
+    }else if(_costQueueAgain){
+      _costQueueAgain = false;
+      costQueueRefresh("again");
+    }else if(typeof costCardStatus === "function"){
+      costCardStatus("Cards up to date", 2600);
+    }
+  }
+}
 function renderCostCards(){
   const box = document.getElementById("cfg_cost_cards_list");
   if(!box) return;
@@ -14793,16 +15045,21 @@ function renderCostCards(){
     /* Look up by this row's own key first: a card is filed providerId::modelId, and
        getCostCard() re-derives the provider from costProviderKind, which can route a
        bare model name elsewhere. The row key is the authoritative address. */
+    /* Read the raw stored entry AND the validated card. The raw entry is what
+       carries a "failed" stub (ok:false, no rates), which validateCostCard would
+       reject — so the badge reads raw while everything else uses the valid card. */
+    const stored = (function(){
+      try{ return (getCosts().cards || {})[m.key] || null; }catch(e){ return null; }
+    })();
     const card = (function(){
+      if(!stored) return null;
+      if(costCardIsFailed(stored)) return null;   /* a stub is never a price source */
       try{
-        const store = getCosts().cards || {};
-        const raw = store[m.key];
-        if(!raw) return null;
-        const v = validateCostCard(raw);
+        const v = validateCostCard(stored);
         return v.ok ? v.card : null;
       }catch(e){ return null; }
     })();
-    const badge = costCardBadge(card);
+    const badge = costCardIsFailed(stored) ? "failed" : costCardBadge(card);
     const row = document.createElement("div");
     row.className = "cost-card-row";
     row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)";
@@ -15032,41 +15289,43 @@ function costCardsMap(){
   }catch(e){ /* fall through to an empty map */ }
   return {};
 }
-function costCardCopyAll(){
-  let text = "{}";
+/* Shared clipboard write with the execCommand fallback. */
+function costCardClipboard(text, okMsg, failMsg){
+  const t = String(text == null ? "" : text);
+  const ok = ()=>{ if(typeof flashStatus === "function") flashStatus(okMsg || "Copied"); };
+  const no = ()=>{ if(typeof flashStatus === "function") flashStatus(failMsg || "Copy failed"); };
   try{
-    text = JSON.stringify(costCardsMap(), null, 2);
-  }catch(e){
-    console.warn("[costCard] copy stringify failed", e);
-    text = "{}";
-  }
-  const n = (function(){
-    try{ return Object.keys(JSON.parse(text)).length; }catch(e){ return 0; }
-  })();
-  const done = ()=>{
-    try{
-      if(navigator.clipboard && navigator.clipboard.writeText){
-        navigator.clipboard.writeText(text).then(
-          ()=>{ if(typeof flashStatus === "function") flashStatus(n ? ("Cards JSON copied (" + n + ")") : "Cards JSON copied (empty)"); },
-          ()=>{ if(typeof flashStatus === "function") flashStatus("Copy failed"); }
-        );
-      }else{
-        const ta2 = document.createElement("textarea");
-        ta2.value = text;
-        ta2.style.cssText = "position:fixed;left:-9999px;top:0";
-        document.body.appendChild(ta2);
-        ta2.select();
-        const ok = document.execCommand && document.execCommand("copy");
-        document.body.removeChild(ta2);
-        if(typeof flashStatus === "function"){
-          flashStatus(ok ? (n ? ("Cards JSON copied (" + n + ")") : "Cards JSON copied (empty)") : "Copy failed");
-        }
-      }
-    }catch(e){
-      if(typeof flashStatus === "function") flashStatus("Copy failed");
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(t).then(ok, no);
+      return;
     }
-  };
-  done();
+    const ta = document.createElement("textarea");
+    ta.value = t;
+    ta.style.cssText = "position:fixed;left:-9999px;top:0";
+    document.body.appendChild(ta);
+    ta.select();
+    const did = document.execCommand && document.execCommand("copy");
+    document.body.removeChild(ta);
+    did ? ok() : no();
+  }catch(e){
+    try{ console.warn("[costCard] clipboard failed", e); }catch(_){}
+    no();
+  }
+}
+/* Copies the CARD JSON from the Edit box — never the debug log. Strips the
+   trailing /* ---- pass1 ---- *​/ block so a paste into another card is valid
+   JSON, and parses to prove it before handing it over. */
+function costCardCopyBox(){
+  const ta = document.getElementById("costCardText");
+  if(!ta) return;
+  const body = costCardStripTrailingComment(ta.value).trim();
+  if(body.charAt(0) !== "{"){
+    costCardClipboard("", "Nothing to copy", "Copy failed");
+    return;
+  }
+  let pretty = body;
+  try{ pretty = JSON.stringify(JSON.parse(body), null, 2); }catch(e){ /* copy raw as typed */ }
+  costCardClipboard(pretty, "Card JSON copied", "Copy failed");
 }
 function wireCostCardUI(){
   const save = document.getElementById("costCardSave");
@@ -15077,8 +15336,9 @@ function wireCostCardUI(){
   if(close) close.addEventListener("click", costCardClose);
   const clr = document.getElementById("costCardClear");
   if(clr) clr.addEventListener("click", costCardClear);
-  const copy = document.getElementById("cfg_cost_cards_copy");
-  if(copy) copy.addEventListener("click", costCardCopyAll);
+  /* Copy lives ONLY in the Edit modal now (the list-footer button is gone). */
+  const copy = document.getElementById("costCardCopy");
+  if(copy) copy.addEventListener("click", costCardCopyBox);
   /* ONE delegated listener for every row button. Rows are rebuilt by
      renderCostCards() (box.innerHTML=""), so per-button listeners die with their
      nodes — that was why Update only ever produced a one-frame text flicker.
@@ -15120,6 +15380,28 @@ function wireCostCardUI(){
       state.costs.costingModelId = String(sel.value || "");
       if(typeof saveState === "function") saveState();
     }catch(e){ console.warn("[costCard] costing model save failed", e); }
+  });
+  /* Debug cards toggle. Turning it ON clears saved cards (confirmed first) and
+     reveals the manual grid + live Update log. Turning it OFF only hides the grid;
+     the stored numbers and every saved card survive. */
+  const dbg = document.getElementById("cfg_cost_debug");
+  if(dbg) dbg.addEventListener("change", ()=>{
+    const want = !!dbg.checked;
+    if(want){
+      const okGo = (typeof confirm === "function")
+        ? confirm("Turn on debug cards?\n\nThis CLEARS all saved rate cards. The manual Kimi/DeepSeek rate grid and the live Update log come back.")
+        : true;
+      if(!okGo){ dbg.checked = false; return; }
+    }
+    try{
+      if(!state.costs || typeof state.costs !== "object") state.costs = {};
+      state.costs.debugCards = want;
+      if(want) state.costs.cards = {};         /* ON clears cards, as briefed */
+      if(typeof saveState === "function") saveState();
+    }catch(e){ console.warn("[costCard] debug toggle failed", e); }
+    applyCostDebugVisibility();
+    if(typeof renderCostCards === "function") renderCostCards();
+    if(typeof costCardStatus === "function") costCardStatus(want ? "Debug cards ON — cards cleared" : "Debug cards OFF");
   });
 }
 function resolveSearchModelId(){  const all = (typeof getAllModels === "function") ? getAllModels() : [];
@@ -16612,6 +16894,12 @@ async function handoffPlanToCode(){
         settingsRoot.querySelectorAll(".tab-panel").forEach(p=>p.style.display = (p.dataset.panel===tab.dataset.tab)?"":"none");
         // Data tab shows a live localStorage meter; repaint on every tab click (cheap).
         if(tab.dataset.tab === "data" && typeof refreshLsMeter === "function") refreshLsMeter();
+        // Costs tab: repaint rows, then sweep the ones with no card / a stale card.
+        // No-op when Debug is ON or when there is nothing to refresh.
+        if(tab.dataset.tab === "costs"){
+          if(typeof renderCostCards === "function") renderCostCards();
+          if(typeof costQueueRefresh === "function") costQueueRefresh("tab");
+        }
       });
     });
   }
@@ -17032,6 +17320,10 @@ async function handoffPlanToCode(){
       }
     }catch(e){ console.warn("[chatEvict] arm", e); }
   }
+  /* Boot is done and the loader is gone. One session-only notice if any card is a
+     failed stub — it tells the user where to go, and it does NOT kick the auto
+     queue (failed rows are manual-only by design). */
+  try{ if(typeof costQueueBootNotice === "function") costQueueBootNotice(); }catch(e){}
 }
 
 document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });
