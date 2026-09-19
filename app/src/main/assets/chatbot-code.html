@@ -792,6 +792,10 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .form-row{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}
 .form-row label{font-size:12.5px;color:var(--fg-2);font-weight:500}
 .form-row .hint{font-size:11.5px;color:var(--fg-2);margin-top:2px}
+/* A hint that sits directly in a tab panel (not wrapped in .form-row) gets the
+   SAME treatment as an in-row hint. Without this it falls back to the browser's
+   default <p> size and reads like a section title. */
+.tab-panel > .hint{font-size:11.5px;color:var(--fg-2);font-weight:400;margin:0 0 12px;line-height:1.5}
 .form-row input,.form-row textarea,.form-row select{width:100%}
 .form-row textarea{min-height:60px;resize:vertical}
 .provider-block{padding:12px;background:var(--bg-2);border-radius:10px;margin-bottom:10px}
@@ -1097,7 +1101,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 <!-- Settings Modal -->
 <div class="modal-mask hide" id="settingsModal">
   <div class="modal">
-    <div class="modal-header"><h3 data-i18n="settings.title">Settings</h3><button class="icon-btn" id="closeSettings">✕</button></div>
+    <div class="modal-header"><h3 data-i18n="settings.title">Settings</h3><button type="button" class="icon-btn" id="closeSettings">✕</button></div>
     <div class="modal-body">
       <div class="tabs">
         <div class="tab active" data-tab="providers" data-i18n="settings.tab.providers">Providers</div>
@@ -1399,12 +1403,20 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <p class="hint" data-i18n="costs.intro">Estimated USD from tokens. Not a bill. If a number looks wrong, Edit the card and fix the JSON.</p>
 
         <h4 data-i18n="costs.rc.title">Rate cards</h4>
-        <div class="form-row"><label style="display:flex;align-items:center;gap:6px"><input id="cfg_cost_debug" type="checkbox" style="width:auto" /><span data-i18n="costs.debug.label">Debug</span></label>
-          <span class="hint" data-i18n="costs.debug.hint">Shows the old rate grid. Turning on clears cards.</span>
-        </div>
         <div class="form-row"><label data-i18n="costs.rc.costing">Costing AI (needs web search)</label>
           <select id="cfg_cost_costing_model"></select>
           <span class="hint" data-i18n="costs.rc.costing.hint">Update asks this model about official prices. It must be able to search the web.</span>
+        </div>
+        <!-- Auto-update: one checkbox + one number on the SAME row, right under
+             Costing AI. No hint sentence. A .form-row is a flex COLUMN, so this row
+             overrides to a row and keeps the number compact instead of full-width. -->
+        <div class="form-row" style="flex-direction:row;align-items:center;gap:8px;flex-wrap:wrap">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--fg-2);font-weight:500">
+            <input id="cfg_cost_autoupdate" type="checkbox" style="width:auto" checked />
+            <span data-i18n="costs.auto.label">Auto-update cards every</span>
+          </label>
+          <input id="cfg_cost_autoupdate_days" type="number" min="1" max="365" step="1" inputmode="numeric" value="30" style="width:5.5em" />
+          <label for="cfg_cost_autoupdate_days" style="font-size:12.5px;color:var(--fg-2);font-weight:500" data-i18n="costs.auto.days">days</label>
         </div>
         <div class="form-row">
           <div id="cfg_cost_cards_list"></div>
@@ -1481,6 +1493,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           </div>
         </div>
         </div><!-- /cfg_cost_manual_block -->
+
+        <!-- Debug sits LAST: it is a developer switch, not part of normal use.
+             Behavior is unchanged — it still lives outside #cfg_cost_manual_block
+             so it stays reachable while the grid it reveals is hidden. -->
+        <div class="form-row" style="margin-top:16px"><label style="display:flex;align-items:center;gap:6px"><input id="cfg_cost_debug" type="checkbox" style="width:auto" /><span data-i18n="costs.debug.label">Debug</span></label>
+          <span class="hint" data-i18n="costs.debug.hint">Shows the old rate grid. Turning on clears cards.</span>
+        </div>
       </div>
 
       <div class="tab-panel" data-panel="about" style="display:none">
@@ -1527,8 +1546,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
     </div>
     <div class="modal-footer">
-      <button class="btn ghost" id="cancelSettings" data-i18n="modal.cancel">Cancel</button>
-      <button class="btn primary" id="saveSettings" data-i18n="modal.save">Save</button>
+      <button type="button" class="btn ghost" id="cancelSettings" data-i18n="modal.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="saveSettings" data-i18n="modal.save">Save</button>
     </div>
   </div>
 </div>
@@ -1536,13 +1555,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 <!-- Scenario Modal -->
 <div class="modal-mask hide" id="versionsModal">
   <div class="modal">
-    <div class="modal-header"><h3 data-i18n="versions.title">Version history</h3><button class="icon-btn" id="closeVersionsBtn">✕</button></div>
+    <div class="modal-header"><h3 data-i18n="versions.title">Version history</h3><button type="button" class="icon-btn" id="closeVersionsBtn">✕</button></div>
     <div class="modal-body">
       <p class="hint" id="versionsChatTitle"></p>
       <div id="versionList" class="version-list"></div>
     </div>
     <div class="modal-footer">
-      <button class="btn ghost" id="versionsDoneBtn" data-i18n="versions.done">Done</button>
+      <button type="button" class="btn ghost" id="versionsDoneBtn" data-i18n="versions.done">Done</button>
     </div>
   </div>
 </div>
@@ -1550,24 +1569,24 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 <!-- Rate card editor. Reuses the shared .modal look; no new tab, no new navigation. -->
 <div class="modal-mask hide" id="costCardModal">
   <div class="modal">
-    <div class="modal-header"><h3 id="costCardTitle" data-i18n="costs.card.title">Rate card</h3><button class="icon-btn" id="costCardClose" aria-label="Close">✕</button></div>
+    <div class="modal-header"><h3 id="costCardTitle" data-i18n="costs.card.title">Rate card</h3><button type="button" class="icon-btn" id="costCardClose" aria-label="Close">✕</button></div>
     <div class="modal-body">
       <p class="hint" data-i18n="costs.card.hint">JSON for one model. USD per 1M tokens. Estimate only — never an invoice.</p>
       <textarea id="costCardText" spellcheck="false" rows="16" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;background:var(--bg-2);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:10px;resize:vertical"></textarea>
       <p class="hint" id="costCardErr" style="color:var(--danger,#e5484d)"></p>
     </div>
     <div class="modal-footer">
-      <button class="btn ghost" id="costCardCopy" data-i18n="costs.card.copy">Copy JSON</button>
-      <button class="btn ghost" id="costCardClear" data-i18n="costs.card.clear">Clear card</button>
-      <button class="btn ghost" id="costCardCancel" data-i18n="modal.cancel">Cancel</button>
-      <button class="btn primary" id="costCardSave" data-i18n="modal.save">Save</button>
+      <button type="button" class="btn ghost" id="costCardCopy" data-i18n="costs.card.copy">Copy JSON</button>
+      <button type="button" class="btn ghost" id="costCardClear" data-i18n="costs.card.clear">Clear card</button>
+      <button type="button" class="btn ghost" id="costCardCancel" data-i18n="modal.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="costCardSave" data-i18n="modal.save">Save</button>
     </div>
   </div>
 </div>
 
 <div class="modal-mask hide" id="scenarioModal">
   <div class="modal">
-    <div class="modal-header"><h3 id="scenarioModalTitle" data-i18n="scenario.modal.titleNew">New scenario chat</h3><button class="icon-btn" id="closeScenario">✕</button></div>
+    <div class="modal-header"><h3 id="scenarioModalTitle" data-i18n="scenario.modal.titleNew">New scenario chat</h3><button type="button" class="icon-btn" id="closeScenario">✕</button></div>
     <div class="modal-body">
       <div class="form-row">
         <label data-i18n="scenario.presets.label">💡 Golden presets (click to apply)</label>
@@ -1600,8 +1619,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       </div>
     </div>
     <div class="modal-footer">
-      <button class="btn ghost" id="cancelScenario" data-i18n="modal.cancel">Cancel</button>
-      <button class="btn primary" id="saveScenario" data-i18n="scenario.save">Create chat</button>
+      <button type="button" class="btn ghost" id="cancelScenario" data-i18n="modal.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="saveScenario" data-i18n="scenario.save">Create chat</button>
     </div>
   </div>
 </div>
@@ -1609,13 +1628,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 <!-- Export Confirm Modal -->
 <div class="modal-mask hide" id="exportConfirmModal">
   <div class="modal">
-    <div class="modal-header"><h3 data-i18n="export.confirm.title">Export all chats?</h3><button class="icon-btn" id="closeExportConfirm" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
+    <div class="modal-header"><h3 data-i18n="export.confirm.title">Export all chats?</h3><button type="button" class="icon-btn" id="closeExportConfirm" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
     <div class="modal-body">
       <p class="hint" data-i18n="export.confirm.body">This saves a backup of every chat and notepad. Delete chats you do not want in the file before you continue. Nothing in the app is deleted.</p>
     </div>
     <div class="modal-footer">
-      <button class="btn ghost" id="cancelExportConfirm" data-i18n="modal.cancel">Cancel</button>
-      <button class="btn primary" id="confirmExportNow" data-i18n="export.confirm.now">Export now</button>
+      <button type="button" class="btn ghost" id="cancelExportConfirm" data-i18n="modal.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="confirmExportNow" data-i18n="export.confirm.now">Export now</button>
     </div>
   </div>
 </div>
@@ -1623,14 +1642,14 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 <!-- Import Confirm Modal -->
 <div class="modal-mask hide" id="importConfirmModal">
   <div class="modal">
-    <div class="modal-header"><h3 data-i18n="import.confirm.title">Import chats?</h3><button class="icon-btn" id="closeImportConfirm" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
+    <div class="modal-header"><h3 data-i18n="import.confirm.title">Import chats?</h3><button type="button" class="icon-btn" id="closeImportConfirm" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
     <div class="modal-body">
       <p class="hint" data-i18n="import.confirm.body">Merge adds the file’s chats (and notes) in front of what you have. Duplicate chat ids are kept. Overwrite replaces chats and notepad only.</p>
     </div>
     <div class="modal-footer">
-      <button class="btn ghost" id="cancelImportConfirm" data-i18n="modal.cancel">Cancel</button>
-      <button class="btn ghost" id="mergeImportBtn" data-i18n="import.confirm.merge">Merge</button>
-      <button class="btn primary" id="overwriteImportBtn" data-i18n="import.confirm.overwrite">Overwrite</button>
+      <button type="button" class="btn ghost" id="cancelImportConfirm" data-i18n="modal.cancel">Cancel</button>
+      <button type="button" class="btn ghost" id="mergeImportBtn" data-i18n="import.confirm.merge">Merge</button>
+      <button type="button" class="btn primary" id="overwriteImportBtn" data-i18n="import.confirm.overwrite">Overwrite</button>
     </div>
   </div>
 </div>
@@ -2107,6 +2126,8 @@ const I18N = {
     "costs.card.clear":"Clear card",
     "costs.debug.label":"Debug",
     "costs.debug.hint":"Shows the old rate grid. Turning on clears cards.",
+    "costs.auto.label":"Auto-update cards every",
+    "costs.auto.days":"days",
     "costs.rc.update":"Update",
     "costs.rc.busy":"Update already running",
     "costs.rc.nomodel":"No costing model configured",
@@ -2641,6 +2662,8 @@ const I18N = {
     "costs.card.clear":"清除价目卡",
     "costs.debug.label":"Debug",
     "costs.debug.hint":"显示旧费率表。打开会清空价目卡。",
+    "costs.auto.label":"自动更新价目卡，每",
+    "costs.auto.days":"天",
     "costs.rc.update":"更新",
     "costs.rc.busy":"已有更新在进行中",
     "costs.rc.nomodel":"未配置计价模型",
@@ -4960,6 +4983,18 @@ function closeImageLightbox(){
    true means the lightbox consumed the press. */
 window.onImageLightboxBack = function(){
   if(isImageLightboxOpen()){ closeImageLightbox(); return true; }
+  return false;
+};
+/* Host back key, same contract as the lightbox above: true means this layer
+   consumed the press. The rate-card modal sits ON TOP of Settings, so back closes
+   the card modal only and leaves Settings on data-tab="costs". When the card modal
+   is already closed this returns false and the host falls through to its existing
+   back-from-Settings behavior. */
+window.onCostCardBack = function(){
+  if(typeof isCostCardOpen === "function" && isCostCardOpen()){
+    costCardClose();
+    return true;
+  }
   return false;
 };
 
@@ -11447,7 +11482,13 @@ function getCosts(){
     cards: (c.cards && typeof c.cards === "object") ? c.cards : {},
     cardsVer: Number.isFinite(Number(c.cardsVer)) ? Number(c.cardsVer) : DEFAULT_COSTS.cardsVer,
     costingModelId: typeof c.costingModelId === "string" ? c.costingModelId : "",
-    debugCards: c.debugCards === true
+    debugCards: c.debugCards === true,
+    /* Auto-update prefs. autoUpdate defaults TRUE: an absent value means the
+       feature is on, so only an explicit false disables the sweep. */
+    autoUpdate: c.autoUpdate !== false,
+    autoUpdateDays: (Number.isFinite(Number(c.autoUpdateDays)) && Number(c.autoUpdateDays) > 0)
+      ? Math.min(365, Math.max(1, Math.round(Number(c.autoUpdateDays))))
+      : 30
   };
 }
 /* ---------------------------------------------------------------------------
@@ -13414,7 +13455,6 @@ function openSettings(){
   fillTrio("cfg_cost_dsp_pk", costs.dspPk);
 }
 function closeSettings(){ document.getElementById("settingsModal").classList.add("hide"); }
-
 /* -------- Message text colour fields (one hex per role) --------
    These edit state.general.userTextHex / aiTextHex. Only the hex is stored; the
    readable per-theme colour is derived on demand (applyTextColors). */
@@ -13583,6 +13623,23 @@ function saveSettings(){
       const el = document.getElementById("cfg_cost_debug");
       if(el) return !!el.checked;
       return !!prevCosts.debugCards;
+    })(),
+    /* Auto-update controls. Read from the DOM when present, else keep the stored
+       value. The days field is clamped to 1..365 and falls back to 30. Saving here
+       only stores the number — it does NOT enqueue anything. The next tab open /
+       settings-save trigger picks up the new TTL. */
+    autoUpdate: (function(){
+      const el = document.getElementById("cfg_cost_autoupdate");
+      if(el) return !!el.checked;
+      return prevCosts.autoUpdate !== false;
+    })(),
+    autoUpdateDays: (function(){
+      const el = document.getElementById("cfg_cost_autoupdate_days");
+      const raw = el ? Number(String(el.value).trim()) : NaN;
+      if(Number.isFinite(raw) && raw > 0) return Math.min(365, Math.max(1, Math.round(raw)));
+      const prev = Number(prevCosts.autoUpdateDays);
+      if(Number.isFinite(prev) && prev > 0) return Math.min(365, Math.max(1, Math.round(prev)));
+      return 30;
     })(),
     k3: readTrio("cfg_cost_k3", DEFAULT_COSTS.k3),
     k26: readTrio("cfg_cost_k26", DEFAULT_COSTS.k26),
@@ -14559,7 +14616,10 @@ function costCardLogOpen(providerId, modelId){
     }
     const mask = document.getElementById("costCardModal");
     if(mask){
-      if(typeof closeAllOverlays === "function") closeAllOverlays("costCardModal");
+      /* The card modal is an overlay ON TOP of Settings, never a replacement for
+         it. closeAllOverlays() hides settingsModal (its hide list has no
+         "costCardModal" entry, so the skip id never matches), which is what made
+         Cancel appear to "close Settings and land on chat". Show it directly. */
       mask.classList.remove("hide");
     }
   }catch(e){ console.warn("[costCardUpdate]", "log open failed " + String((e && e.message) || e)); }
@@ -14893,15 +14953,39 @@ async function costCardUpdateRow(providerId, modelId, btnEl){
    Nothing extra is persisted: the queue lives in memory and only the cards /
    failed stubs land in state.costs.cards. */
 
-/* True when a row needs a refresh: no card at all, or a good card whose
-   retrieved_at + ttl_days is in the past. Failed stubs do NOT qualify — those
-   need a human to Edit or press Update, and auto-retrying them every time the
-   tab opens would hammer a model that is already known to be failing. */
+/* ---- Auto-update preferences (chunk: Auto-update controls) ----------------
+   autoUpdate    default TRUE  — may the Costs tab sweep cards at all?
+   autoUpdateDays default 30   — staleness TTL for cards that set no own ttl.
+   Both live in state.costs and survive the costsVer migration (getCosts()).
+   Read by costQueueRefresh() (gate) and costCardIsStaleForQueue() (TTL). */
+function costAutoUpdateOn(){
+  try{
+    const c = getCosts();
+    return c.autoUpdate !== false;      /* absent / non-boolean -> ON */
+  }catch(e){ return true; }
+}
+function costAutoUpdateDays(){
+  try{
+    const n = Number(getCosts().autoUpdateDays);
+    if(Number.isFinite(n) && n > 0) return Math.min(365, Math.max(1, Math.round(n)));
+  }catch(e){}
+  return 30;
+}
+/* True when a row needs a refresh.
+   - no card           -> always eligible (even with auto-update off: the user has
+                          never had a number for this model, so fetching it is the
+                          whole point of opening the tab)
+   - failed stub       -> never eligible; needs a human Update or Edit-save
+   - valid card        -> eligible only when auto-update is ON and
+                          retrieved_at + ttl < now, where ttl is the card's own
+                          ttl_days when it set one, else autoUpdateDays (|| 30). */
 function costCardIsStaleForQueue(stored){
-  if(!stored) return true;                       /* no card -> fetch it */
-  if(costCardIsFailed(stored)) return false;     /* failed -> manual only */
-  const ttlDays = Number(stored.ttl_days);
-  const ttl = (Number.isFinite(ttlDays) && ttlDays > 0) ? ttlDays : 30;
+  if(!stored) return true;
+  if(costCardIsFailed(stored)) return false;
+  if(!costAutoUpdateOn()) return false;
+  /* Per-card ttl_days wins when the card actually set a sane one. */
+  const own = Number(stored.ttl_days);
+  const ttl = (Number.isFinite(own) && own > 0) ? own : costAutoUpdateDays();
   const t = Date.parse(stored.retrieved_at);
   if(!Number.isFinite(t)) return true;           /* unreadable stamp -> refresh */
   return (t + ttl*86400000) < Date.now();
@@ -14956,6 +15040,9 @@ function costQueueCandidates(){
 function costQueueRefresh(reason){
   try{
     if(costDebugOn()) return;                             /* debug ON -> no queue */
+    /* Auto-update OFF still allows the no-card rows through: costCardIsStaleForQueue
+       returns true for a missing entry regardless of the switch. Turning the switch
+       off only stops REFRESHING cards that already have numbers. */
     const jobModel = (typeof resolveCostingModelId === "function") ? resolveCostingModelId() : "";
     if(!jobModel){
       costCardStatus("No costing model");
@@ -15118,6 +15205,14 @@ function populateCostingModelSelect(){
   /* Only write back a value that still exists; an unknown pinned id shows as
      "Same as current model" without silently clearing the stored setting. */
   sel.value = (cur && models.some(m => m.id === cur)) ? cur : "";
+  /* Auto-update controls. Filled from state (not the DOM) so the sheet always
+     shows what is actually stored, including after a migration. */
+  try{
+    const cb = document.getElementById("cfg_cost_autoupdate");
+    if(cb) cb.checked = costAutoUpdateOn();
+    const days = document.getElementById("cfg_cost_autoupdate_days");
+    if(days) days.value = String(costAutoUpdateDays());
+  }catch(e){}
 }
 let _costCardEdit = { providerId:"", modelId:"", key:"" };
 /* ---- pass1 comment round trip --------------------------------------------
@@ -15203,13 +15298,20 @@ function costCardOpen(providerId, modelId){
   }
   const mask = document.getElementById("costCardModal");
   if(mask){
-    if(typeof closeAllOverlays === "function") closeAllOverlays("costCardModal");
+    /* Overlay on top of Settings — see the note in costCardLogOpen. Never call
+       closeAllOverlays here: it would hide the settings sheet underneath. */
     mask.classList.remove("hide");
   }
 }
 function costCardClose(){
+  /* Hides ONLY the card modal. Settings must stay open on data-tab="costs" with
+     the rate-card list intact — never delegate to closeSettings(). */
   const mask = document.getElementById("costCardModal");
   if(mask) mask.classList.add("hide");
+}
+function isCostCardOpen(){
+  const mask = document.getElementById("costCardModal");
+  return !!(mask && !mask.classList.contains("hide"));
 }
 function costCardSave(){
   const ta = document.getElementById("costCardText");
@@ -15339,6 +15441,44 @@ function wireCostCardUI(){
   /* Copy lives ONLY in the Edit modal now (the list-footer button is gone). */
   const copy = document.getElementById("costCardCopy");
   if(copy) copy.addEventListener("click", costCardCopyBox);
+  /* Overlay click closes the CARD modal only. The listener is on the mask itself
+     and we ignore clicks that originated inside .modal, so tapping the JSON box
+     or a footer button never dismisses anything. */
+  const maskForClick = document.getElementById("costCardModal");
+  if(maskForClick && !maskForClick._costMaskClickBound){
+    maskForClick._costMaskClickBound = true;
+    maskForClick.addEventListener("click", (ev)=>{
+      if(ev.target === maskForClick) costCardClose();
+    });
+  }
+  /* Key containment for the card modal. Enter in the textarea must insert a
+     newline and must NOT reach anything that could activate a Settings button.
+     Escape closes THIS modal only — never Settings underneath it. Capture phase so
+     we run before any document/window handler. */
+  const cardMask = document.getElementById("costCardModal");
+  if(cardMask && !cardMask._costKeysBound){
+    cardMask._costKeysBound = true;
+    cardMask.addEventListener("keydown", (ev)=>{
+      const tag = (ev.target && ev.target.tagName || "").toLowerCase();
+      if(ev.key === "Enter" && tag === "textarea"){
+        /* Plain Enter in the JSON box = newline. Stop it here so no outer
+           handler can see it; default is left alone so the newline lands. */
+        ev.stopPropagation();
+        return;
+      }
+      if(ev.key === "Enter"){
+        /* Enter on a button/checkbox inside the card modal must not bubble to
+           anything global. Let the control's own default happen. */
+        ev.stopPropagation();
+        return;
+      }
+      if(ev.key === "Escape"){
+        ev.preventDefault();
+        ev.stopPropagation();
+        costCardClose();
+      }
+    }, true);
+  }
   /* ONE delegated listener for every row button. Rows are rebuilt by
      renderCostCards() (box.innerHTML=""), so per-button listeners die with their
      nodes — that was why Update only ever produced a one-frame text flicker.
@@ -15380,6 +15520,35 @@ function wireCostCardUI(){
       state.costs.costingModelId = String(sel.value || "");
       if(typeof saveState === "function") saveState();
     }catch(e){ console.warn("[costCard] costing model save failed", e); }
+  });
+  /* Auto-update toggle. Stores the flag; starting/stopping the sweep is left to the
+     existing triggers (tab open, settings save) so flipping it never fires a burst
+     of jobs on the spot. */
+  const au = document.getElementById("cfg_cost_autoupdate");
+  if(au) au.addEventListener("change", ()=>{
+    try{
+      if(!state.costs || typeof state.costs !== "object") state.costs = {};
+      state.costs.autoUpdate = !!au.checked;
+      if(typeof saveState === "function") saveState();
+    }catch(e){ console.warn("[costCard] auto-update toggle failed", e); }
+    if(typeof costCardStatus === "function"){
+      costCardStatus(au.checked ? "Auto-update on" : "Auto-update off", 2400);
+    }
+  });
+  /* Days field: store on change only (blur/commit), clamped 1..365. Never kicks
+     the queue — the new TTL applies from the next tab open / settings save. */
+  const aud = document.getElementById("cfg_cost_autoupdate_days");
+  if(aud) aud.addEventListener("change", ()=>{
+    let n = Number(String(aud.value).trim());
+    if(!Number.isFinite(n) || n <= 0) n = 30;
+    n = Math.min(365, Math.max(1, Math.round(n)));
+    aud.value = String(n);
+    try{
+      if(!state.costs || typeof state.costs !== "object") state.costs = {};
+      state.costs.autoUpdateDays = n;
+      if(typeof saveState === "function") saveState();
+    }catch(e){ console.warn("[costCard] auto-update days save failed", e); }
+    if(typeof costCardStatus === "function") costCardStatus("Refresh every " + n + " day(s)", 2400);
   });
   /* Debug cards toggle. Turning it ON clears saved cards (confirmed first) and
      reveals the manual grid + live Update log. Turning it OFF only hides the grid;
