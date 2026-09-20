@@ -4504,7 +4504,7 @@ function runNukeADelete(){
   if(!confirm(msg)) return;   // list and chats untouched
   const removed = [];
   for(const row of doomed){
-    const ch = deleteChatSilent(row.id);
+    const ch = deleteChatSilent(row.id, {batchIndex:true});
     if(ch) removed.push(ch);
   }
   _nukeAEstimate = [];
@@ -5586,15 +5586,25 @@ function deleteChat(id){
     if(hasConfiguredLLM()) newChat();
     else { createWelcomeChat(); renderChatList(); renderMessages(); updateTopBar(); }
   } else { saveState(); renderChatList(); renderMessages(); updateTopBar(); }
+  // Drop the disk index row too, or the next launch resurrects this chat: the C5c
+  // merge in chatHydrateEmptyFromDiskOnce() re-pushes any index id missing from
+  // state.chats. Same helper runNukeADelete() uses — no second index writer. The
+  // per-chat .json body is deliberately left on disk (that is Nuke B).
+  try{
+    if(typeof chatsIndexAfterRemoval === "function") chatsIndexAfterRemoval([id]);
+  }catch(e){ console.warn(e); }
   queueDiagnosticSave("deleteChat");
 }
 /* Same removal path as deleteChat, but with NO confirm() — the Data tab's confirm
-   already happened once, for the whole batch, in runNukeADelete(). State only:
-   the chat's disk folder and media are NOT touched here (that is Nuke B).
+   already happened once, for the whole batch, in runNukeADelete(). The chat's disk
+   folder and media are NOT touched here (that is Nuke B); the index row IS dropped,
+   via chatsIndexAfterRemoval, so the removal survives the next launch. Pass
+   opts.batchIndex to skip that per-chat call when the caller rebuilds the index once
+   for a whole batch (runNukeADelete does exactly that).
    Keeps the fav guard. Returns the removed chat object, or null when nothing was
    removed (missing id, or starred). deleteChat itself is unchanged so the swipe
    gesture still confirms per chat. */
-function deleteChatSilent(id){
+function deleteChatSilent(id, opts){
   const targeted = state.chats.find(c=>c.id===id);
   if(targeted && targeted.fav) return null;
   if(!targeted) return null;
@@ -5614,6 +5624,15 @@ function deleteChatSilent(id){
     if(hasConfiguredLLM()) newChat();
     else { createWelcomeChat(); renderChatList(); renderMessages(); updateTopBar(); }
   } else { saveState(); renderChatList(); renderMessages(); updateTopBar(); }
+  // Index drop. runNukeADelete() is the caller that already rebuilds the index once
+  // for the whole batch right after its loop, so it passes batchIndex:true and no
+  // per-chat write happens here — that keeps Nuke A at exactly one index write.
+  // Any other caller gets the drop, so no path can leave the chat in the index.
+  if(!(opts && opts.batchIndex)){
+    try{
+      if(typeof chatsIndexAfterRemoval === "function") chatsIndexAfterRemoval([id]);
+    }catch(e){ console.warn(e); }
+  }
   queueDiagnosticSave("deleteChatSilent");
   return dying || null;
 }
