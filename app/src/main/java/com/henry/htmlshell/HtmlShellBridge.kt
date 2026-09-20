@@ -198,6 +198,55 @@ class HtmlShellBridge(private val context: Context) {
         }
     }
 
+    /**
+     * JS API: window.HtmlShell.getAllowlist() -> String (JSON object)
+     * { defaults:[...], extras:[...], merged:[...] } — defaults are the hardcoded
+     * NetworkPolicy set, extras are the user-added hosts. Read-only.
+     */
+    @JavascriptInterface
+    fun getAllowlist(): String {
+        return try {
+            val extras = readAllowedHttpsExtras(context)
+            val merged = ALLOWED_HTTPS_HOSTS + extras
+            JSONObject()
+                .put("defaults", JSONArray(ALLOWED_HTTPS_HOSTS.toList().sorted()))
+                .put("extras", JSONArray(extras.toList().sorted()))
+                .put("merged", JSONArray(merged.toList().sorted()))
+                .toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "getAllowlist failed", e)
+            fail(e.message ?: "getAllowlist failed")
+        }
+    }
+
+    /**
+     * JS API: window.HtmlShell.setAllowlistExtras(jsonArrayString) -> String (JSON object)
+     * Replaces the extras set only (defaults are never touched). Accepts a JSON array
+     * of host strings; hosts are normalized to bare lowercase. Returns
+     * {ok:true, extras:[...]} or {ok:false, error}.
+     */
+    @JavascriptInterface
+    fun setAllowlistExtras(jsonArrayString: String?): String {
+        return try {
+            if (jsonArrayString.isNullOrBlank()) return fail("empty payload")
+            val arr = JSONArray(jsonArrayString)
+            val hosts = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val h = normalizeHost(arr.optString(i, null))
+                if (h == null) return fail("invalid host at index $i")
+                hosts.add(h)
+            }
+            val stored = writeAllowedHttpsExtras(context, hosts)
+            JSONObject()
+                .put("ok", true)
+                .put("extras", JSONArray(stored.toList().sorted()))
+                .toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "setAllowlistExtras failed", e)
+            fail(e.message ?: "invalid JSON array")
+        }
+    }
+
     private fun addEntry(arr: JSONArray, e: HtmlShellSaver.StoredFile) {
         arr.put(JSONObject()
             .put("name", e.name)

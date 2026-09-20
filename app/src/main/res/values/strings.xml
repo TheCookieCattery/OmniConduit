@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">OmniConduit</string>
+    <string name="shortcut_ports_short">Settings</string>
+    <string name="shortcut_ports_long">Settings</string>
 </resources>

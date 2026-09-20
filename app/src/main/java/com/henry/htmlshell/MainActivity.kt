@@ -43,6 +43,12 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityMainBinding
 
+    /** True when this launch came from the "Settings" shortcut and the page still has to act on it. */
+    private var portsRequested = false
+
+    /** Hosts already warned about this process, so the toast fires once per host. */
+    private val blockedHostsReported = mutableSetOf<String>()
+
     private val assetLoader = WebViewAssetLoader.Builder()
         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
         .build()
@@ -101,6 +107,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Force portrait before any UI is created — config changes cannot flip it.
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        val launchIntent = intent
+        portsRequested = readPortsRequested(launchIntent)
+        logLaunchIntent("onCreate", launchIntent, portsRequested)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         setupWebView()
@@ -129,6 +138,55 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /**
+     * Warm start (singleTask). The live WebView and its page are reused: when the new
+     * intent did not ask for Ports we do nothing at all — no setupWebView(), no loadUrl().
+     * When it did, we flag it and let the already-loaded page handle it.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val wantPorts = readPortsRequested(intent)
+        logLaunchIntent("onNewIntent", intent, wantPorts)
+        if (!wantPorts) return
+        portsRequested = true
+        maybeOpenPorts()
+    }
+
+    /** Extra oc_entry=="ports" OR data omniconduit://entry/ports. */
+    private fun readPortsRequested(intent: Intent?): Boolean {
+        if (intent == null) return false
+        if (intent.getStringExtra(EXTRA_OC_ENTRY) == "ports") return true
+        val data = intent.data ?: return false
+        return data.scheme == "omniconduit" && data.host == "entry" &&
+            data.lastPathSegment == "ports"
+    }
+
+    private fun logLaunchIntent(where: String, intent: Intent?, ports: Boolean) {
+        val action = intent?.action ?: "null"
+        val data = intent?.data?.toString() ?: "null"
+        val entry = intent?.getStringExtra(EXTRA_OC_ENTRY) ?: "null"
+        Log.i(TAG_PORTS, "source=$where action=$action data=$data oc_entry=$entry portsRequested=$ports")
+    }
+
+    /** Warns once per host per process that a host was refused by the allowlist. */
+    private fun reportBlockedHost(host: String?) {
+        val h = host?.lowercase() ?: return
+        if (!blockedHostsReported.add(h)) return
+        toast("Blocked: $h. Long-press icon \u2192 Settings")
+    }
+
+    /**
+     * Opens the native allowlist editor once, when the launch asked for it. Clears the
+     * flag immediately so a later page reload or warm re-entry cannot re-open it.
+     */
+    private fun maybeOpenPorts() {
+        if (!portsRequested) return
+        portsRequested = false
+        if (isFinishing || isDestroyed) return
+        AllowlistEditor.show(this)
+    }
+
     private fun setupWebView() {
         val webView = binding.webView
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -147,8 +205,11 @@ class MainActivity : ComponentActivity() {
                 val url = request.url
                 return when {
                     isAssetUrl(url) -> assetLoader.shouldInterceptRequest(url)
-                    isAllowedHttps(url) -> null // real network, including OPTIONS preflight
-                    url.scheme == "http" || url.scheme == "https" -> blockedResponse()
+                    isAllowedHttps(url, this@MainActivity) -> null // real network, including OPTIONS preflight
+                    url.scheme == "http" || url.scheme == "https" -> {
+                        reportBlockedHost(url.host)
+                        blockedResponse()
+                    }
                     url.scheme == "data" || url.scheme == "blob" -> null
                     else -> blockedResponse() // file://, content://, other schemes — no escape
                 }
@@ -163,6 +224,11 @@ class MainActivity : ComponentActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
                 return !isAssetUrl(Uri.parse(url))
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                maybeOpenPorts()
             }
         }
         webView.webChromeClient = object : WebChromeClient() {
@@ -272,7 +338,11 @@ class MainActivity : ComponentActivity() {
             url.startsWith("data:") || url.startsWith("blob:") ->
                 handleEmbeddedDownload(url, mimeType)
             isAssetUrl(uri) -> saveAssetFile(uri, mimeType)
-            isAllowedHttps(uri) -> enqueueDownload(url, userAgent, contentDisposition, mimeType)
+            isAllowedHttps(uri, this) -> enqueueDownload(url, userAgent, contentDisposition, mimeType)
+            uri.scheme == "http" || uri.scheme == "https" -> {
+                reportBlockedHost(uri.host)
+                toast("Download blocked by HtmlShell")
+            }
             else -> toast("Download blocked by HtmlShell")
         }
     }
@@ -426,11 +496,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Safe from any thread: shouldInterceptRequest runs on a WebView background thread,
+     * and Toast must be created/shown on a looper thread.
+     */
     private fun toast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun loadUrl() {
         binding.webView.loadUrl("https://$ASSET_HOST/assets/chatbot-code.html")
+    }
+
+    companion object {
+        private const val EXTRA_OC_ENTRY = "oc_entry"
+        private const val TAG_PORTS = "HtmlShellPorts"
     }
 }

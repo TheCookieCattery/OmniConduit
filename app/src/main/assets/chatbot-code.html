@@ -13533,6 +13533,79 @@ function bindTextColorInputs(){
     el.addEventListener("change", ()=>commitHexField(role));
   }
 }
+/* Advisory only: warns when a configured provider base URL points at a host the
+   native allowlist will refuse. Never blocks the save. Skipped in a plain browser
+   (no window.HtmlShell.getAllowlist). */
+function checkSavedProviderHostsAllowed(){
+  try{
+    const host = window.HtmlShell;
+    if(!host || typeof host.getAllowlist !== "function") return;
+    const baseIds = ["openai","kimi","claude","gemini","ollama"].map(p=>`cfg_${p}_base`);
+    for(let i=0;;i++){
+      const el = document.getElementById(`cfg_compat${i}_base`);
+      if(!el) break;
+      baseIds.push(`cfg_compat${i}_base`);
+    }
+    const hosts = [];
+    for(const id of baseIds){
+      const el = document.getElementById(id);
+      if(!el) continue;
+      const raw = String(el.value || "").trim();
+      if(!raw) continue;
+      const h = normalizeBaseHost(raw);
+      if(h && !hosts.includes(h)) hosts.push(h);
+    }
+    if(!hosts.length) return;
+    let merged = null;
+    try{
+      const parsed = JSON.parse(host.getAllowlist());
+      merged = Array.isArray(parsed && parsed.merged) ? parsed.merged
+        : [].concat((parsed && parsed.defaults) || [], (parsed && parsed.extras) || []);
+    }catch(e){ return; }
+    if(!Array.isArray(merged)) return;
+    const allowed = merged.map(x=>String(x||"").trim().toLowerCase()).filter(Boolean);
+    const unknown = hosts.filter(h=>!allowed.some(a=>h === a || h.endsWith("." + a)));
+    if(!unknown.length) return;
+    showHostNotAllowedDialog(unknown);
+  }catch(e){ /* purely advisory — never disturb the save path */ }
+}
+
+/* "https://api.abc.xyz/v1" -> "api.abc.xyz"; null for empty / non-http(s) / relative. */
+function normalizeBaseHost(raw){
+  const s = String(raw == null ? "" : raw).trim();
+  if(!/^https?:\/\//i.test(s)) return null;
+  let rest = s.replace(/^https?:\/\//i, "");
+  rest = rest.split(/[/?#]/)[0].split("@").pop() || "";
+  const host = rest.split(":")[0].trim().toLowerCase();
+  return host || null;
+}
+
+function showHostNotAllowedDialog(unknown){
+  const id = "hostNotAllowedModal";
+  document.getElementById(id)?.remove();
+  const esc = s=>String(s).replace(/[&<>"']/g, ch=>({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[ch]));
+  const list = unknown.map(h=>`\u2022 ${esc(h)}`).join("<br>");
+  const wrap = document.createElement("div");
+  wrap.className = "modal-mask";
+  wrap.id = id;
+  wrap.innerHTML =
+    `<div class="modal">` +
+      `<div class="modal-header"><h3>Host not allowed</h3></div>` +
+      `<div class="modal-body">` +
+        `<p>These API hosts are not on the device allowlist:</p>` +
+        `<p>${list}</p>` +
+        `<p>Requests to them will fail until you allow them.</p>` +
+        `<p>On the home screen, long-press the OmniConduit icon \u2192 Settings. ` +
+        `Add the host there (example: <code>${esc(unknown[0])}</code>), then return and retry.</p>` +
+      `</div>` +
+      `<div class="modal-footer"><button type="button" class="btn primary">OK</button></div>` +
+    `</div>`;
+  const close = ()=>wrap.remove();
+  wrap.querySelector("button").addEventListener("click", close);
+  wrap.addEventListener("click", e=>{ if(e.target === wrap) close(); });
+  document.body.appendChild(wrap);
+}
+
 function saveSettings(){
   const c = state.config;
   if(!c.kimi) c.kimi = { base:"https://api.moonshot.cn/v1", key:"", models:"" };
@@ -13655,6 +13728,7 @@ function saveSettings(){
     dspPk: readTrio("cfg_cost_dsp_pk", DEFAULT_COSTS.dspPk)
   };
   saveState(); populateModelSelect(); updateThinkingToggle(); updateSearchToggle(); updateEffortSelect(); renderMessages(); closeSettings();
+  checkSavedProviderHostsAllowed();
   /* Provider key / base / model-list edits change which rows exist and which cards
      are current, so sweep once after a save. costQueueRefresh() is a no-op when
      Debug is ON or a costing model is unset. */

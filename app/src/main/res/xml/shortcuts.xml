@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:shortcutId="ports"
+        android:shortcutShortLabel="@string/shortcut_ports_short"
+        android:shortcutLongLabel="@string/shortcut_ports_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="omniconduit://entry/ports"
+            android:targetClass="com.henry.htmlshell.MainActivity"
+            android:targetPackage="com.henry.htmlshell">
+            <extra
+                android:name="oc_entry"
+                android:value="ports" />
+        </intent>
+    </shortcut>
+</shortcuts>
