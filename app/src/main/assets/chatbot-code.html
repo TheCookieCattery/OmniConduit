@@ -952,6 +952,41 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   box-shadow:0 4px 20px rgba(0,0,0,.4);
 }
 .save-debug-panel.hide{ display:none }
+/* Power-user Settings rows hidden from the default UI. Same effect as .hide
+   (display:none), but a distinct name so it never collides with the
+   component-scoped `.hide` rules above (.modal-mask.hide, .chat-debug-overlay.hide,
+   .save-debug-panel.hide, .np-panel.hide, .chat-view.hide). Display only: every
+   control, id, listener, i18n key and DEFAULT_STATE field stays exactly as-is and
+   keeps loading / saving through openSettings() and saveSettings(). Unhiding a row
+   later is a one-class flip. */
+.oc-power-user{display:none}
+/* Collapsible group for the local-model sampling fields in Settings > General.
+   Built on the native details/summary widget already used by the thinking panel
+   (.thinking-panel, ~line 426) — same look, no new widget system. */
+.form-details{margin-bottom:14px}
+.form-details > summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px;user-select:none;padding:6px 12px;background:var(--bg-2);border:1px solid var(--border);border-radius:11px;font-size:12px;color:var(--fg-2);font-weight:500;transition:all .15s}
+.form-details > summary::-webkit-details-marker{display:none}
+.form-details > summary:hover{background:var(--bg-3);color:var(--fg)}
+.form-details > summary::before{content:"▸";font-size:10px;line-height:1;flex-shrink:0}
+.form-details[open] > summary::before{content:"▾"}
+.form-details-body{padding-top:12px}
+/* Costs debug chrome that stays hidden even while Debug is ON.
+
+   Scope of the hide: the whole Kimi / DeepSeek hardcoded fallback grid AND its
+   provider headings (Kimi / Moonshot, DeepSeek) AND the DeepSeek account-timezone,
+   weekday-peak checkbox and peak-window fields. Nothing from another provider lives
+   inside #cfg_cost_manual_block, so the block itself carries the class.
+
+   `!important` is deliberate and load-bearing: applyCostDebugVisibility() runs
+   `block.style.display = ""` when Debug is ON, which CLEARS the inline style rather
+   than overriding it, so without !important the block would reappear. Debug's only
+   user-facing job is now the checkbox plus the clear-cards confirm — it must never
+   re-reveal this chrome.
+
+   These rows are price SOURCES read by ratesForCall(), never inputs. They remain in
+   the DOM and are still filled by openSettings() / read by saveSettings(), so no
+   stored number is ever cleared. */
+.oc-cost-manual-fallback{display:none!important}
 .save-debug-header{
   display:flex; align-items:center; justify-content:space-between;
   padding:6px 10px; background:#1a1d1f; color:#fff;
@@ -989,7 +1024,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   <div class="mobile-mask" id="mobileMask"></div>
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-header">
-      <span class="logo">💬 Chatbot Code</span>
+      <span class="logo">🧿 OmniConduit</span>
       <button class="icon-btn" id="searchBtn" data-i18n-title="search.chats.title" title="Search chats">🔍</button>
       <button class="icon-btn lang-btn" id="favsBtn" data-i18n-title="sidebar.favsOnly.title" title="Show starred chats only">☆</button>
       <button class="icon-btn" id="themeBtn" data-i18n-title="theme.toggle.title" title="Toggle theme">🌓</button>
@@ -1264,7 +1299,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       </div>
 
       <div class="tab-panel" data-panel="general" style="display:none">
-        <div class="row-2">
+        <div class="row-2 oc-power-user">
           <div class="form-row"><label data-i18n="general.userName.label">User name (display)</label><input id="cfg_user_name" data-i18n-placeholder="general.userName.placeholder" placeholder="Me / Hen / Alex" /><span class="hint" data-i18n="general.userName.hint">Shown above your avatar and messages. The avatar uses the first character.</span></div>
           <div class="form-row"><label data-i18n="general.aiName.label">AI name (display)</label><input id="cfg_ai_name" data-i18n-placeholder="general.aiName.placeholder" placeholder="AI / Claude / GPT" /><span class="hint" data-i18n="general.aiName.hint">Shown above the assistant's avatar and messages.</span></div>
         </div>
@@ -1300,11 +1335,11 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <span class="hint" data-i18n="general.searchEffort.hint">Low is enough. Off is cheapest.</span>
           </div>
         </div>
-        <div class="form-row"><label data-i18n="general.titlePromptChat.label">Naming prompt · Chat &amp; Plan</label>
+        <div class="form-row oc-power-user"><label data-i18n="general.titlePromptChat.label">Naming prompt · Chat &amp; Plan</label>
           <textarea id="cfg_title_prompt_chat" rows="5"></textarea>
           <span class="hint" data-i18n="general.titlePromptChat.hint">System prompt for titles in General and Plan. First user message only.</span>
         </div>
-        <div class="form-row"><label data-i18n="general.titlePromptCode.label">Naming prompt · Code</label>
+        <div class="form-row oc-power-user"><label data-i18n="general.titlePromptCode.label">Naming prompt · Code</label>
           <textarea id="cfg_title_prompt_code" rows="5"></textarea>
           <span class="hint" data-i18n="general.titlePromptCode.hint">System prompt for Code-mode titles. Prefer Goal / Features.</span>
         </div>
@@ -1320,7 +1355,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div class="form-row"><label data-i18n="general.historyN.label">History messages kept (context length)</label><input id="cfg_history_n" type="number" min="2" step="1" value="100" inputmode="numeric" /></div>
         <div class="form-row"><label data-i18n="general.lang.label">Interface language</label><select id="cfg_lang"><option value="en">English</option><option value="zh">中文</option></select></div>
         <div class="form-row"><label data-i18n="general.ctxBudget.label">Context token budget (rough estimate)</label><input id="cfg_ctx_budget" type="number" min="0" step="256" inputmode="numeric" data-i18n-placeholder="general.ctxBudget.placeholder" placeholder="Leave empty to disable" /><span class="hint" data-i18n="general.ctxBudget.hint">Second-stage trimming on top of the message count above: the oldest messages are dropped until the estimated prompt fits. Estimation is rough (CJK about 1 char/token, other text about 4 chars/token). Set it somewhat below your model real context window.</span></div>
-        <div class="form-row"><label data-i18n="general.thinkMode.label">Thinking mode (what is requested)</label>
+        <div class="form-row oc-power-user"><label data-i18n="general.thinkMode.label">Thinking mode (what is requested)</label>
           <select id="cfg_think_mode">
             <option value="auto" data-i18n="general.thinkMode.auto">Auto - leave it to the server default</option>
             <option value="on" data-i18n="general.thinkMode.on">Force on - always request thinking</option>
@@ -1328,7 +1363,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           </select>
           <span class="hint" data-i18n-html="general.thinkMode.hint">Separate from the show-thinking switch below, which only controls display. For hybrid models such as Qwen3 this sends <code>chat_template_kwargs.enable_thinking</code> (vLLM / SGLang / llama.cpp --jinja) plus Ollama <code>think</code> - without it, hiding the thinking still pays for every thinking token.</span>
         </div>
-        <div class="form-row"><label data-i18n="general.reasoningEffort.label">Kimi / DeepSeek reasoning effort</label>
+        <div class="form-row oc-power-user"><label data-i18n="general.reasoningEffort.label">Kimi / DeepSeek reasoning effort</label>
           <select id="cfg_reasoning_effort">
             <option value="" data-i18n="general.reasoningEffort.omit">Do not send (other providers)</option>
             <option value="low">low</option>
@@ -1337,24 +1372,27 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           </select>
           <span class="hint" data-i18n="general.reasoningEffort.hint">Kimi: sends reasoning_effort only. DeepSeek: sends thinking.type + reasoning_effort (independent of Kimi). Empty = omit for other providers.</span>
         </div>
-        <div class="form-row"><label><input id="cfg_web_search" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.webSearch.label">Web search engine · ON = Tavily / OFF = vendor native</span></label>
+        <div class="form-row oc-power-user"><label><input id="cfg_web_search" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.webSearch.label">Web search engine · ON = Tavily / OFF = vendor native</span></label>
           <span class="hint" data-i18n="general.webSearch.hint">ON uses Tavily web_search + web_fetch (advanced extract, any model, needs a Tavily key below). OFF uses native search + Tavily basic extract: Kimi Formula web_search, DeepSeek Anthropic Messages web_search. Also toggled by the composer 🔍 button.</span>
         </div>
-        <div class="form-row"><span class="hint" data-i18n="general.webSearch.dsFetch.hint">OFF-mode fetch on both Kimi and DeepSeek (Tavily extract, basic only) needs this same Tavily key field. ON-mode fetch is Tavily extract advanced. Without this key, OFF mode offers web_search only. The 🔍 lens still controls which engine is active.</span>
-        <div class="form-row"><label data-i18n="general.harnessMode.label">Code harness</label>
+        <div class="form-row oc-power-user"><span class="hint" data-i18n="general.webSearch.dsFetch.hint">OFF-mode fetch on both Kimi and DeepSeek (Tavily extract, basic only) needs this same Tavily key field. ON-mode fetch is Tavily extract advanced. Without this key, OFF mode offers web_search only. The 🔍 lens still controls which engine is active.</span>
+        <div class="form-row oc-power-user"><label data-i18n="general.harnessMode.label">Code harness</label>
           <select id="cfg_harness_mode">
             <option value="auto" data-i18n="general.harnessMode.auto">Auto — off on first send / Would you kindly, on after</option>
             <option value="manual" data-i18n="general.harnessMode.manual">Manual — only the ⚙ button</option>
           </select>
           <span class="hint" data-i18n="general.harnessMode.hint">Auto: first Code prompt and any message containing “Would you kindly” stay off (handoff/assemble). Later debug turns turn ⚙ on. Manual: ⚙ is the only switch.</span>
         </div>
-        <div class="form-row"><label><input id="cfg_stream_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.streamDebug.label">Show stream debug HUD</span></label>
+        <div class="form-row oc-power-user"><label><input id="cfg_stream_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.streamDebug.label">Show stream debug HUD</span></label>
           <span class="hint" data-i18n="general.streamDebug.hint">Green overlay, upper right. Stays after the send with tool/DSML receipt. Off by default.</span>
         </div>
-        <div class="form-row"><label><input id="cfg_save_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.saveDebug.label">Enable save diagnostics (on-screen debug panel)</span></label>
+        <div class="form-row oc-power-user"><label><input id="cfg_save_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.saveDebug.label">Enable save diagnostics (on-screen debug panel)</span></label>
           <span class="hint" data-i18n="general.saveDebug.hint">Logs every save/load to a small bottom-left panel and adds explicit saves after key actions. Hidden until enabled; the setting survives app restarts.</span>
         </div>
-        <div class="form-row"><label data-i18n="general.tavilyKey.label">Tavily API key (ON-mode search engine)</label><input id="cfg_tavily_key" type="password" autocomplete="off" placeholder="tvly-..." /><span class="hint" data-i18n="general.tavilyKey.hint">Used only when web search is ON (Tavily engine, any model). Browser CORS may block Tavily from file://.</span></div>
+        <div class="form-row"><label data-i18n="general.tavilyKey.label">Tavily API key (ON-mode search engine)</label><input id="cfg_tavily_key" type="password" autocomplete="off" placeholder="tvly-..." /><span class="hint" data-i18n="general.tavilyKey.hint">Tavily key is used for basic web fetch. Web search engine is off.</span></div>
+        <details class="form-details">
+          <summary data-i18n="general.localSampling.summary">Local sampling (Ollama / llama.cpp)</summary>
+          <div class="form-details-body">
         <div class="form-row"><label data-i18n="general.numCtx.label">Local context window (Ollama num_ctx)</label><input id="cfg_num_ctx" type="number" min="0" step="1024" inputmode="numeric" data-i18n-placeholder="general.numCtx.placeholder" placeholder="Leave empty to use the server default (often 4096)" /><span class="hint" data-i18n="general.numCtx.hint">Ollama silently drops whatever does not fit its context window, and the first thing to go is the system prompt / scenario memory - with no error at all. Set this to the window your model actually supports (8192 / 32768 ...).</span></div>
         <div class="row-2">
           <div class="form-row"><label data-i18n="general.topP.label">top_p</label><input id="cfg_top_p" type="number" min="0" max="1" step="0.01" inputmode="decimal" data-i18n-placeholder="general.sampling.placeholder" placeholder="Leave empty to omit" /></div>
@@ -1365,6 +1403,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <div class="form-row"><label data-i18n="general.presencePenalty.label">presence_penalty</label><input id="cfg_presence_penalty" type="number" min="-2" max="2" step="0.1" inputmode="decimal" data-i18n-placeholder="general.sampling.placeholder" placeholder="Leave empty to omit" /></div>
         </div>
         <div class="form-row"><span class="hint" data-i18n="general.sampling.hint">Empty fields are not sent at all. These apply to OpenAI-compatible and local models only. Qwen3 recommends thinking mode: temp 0.6 / top_p 0.95 / top_k 20 / min_p 0; non-thinking: temp 0.7 / top_p 0.8 / top_k 20. presence_penalty 0.5-1.5 is the usual cure when a small local model starts looping.</span></div>
+          </div>
+        </details>
         <div class="form-row">
           <label data-i18n="general.imageDetail.label">Image upload quality (input tokens)</label>
           <select id="cfg_image_detail">
@@ -1375,10 +1415,12 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <span class="hint" data-i18n="general.imageDetail.hint">Vision tokens depend on image resolution, not file size — downscaling is what actually saves input tokens. Standard is visually near-lossless for most photos and screenshots.</span>
         </div>
         <div class="form-row"><label data-i18n="general.attachKeepRecent.label">Keep attachments in context for the latest N messages</label><input id="cfg_attach_keep_recent" type="number" min="0" step="1" value="1" inputmode="numeric" /><span class="hint" data-i18n="general.attachKeepRecent.hint">Images/files are never carried forward as "memory": once a message with an attachment falls outside this many most-recent messages, only its text is resent — the attachment itself is dropped from the request. 1 = only the newest attachment is ever sent; 0 = never send attachments to the model at all.</span></div>
+        <div class="oc-power-user">
         <div class="form-row"><label><input id="cfg_scenario_autocompress" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.autoCompress.label">Auto-compress scenario memory</span></label><span class="hint" data-i18n="general.autoCompress.hint">For 🎬 scenario chats: when the live context exceeds the size below, older messages are automatically summarized into long-term memory.</span></div>
         <div class="form-row"><label data-i18n="general.compressChars.label">Auto-compress threshold (characters of live context)</label><input id="cfg_scenario_compress_chars" type="number" min="500" step="100" value="4000" inputmode="numeric" /></div>
         <div class="form-row"><label data-i18n="general.memoryMaxChars.label">Scenario memory size cap (characters)</label><input id="cfg_scenario_memory_max_chars" type="number" min="200" step="100" value="800" inputmode="numeric" /><span class="hint" data-i18n="general.memoryMaxChars.hint">Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.</span></div>
-        <div class="form-row"><label><input id="cfg_show_thinking" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.showThinking.label">Enable and show model thinking</span></label><span class="hint" data-i18n-html="general.showThinking.hint">When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.</span></div>
+        </div>
+        <div class="form-row oc-power-user"><label><input id="cfg_show_thinking" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.showThinking.label">Enable and show model thinking</span></label><span class="hint" data-i18n-html="general.showThinking.hint">When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.</span></div>
       </div>
       </div>
 
@@ -1424,9 +1466,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <span class="hint" data-i18n="costs.rc.hint">One card per model in the chat picker. Update writes a card; Edit opens its JSON.</span>
         </div>
 
-        <!-- Hardcoded fallback grid. Hidden unless Debug is ON; the numbers are never
-             cleared when hidden. Used for pricing ONLY while Debug is on. -->
-        <div id="cfg_cost_manual_block" style="display:none">
+        <!-- Hardcoded fallback grid + DeepSeek TZ / peak chrome. Hidden unless Debug
+             is ON, AND its contents stay hidden even then: .oc-cost-manual-fallback
+             (CSS) is never removed, so this block is effectively always invisible.
+             The numbers are never cleared. Used for pricing ONLY while Debug is on.
+             Nothing from another provider lives in this block, so hiding the whole
+             block is the cleanest match for "Debug only clears cards". -->
+        <div id="cfg_cost_manual_block" class="oc-cost-manual-fallback" style="display:none">
         <h4 data-i18n="costs.kimi.title">Kimi / Moonshot</h4>
         <div class="form-row"><label data-i18n="costs.kimi.k3">Kimi K3 · miss / cache hit / output</label>
           <div class="cost-triple">
@@ -1498,7 +1544,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
              Behavior is unchanged — it still lives outside #cfg_cost_manual_block
              so it stays reachable while the grid it reveals is hidden. -->
         <div class="form-row" style="margin-top:16px"><label style="display:flex;align-items:center;gap:6px"><input id="cfg_cost_debug" type="checkbox" style="width:auto" /><span data-i18n="costs.debug.label">Debug</span></label>
-          <span class="hint" data-i18n="costs.debug.hint">Shows the old rate grid. Turning on clears cards.</span>
+          <span class="hint" data-i18n="costs.debug.hint">Debug: clear saved rate cards after confirm.</span>
         </div>
       </div>
 
@@ -1667,7 +1713,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
     </div>
     <div class="search-top-row">
       <input type="search" id="searchKeyword" autocomplete="off" autocapitalize="none" placeholder="Find words in this mode…" />
-      <button type="button" class="btn ghost" id="searchOpenBtn" disabled>Open chat</button>
+      <button type="button" class="btn ghost" id="searchOpenBtn" disabled data-i18n="search.open">Open chat</button>
     </div>
     <div class="search-top-row">
       <input type="search" id="searchIntent" autocomplete="off" autocapitalize="none" placeholder="Describe what you meant…" />
@@ -2125,7 +2171,7 @@ const I18N = {
     "costs.card.copy":"Copy JSON",
     "costs.card.clear":"Clear card",
     "costs.debug.label":"Debug",
-    "costs.debug.hint":"Shows the old rate grid. Turning on clears cards.",
+    "costs.debug.hint":"Debug: clear saved rate cards after confirm.",
     "costs.auto.label":"Auto-update cards every",
     "costs.auto.days":"days",
     "costs.rc.update":"Update",
@@ -2235,7 +2281,8 @@ const I18N = {
     "general.webSearch.hint":"ON uses Tavily web_search + web_fetch (advanced extract, any model, needs a Tavily key below). OFF uses native search + Tavily basic extract: Kimi Formula web_search, DeepSeek Anthropic Messages web_search. Also toggled by the composer 🔍 button.",
     "general.webSearch.dsFetch.hint":"OFF-mode fetch on both Kimi and DeepSeek (Tavily extract, basic only) needs this same Tavily key field. ON-mode fetch is Tavily extract advanced. Without this key, OFF mode offers web_search only. The 🔍 lens still controls which engine is active.",
     "general.tavilyKey.label":"Tavily API key (ON-mode search engine)",
-    "general.tavilyKey.hint":"Used only when web search is ON (Tavily engine, any model). When OFF the model uses its native web. Browser CORS may block Tavily from file://.",
+    "general.tavilyKey.hint":"Tavily key is used for basic web fetch. Web search engine is off.",
+    "general.localSampling.summary":"Local sampling (Ollama / llama.cpp)",
     "general.numCtx.label":"Local context window (Ollama num_ctx)",
     "general.numCtx.placeholder":"Leave empty to use the server default (often 4096)",
     "general.numCtx.hint":"Ollama silently drops whatever does not fit its context window, and the first thing to go is the system prompt / scenario memory - with no error at all. Set this to the window your model actually supports (8192 / 32768 ...).",
@@ -2400,7 +2447,7 @@ const I18N = {
     "search.chats.title":"搜索对话",
     "search.back":"返回",
     "search.placeholder":"在当前模式的对话里搜字词",
-    "search.intent.placeholder":"用一句话描述你想找什么，会重排关键词结果",
+    "search.intent.placeholder":"简略描述你想找什么，会重排标题",
     "search.empty":"输入关键词。",
     "search.none":"当前模式没有匹配的对话。",
     "search.select":"点选一个标题。",
@@ -2661,7 +2708,7 @@ const I18N = {
     "costs.card.copy":"复制 JSON",
     "costs.card.clear":"清除价目卡",
     "costs.debug.label":"Debug",
-    "costs.debug.hint":"显示旧费率表。打开会清空价目卡。",
+    "costs.debug.hint":"调试：确认后清除已保存的费率卡。",
     "costs.auto.label":"自动更新价目卡，每",
     "costs.auto.days":"天",
     "costs.rc.update":"更新",
@@ -2741,7 +2788,7 @@ const I18N = {
     "general.searchModel.same":"与标题/对话模型相同",
     "general.searchEffort.label":"搜索意图思考强度",
     "general.searchEffort.hint":"默认 low。off 最省。",
-    "search.intent.placeholder":"用一句话描述你想找什么，会重排关键词结果",
+    "search.intent.placeholder":"简略描述你想找什么，会重排标题",
     "search.analyze":"分析",
     "search.analyzing":"分析中…",
 
@@ -2771,7 +2818,8 @@ const I18N = {
     "general.webSearch.hint":"开：用 Tavily web_search + web_fetch（advanced 提取，任意模型，需填下方 Tavily Key）。关：走模型自带搜索 + Tavily basic 提取——Moonshot 走 Kimi Formula web_search、DeepSeek 走 Anthropic Messages web_search。输入栏 🔍 也可开关。",
     "general.webSearch.dsFetch.hint":"关闭态抓取（Kimi 与 DeepSeek 同样适用，Tavily extract，仅 basic）使用下方这个 Tavily Key；开启态抓取为 Tavily extract advanced。未填时关闭态只提供 web_search。🔍 开关控制的始终是当前生效的引擎。",
     "general.tavilyKey.label":"Tavily API Key（开启模式的搜索引擎）",
-    "general.tavilyKey.hint":"仅在联网搜索开启时使用（Tavily 引擎，任意模型）。关闭时模型走自带联网。从 file:// 打开时 Tavily 可能被 CORS 拦住。",
+    "general.tavilyKey.hint":"Tavily Key 用于基础网页抓取。联网搜索引擎处于关闭状态。",
+    "general.localSampling.summary":"本地采样参数（Ollama / llama.cpp）",
     "general.numCtx.label":"本地上下文窗口（Ollama num_ctx）",
     "general.numCtx.placeholder":"留空使用服务端默认（常见 4096）",
     "general.numCtx.hint":"Ollama 会把超出上下文窗口的内容静默丢弃，而最先被丢掉的恰好是排在最前面的 system prompt / 场景记忆，并且不会有任何报错。请按模型实际支持的窗口填写（8192 / 32768 …）。",
@@ -14220,10 +14268,13 @@ let searchSelectedId = "";
 let searchTimer = 0;
 
 function searchModeLabel(){
+  /* This label sits next to the 返回 button. ZH keeps the mode suffix so the three
+     screens stay distinguishable; EN is unchanged. */
+  const zh = (typeof curLang === "function" && curLang() !== "en");
   const m = currentModeKey();
-  if(m === "code") return "Search · Code";
-  if(m === "general") return "Search · Chat";
-  return "Search · Plan";
+  if(m === "code") return zh ? "搜索 · 代码" : "Search · Code";
+  if(m === "general") return zh ? "搜索聊天" : "Search · Chat";
+  return zh ? "搜索 · 规划" : "Search · Plan";
 }
 function stripSearchCode(text){
   let s = String(text||"");
@@ -14681,20 +14732,37 @@ let _costUpdateBusy = false;
    start a network job by itself. Flip to true only to opt into a single fetch
    for a row that has no card yet. */
 let COST_AUTO_FETCH_ON_OPEN = false;
-/* Debug cards (default OFF). OFF hides #cfg_cost_manual_block — the original 12
-   number inputs plus the DeepSeek TZ/peak fields — and the Update job swaps the
-   Edit box straight to JSON. ON reveals the grid and lets the [HH:MM:SS] live log
-   stay in the box. Hiding never clears the stored numbers, so getCosts() and the
-   ratesForCall() fallback behave identically either way. */
+/* Debug cards (default OFF). The flag still drives applyCostDebugVisibility() and
+   still gates the hardcoded fallback inside ratesForCall(), but the manual grid it
+   used to reveal is now hidden by CSS in both states, so Debug no longer changes
+   what is on screen. The Update job still swaps the Edit box straight to JSON.
+   Hiding never clears the stored numbers, so getCosts() and the ratesForCall()
+   fallback behave identically either way.
+
+   Debug is a RECOVERY switch: its only user-facing job is the clear-cards confirm.
+   The entire Kimi / DeepSeek fallback chrome — hardcoded prices, both provider
+   headings, the DeepSeek account-timezone field, the weekday-peak checkbox and the
+   two peak windows — carries .oc-cost-manual-fallback, whose CSS is display:none
+   with !important. So that chrome stays hidden even while Debug is ON (the
+   !important matters because this function clears the inline style below when Debug
+   is ON, which would otherwise let a plain class rule lose). Those rows are price
+   SOURCES read by ratesForCall(), never inputs. They remain in the DOM and are still
+   filled by openSettings() / read back by saveSettings(), so nothing is cleared and
+   ratesForCall() is untouched. */
 function costDebugOn(){
   try{ return !!(state.costs && state.costs.debugCards); }catch(e){ return false; }
 }
 function applyCostDebugVisibility(){
   try{
+    const on = costDebugOn();
+    /* Debug is ON: no grid to reveal any more, so drop the inline style and let
+       .oc-cost-manual-fallback (!important) keep the block hidden. Debug is OFF: the
+       plain inline none is enough. Kept as a real toggle so the flag still drives
+       something and can be re-wired without touching the markup. */
     const block = document.getElementById("cfg_cost_manual_block");
-    if(block) block.style.display = costDebugOn() ? "" : "none";
+    if(block) block.style.display = on ? "" : "none";
     const cb = document.getElementById("cfg_cost_debug");
-    if(cb) cb.checked = costDebugOn();
+    if(cb) cb.checked = on;
   }catch(e){}
 }
 /* Reports a card-update outcome. flashStatus() writes to #statusHint in the CHAT
@@ -15695,15 +15763,21 @@ function wireCostCardUI(){
     }catch(e){ console.warn("[costCard] auto-update days save failed", e); }
     if(typeof costCardStatus === "function") costCardStatus("Refresh every " + n + " day(s)", 2400);
   });
-  /* Debug cards toggle. Turning it ON clears saved cards (confirmed first) and
-     reveals the manual grid + live Update log. Turning it OFF only hides the grid;
-     the stored numbers and every saved card survive. */
+  /* Debug cards toggle. Its ONLY user-facing job is this confirm: turning Debug ON
+     clears saved rate cards (confirmed first). Turning it OFF changes nothing else.
+     The hardcoded Kimi/DeepSeek grid and the DeepSeek TZ / peak chrome are hidden by
+     CSS (.oc-cost-manual-fallback) regardless of this flag, so Debug never re-reveals
+     them. The stored numbers and the wipe path itself are untouched. */
   const dbg = document.getElementById("cfg_cost_debug");
   if(dbg) dbg.addEventListener("change", ()=>{
     const want = !!dbg.checked;
     if(want){
+      /* Same language flag the rest of Settings branches on (curLang()); the
+         "en" test matches the house pattern used at 8446 / 15965 / 16464. */
       const okGo = (typeof confirm === "function")
-        ? confirm("Turn on debug cards?\n\nThis CLEARS all saved rate cards. The manual Kimi/DeepSeek rate grid and the live Update log come back.")
+        ? confirm(curLang()==="en"
+            ? "Turn on Debug to clear bad rate cards so you can edit them manually?"
+            : "开启调试以清除有问题的费率卡，然后可手动编辑。")
         : true;
       if(!okGo){ dbg.checked = false; return; }
     }
