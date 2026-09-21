@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content" />
 <meta name="theme-color" content="#faf8f3" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#1f1d1b" media="(prefers-color-scheme: dark)" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
 <style>
 :root{
+  --kb-inset:0px;         /* visualViewport keyboard overlap; 0 when adjustResize already shrank the WebView */
   /* 浅色：暖白纸 + 雾蓝点缀 — 久看不刺眼 */
   --bg:#faf8f3;           /* 主背景：暖米白 */
   --bg-2:#f2eee5;         /* 侧栏/卡片：奶杏 */
@@ -259,7 +260,7 @@ html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"
 .chat-item-swipe .chat-item.active{background:var(--bg-3)}
 .chat-item-swipe .chat-item.swiping{transition:none}
 .chat-item-swipe .chat-item.swipe-out{transition:transform .18s ease-in;transform:translateX(-110%)!important}
-.sidebar-footer{padding:8px;border-top:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.sidebar-footer{padding:8px;padding-bottom:max(8px,env(safe-area-inset-bottom,0px));border-top:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .sidebar-footer button{padding:8px 6px;border-radius:8px;color:var(--fg-2);font-size:13px;display:flex;align-items:center;justify-content:center;gap:6px;min-width:0}
 .sidebar-footer button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sidebar-footer button:hover{background:var(--bg-3);color:var(--fg)}
@@ -444,7 +445,7 @@ html[data-theme="dark"] .run-frame{background:#111}
 .thinking-toggle.on .sw::after{left:11px}
 
 /* Composer */
-.composer-wrap{padding:8px 20px max(16px, env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--border);position:relative}
+.composer-wrap{padding:8px 20px max(16px, env(safe-area-inset-bottom), var(--kb-inset,0px));background:var(--bg);border-top:1px solid var(--border);position:relative}
 
 /* 浮动"回到最新"按钮：用户滚离底部时出现 */
 .scroll-bottom-btn{
@@ -634,7 +635,7 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .version-row .vr-actions .btn.fork:hover{background:var(--bg)}
 
 /* ------- Notepad (full-screen overlay) ------- */
-.notepad-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;animation:npSlideIn .22s ease}
+.notepad-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;animation:npSlideIn .22s ease;padding-bottom:env(safe-area-inset-bottom,0px)}
 .notepad-overlay.hide{display:none}
 /* ------- Search overlay (mode-locked keyword search) ------- */
 .search-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
@@ -704,7 +705,7 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .np-tab:hover{background:var(--bg-3);color:var(--fg)}
 .np-tab.active{background:var(--accent);color:#fff}
 .notepad-body{flex:1;overflow-y:auto;display:flex;justify-content:center}
-.np-panel{width:100%;max-width:720px;padding:18px 20px 40px}
+.np-panel{width:100%;max-width:720px;padding:18px 20px max(40px, calc(24px + env(safe-area-inset-bottom,0px)))}
 .np-panel.hide{display:none}
 .np-composer{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}
 .np-composer input,.np-composer textarea{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-2);color:var(--fg);font-size:14px;font-family:inherit}
@@ -782,7 +783,7 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .np-todo-due-input{padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);color:var(--fg);font-size:13px;font-family:inherit}
 .np-todo-due-input:focus{outline:none;border-color:var(--accent)}
 @media (max-width:640px){
-  .np-panel{padding:14px 14px 40px}
+  .np-panel{padding:14px 14px max(40px, calc(24px + env(safe-area-inset-bottom,0px)))}
   .notepad-topbar{gap:10px;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top))}
   .np-tab{padding:6px 12px}
 }
@@ -856,7 +857,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 .drag-overlay.hide{display:none}
 /* iPad portrait & phones: collapse sidebar into off-canvas */
 @media (max-width:768px){
-  .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:50;transform:translateX(-100%);transition:transform .2s;width:84vw;max-width:300px;padding-left:env(safe-area-inset-left);padding-top:env(safe-area-inset-top)}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:50;transform:translateX(-100%);transition:transform .2s;width:84vw;max-width:300px;padding-left:env(safe-area-inset-left);padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
   .sidebar.open{transform:translateX(0)}
   .mobile-mask{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:49;display:none}
   .mobile-mask.show{display:block}
@@ -1094,7 +1095,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <input type="file" id="fileInput" multiple class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <span class="composer-sep" aria-hidden="true"></span>
-            <button class="icon-btn" id="clearCtxBtn" data-i18n-title="context.clear.title" title="Clear context (Ctrl/⌘+K)">✂</button>
+            <button class="icon-btn" id="clearCtxBtn" data-i18n-title="context.clear.title" title="Delete last turn (Ctrl/⌘+K)">🗑</button>
             <button class="icon-btn" id="codeVersionsBtn" data-i18n-title="run.versions.btn" title="Version history & rollback">🕘</button>
             <span class="spacer"></span>
             <span class="hint" id="statusHint"></span>
@@ -1560,6 +1561,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br>
           <b style="color:var(--fg)">Build 1.0.1-histpath</b><br>
           2026-09-19 · Code history: nested <code>history/&lt;id&gt;.html</code> on app-files; flat <code>history_*.html</code> still readable.<br><br>
+          <b style="color:var(--fg)">OmniConduit core 2026.09.21-a</b><br>
+          2026-09-21 a · Live date rider persists onto the stored oldest user (wire clones no longer re-inject ~200 chars). Kimi live rider prepends the existing system message. Chat/Plan scissors is delete-last-turn with no cacheEpoch bump. Sidebar footer + Notepad pad for system nav. visualViewport keyboard inset when IME opens without adjustResize.<br>
           <b style="color:var(--fg)">OmniConduit core 2026.09.13-r</b><br>
           2026-09-13 r · Export blanks every API key and the Tavily key in place (fields stay present, values <code>""</code>) and the file now lands in public Downloads instead of OmniConduit/Drafts, with a status hint on success or cancel. Export asks first in a confirm modal. Import asks with Cancel / Merge / Overwrite; it never takes settings from the file, only chats + notepad, and re-points the active ids at the newest imported chat.<br>
           2026-09-13 q · Data tab Estimate/Delete sit side by side like Cancel/Save.<br>
@@ -1805,7 +1808,7 @@ window.__pdfjsLib = pdfjsLib;
    Settings → About changelog (HTML fallback + I18N en/zh
    "about.body") in the SAME edit. Silent core edits are not allowed.
    ============================================================ */
-const CORE_BUILD = "2026.09.13-r";
+const CORE_BUILD = "2026.09.21-a";
 const CORE_BUILD_TITLE = "OmniConduit core " + CORE_BUILD;
 
 const LS_KEY = "chatbox_lite_v1";
@@ -2306,7 +2309,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.",
     "general.showThinking.label":"Enable and show model thinking",
     "general.showThinking.hint":"When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br><b style=\"color:var(--fg)\">Build 1.0.1-histpath</b><br>2026-09-19 · Code history: nested <code>history/&lt;id&gt;.html</code> on app-files; flat <code>history_*.html</code> still readable.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.13-r</b><br>2026-09-13 r · Export blanks API keys in place and saves to public Downloads, with a confirm modal and a status hint. Import asks Cancel / Merge / Overwrite and takes chats + notepad only.<br>2026-09-13 q · Data tab Estimate/Delete sit side by side like Cancel/Save.<br>2026-09-13 p · Data tab can confirm-delete estimated chats from local state. Disk files are not removed in this step.<br>2026-09-13 o · Data tab estimate rows are spaced for tap; hint explains star-to-keep.<br>2026-09-13 n · Data tab: tap an estimate row to star and keep that chat.<br>2026-09-13 m · Data tab Estimate reads the cutoff live, groups by origin ([chat]/[plan]/[code]).<br>2026-09-13 l · Data tab Estimate lists unstarred chats older than the cutoff.<br>2026-09-13 k · Data tab meter shows localStorage payload vs a 5 MB display cap.<br>2026-09-13 j · Settings gains a Data tab holding the age cutoff for unstarred chats (default 90 days). The cutoff is stored only; no sweep runs yet.<br>2026-09-13 i · Run bar: save + picker + star on row 1; delete + export on row 2.<br>2026-09-13 h · Swipe right on a chat to rename it. Code-mode titles no longer get a \" · code\" suffix.<br>2026-09-13 g · Chat list: mode icon stars a chat; hold title 1s to rename. Run picker stretches.<br>2026-09-13 f · Favorites: star in the chat list; starred chats cannot be deleted or auto-trimmed. Sidebar filter. Language moved to Settings.<br>2026-09-13 e · Tap a chat image to view it in-app; tap anywhere to close. Long-press still saves.<br>2026-09-13 d · DeepSeek estimate rates updated to official 2026-09-10 Flash prices (existing installs migrated).<br>2026-09-13 c · History messages kept: default 100 (was 40).<br>2026-09-13 b · Live date/time rider is written onto one stored user message and stays there; later sends reuse that message byte-for-byte and leave the newest user message clean, so the rider can no longer drift into the cached prefix. Chat Debug no longer flags the stamp as stripped from an earlier line.<br>2026-09-13 a · Live date/time stamp is now written once per chat: it freezes onto <code>chat.liveStamp</code> at the first search-attached send and is reused verbatim afterwards, so the last user message no longer moves every turn. Tool packs and the system prefix unchanged.<br>2026-09-12 a · Settings Costs/About were nested inside General (one missing &lt;/div&gt;). Overlays close by id only. Chat Debug hold uses pointer capture and ignores pointerleave. Debug open no longer sits on top of Settings/Notepad.<br>2026-09-08 e5 · Chat Debug Mode: in Chat (general) mode, long-press empty Send for 2s to inspect the last outbound body, cache-prefix hash, and a diff vs the previous turn. Display-only; no send/serialize change.<br>2026-09-08 e4 · Code harness cap 16→32. Encore harvest unchanged.<br>2026-09-08 e3 · Code harness cap 10→16. Cap encore harvests DSML edit_file and dispatches it, then one with-tools wrap-up.<br>2026-09-08 e2 · Stream debug HUD keeps a send receipt (named tool_calls vs DSML seen/parsed vs dispatch vs stop). Tap to copy. No change to tool behavior.<br>2026-09-08 e1 · DeepSeek Flash often writes tool calls as <code>&lt;|DSML|invoke&gt;</code> in content/CoT instead of <code>delta.tool_calls</code>. Host harvests those blocks (fullwidth bars and spaced ASCII pipes), runs <code>view_file</code>/<code>find</code>/<code>edit_file</code>, keeps the markup out of the bubble, and posts a desk note <code>DSML harvested: …</code>. Also in this line: frozen Code system prefix (BUILD/EDIT + reply length are user-message tags); <code>view_file</code> returns the whole desk file when ≤1500 lines and ≤100k chars.<br><i>Patch rule: bump CORE_BUILD and this About paragraph in the same change. Do not ship a silent core edit.</i><br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br><b style=\"color:var(--fg)\">Build 1.0.1-histpath</b><br>2026-09-19 · Code history: nested <code>history/&lt;id&gt;.html</code> on app-files; flat <code>history_*.html</code> still readable.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.21-a</b><br>2026-09-21 a · Live date rider persists onto the stored oldest user (wire clones no longer re-inject ~200 chars). Kimi live rider prepends the existing system message. Chat/Plan scissors is delete-last-turn with no cacheEpoch bump. Sidebar footer + Notepad pad for system nav. visualViewport keyboard inset when IME opens without adjustResize.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.13-r</b><br>2026-09-13 r · Export blanks API keys in place and saves to public Downloads, with a confirm modal and a status hint. Import asks Cancel / Merge / Overwrite and takes chats + notepad only.<br>2026-09-13 q · Data tab Estimate/Delete sit side by side like Cancel/Save.<br>2026-09-13 p · Data tab can confirm-delete estimated chats from local state. Disk files are not removed in this step.<br>2026-09-13 o · Data tab estimate rows are spaced for tap; hint explains star-to-keep.<br>2026-09-13 n · Data tab: tap an estimate row to star and keep that chat.<br>2026-09-13 m · Data tab Estimate reads the cutoff live, groups by origin ([chat]/[plan]/[code]).<br>2026-09-13 l · Data tab Estimate lists unstarred chats older than the cutoff.<br>2026-09-13 k · Data tab meter shows localStorage payload vs a 5 MB display cap.<br>2026-09-13 j · Settings gains a Data tab holding the age cutoff for unstarred chats (default 90 days). The cutoff is stored only; no sweep runs yet.<br>2026-09-13 i · Run bar: save + picker + star on row 1; delete + export on row 2.<br>2026-09-13 h · Swipe right on a chat to rename it. Code-mode titles no longer get a \" · code\" suffix.<br>2026-09-13 g · Chat list: mode icon stars a chat; hold title 1s to rename. Run picker stretches.<br>2026-09-13 f · Favorites: star in the chat list; starred chats cannot be deleted or auto-trimmed. Sidebar filter. Language moved to Settings.<br>2026-09-13 e · Tap a chat image to view it in-app; tap anywhere to close. Long-press still saves.<br>2026-09-13 d · DeepSeek estimate rates updated to official 2026-09-10 Flash prices (existing installs migrated).<br>2026-09-13 c · History messages kept: default 100 (was 40).<br>2026-09-13 b · Live date/time rider is written onto one stored user message and stays there; later sends reuse that message byte-for-byte and leave the newest user message clean, so the rider can no longer drift into the cached prefix. Chat Debug no longer flags the stamp as stripped from an earlier line.<br>2026-09-13 a · Live date/time stamp is now written once per chat: it freezes onto <code>chat.liveStamp</code> at the first search-attached send and is reused verbatim afterwards, so the last user message no longer moves every turn. Tool packs and the system prefix unchanged.<br>2026-09-12 a · Settings Costs/About were nested inside General (one missing &lt;/div&gt;). Overlays close by id only. Chat Debug hold uses pointer capture and ignores pointerleave. Debug open no longer sits on top of Settings/Notepad.<br>2026-09-08 e5 · Chat Debug Mode: in Chat (general) mode, long-press empty Send for 2s to inspect the last outbound body, cache-prefix hash, and a diff vs the previous turn. Display-only; no send/serialize change.<br>2026-09-08 e4 · Code harness cap 16→32. Encore harvest unchanged.<br>2026-09-08 e3 · Code harness cap 10→16. Cap encore harvests DSML edit_file and dispatches it, then one with-tools wrap-up.<br>2026-09-08 e2 · Stream debug HUD keeps a send receipt (named tool_calls vs DSML seen/parsed vs dispatch vs stop). Tap to copy. No change to tool behavior.<br>2026-09-08 e1 · DeepSeek Flash often writes tool calls as <code>&lt;|DSML|invoke&gt;</code> in content/CoT instead of <code>delta.tool_calls</code>. Host harvests those blocks (fullwidth bars and spaced ASCII pipes), runs <code>view_file</code>/<code>find</code>/<code>edit_file</code>, keeps the markup out of the bubble, and posts a desk note <code>DSML harvested: …</code>. Also in this line: frozen Code system prefix (BUILD/EDIT + reply length are user-message tags); <code>view_file</code> returns the whole desk file when ≤1500 lines and ≤100k chars.<br><i>Patch rule: bump CORE_BUILD and this About paragraph in the same change. Do not ship a silent core edit.</i><br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
     "modal.cancel":"Cancel",
     "modal.save":"Save",
     "drag.overlay":"🗎 Drop files to add to the conversation",
@@ -2418,11 +2421,14 @@ const I18N = {
     "userName.default":"Me",
     "aiName.default":"AI",
     "vendor.local":"Local",
-    "context.clear":"Clear context",
-    "context.clear.title":"Clear context — start a fresh context, keep history visible (Ctrl/⌘+K)",
+    "context.clear":"Delete last turn",
+    "context.clear.title":"Delete the last user prompt and its AI reply (Ctrl/⌘+K). Does not start a new cache window.",
     "context.divider":"Context cleared — previous messages won't be sent to the model",
     "context.divider.remove":"Remove this divider — restore prior context",
-    "context.empty":"Nothing to clear — context is already fresh.",
+    "context.empty":"Nothing to delete — no user/AI turn in this chat.",
+    "context.delete.confirm":"Delete the last prompt and the AI reply after it? Earlier turns stay in the cache prefix.",
+    "context.delete.blocked":"Wait for the reply to finish (or stop it) before deleting.",
+    "context.delete.done":"Last turn deleted.",
     "welcome.title":"Welcome",
     "welcome.greeting":"👋 Hi! I'm **Chatbox Lite** — a single HTML file that talks to many AI models, right from your browser.\n\n**⚡ 30-second setup**\n\n1. Click **⚙ Settings** at the bottom-left\n2. Paste an API Key for any provider — or use local **Ollama** for free\n3. Hit **🔄 Fetch model list** and tick the models you want\n4. Save, then pick a model from the top dropdown ✨\n\n💬 Or just type below — I'll share onboarding tips until you've configured a model.",
     "welcome.q1":"🤔 What is this?",
@@ -2843,7 +2849,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"对压缩出的长期记忆本身设置硬上限——每次压缩后都会强制截断到这个长度，记忆不会无限增长。记忆只存文字，绝不包含附件内容。",
     "general.showThinking.label":"启用并显示模型思考过程",
     "general.showThinking.hint":"关闭后：折叠面板不显示；对 Gemini 2.5 会请求 <code>thinkingBudget:0</code> 节省 token；DeepSeek-R1 的 <code>&lt;think&gt;</code> 段落仍会被剥离不外露。",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>本分叉 · HtmlShell / OmniConduit</b>：Henry（Henry_cattery）— Android WebView 壳、Plan → Code 微应用工坊、宿主文件库（<code>HtmlShell</code> / <code>MicroApp</code>），以及 Code 模式线束（用 <code>run_code</code> 读写 Drafts 真文件）。给自己手机用的手作工坊，不是通用产品。<br><br><b style=\"color:var(--fg)\">Build 1.0.1-histpath</b><br>2026-09-19 · Code 历史：应用文件目录下嵌套 <code>history/&lt;id&gt;.html</code>；旧的扁平 <code>history_*.html</code> 仍可读取。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.13-r</b><br>2026-09-13 r · 匯出會把 API Key 就地清空（欄位保留、值為空字串），檔案改存到公開「下載」而非 OmniConduit/Drafts，並顯示成功或取消提示。匯出前先確認。匯入提供 取消 / 合併 / 覆蓋；只取對話與記事，不採用檔案中的設定，並把活動對話指向最新的那則。<br>2026-09-13 q · 「数据」标签页的「估算 / 删除」并排显示，样式同「取消 / 保存」。<br>2026-09-13 p · 「数据」标签页可确认从本地状态删除估算出的对话。本步不会删除磁盘文件。<br>2026-09-13 o · 「数据」标签页的估算行已加大间距便于点按；提示文字说明点按即收藏保留。<br>2026-09-13 n · 「数据」标签页：点按估算行即可收藏该对话并保留它。<br>2026-09-13 m · 「数据」标签页的「估算」实时读取阈值，并按来源分组（[chat]/[plan]/[code]）。<br>2026-09-13 l · 「数据」标签页的「估算」会列出早于该阈值的未收藏对话。<br>2026-09-13 k · 「数据」标签页的进度条显示 localStorage 负载量与 5 MB 参考上限的对比。<br>2026-09-13 j · 设置新增「数据」标签页，保存未收藏对话的按天清理阈值（默认 90 天）。本步仅保存，尚未执行清理。<br>2026-09-13 i · 运行栏：第一行保存、下拉、收藏；第二行删除与导出。<br>2026-09-13 h · 对话向右滑改为手动改名。代码模式标题不再追加「 · code」。<br>2026-09-13 g · 对话列表：点模式图标收藏；长按标题 1 秒改名。运行栏下拉框拉长。<br>2026-09-13 f · 收藏：对话列表用星标；已收藏对话不可删除也不可被自动裁剪。侧栏可只看收藏。语言切换移至设置。<br>2026-09-13 e · 点击对话图片即可在应用内查看，点任意处关闭；长按仍为保存。<br>2026-09-13 d · DeepSeek 估算单价已更新为 2026-09-10 官方 Flash 价格（已安装版本自动迁移）。<br>2026-09-13 c · 历史消息保留条数默认改为 100（原 40）。<br>2026-09-13 b · 实时日期/时间 rider 只写在一条已存储的用户消息上并永久保留；后续发送原样复用该消息，最新的用户消息保持干净，rider 不会再漂进可缓存前缀。聊天调试也不再把它标记为「从更早一行剥离」。<br>2026-09-13 a · 实时日期/时间戳改为每个会话只写一次：第一次带搜索包发送时冻结到 <code>chat.liveStamp</code>，之后原样复用，最后一条用户消息不再每轮移动。工具包与系统前缀不变。<br>2026-09-12 a · 设置里「费用 / 说明」被套进「通用」（General 少一个 &lt;/div&gt;）。浮层只按 id 互斥关闭。聊天调试长按会 pointer capture，并忽略 pointerleave。调试打开时不再压在设置/记事本上面。<br>2026-09-08 e5 · 聊天调试模式：「聊天」(general) 模式下长按空发送键 2 秒，查看最近一次实际发出的请求体、可缓存前缀哈希，以及与上一轮的差异。仅展示，不改变发送与序列化。<br>2026-09-08 e4 · Code 线束上限 16→32。触顶收割逻辑不变。<br>2026-09-08 e3 · Code 线束上限 10→16。触顶后的无工具续写会收割 DSML（例如 edit_file）并执行，再带工具收一轮。<br>2026-09-08 e2 · 流式调试浮层在发送结束后保留收据（官方 tool_calls / DSML 是否看见与解析 / 是否 dispatch / 停止原因）。点按复制。不改变工具行为。<br>2026-09-08 e1 · DeepSeek Flash 常把工具调用写成正文/思维里的 <code>&lt;|DSML|invoke&gt;</code>，而不是 <code>delta.tool_calls</code>。宿主会收割这些块（全角竖线与带空格的 ASCII 竖线），执行 <code>view_file</code>/<code>find</code>/<code>edit_file</code>，不把标记画进气泡，并写一条桌面备注 <code>DSML harvested: …</code>。同线还包括：冻结的 Code 系统前缀（BUILD/EDIT 与回复长度改挂在用户消息标签上）；<code>view_file</code> 在 ≤1500 行且 ≤100k 字符时返回整份 desk 文件。<br><i>补丁规则：改核心行为时必须同时改 CORE_BUILD 和本 About 段。禁止无声核心修改。</i><br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>本分叉 · HtmlShell / OmniConduit</b>：Henry（Henry_cattery）— Android WebView 壳、Plan → Code 微应用工坊、宿主文件库（<code>HtmlShell</code> / <code>MicroApp</code>），以及 Code 模式线束（用 <code>run_code</code> 读写 Drafts 真文件）。给自己手机用的手作工坊，不是通用产品。<br><br><b style=\"color:var(--fg)\">Build 1.0.1-histpath</b><br>2026-09-19 · Code 历史：应用文件目录下嵌套 <code>history/&lt;id&gt;.html</code>；旧的扁平 <code>history_*.html</code> 仍可读取。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.21-a</b><br>2026-09-21 a · 实时日期 rider 写进已存储的最早用户消息，不再只写发送克隆。Kimi rider 接到原 system 开头。聊天/规划剪刀改为删除上一轮且不 bump cacheEpoch。侧栏底与记事本避开系统导航。visualViewport 补偿键盘不顶起的情况。<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.13-r</b><br>2026-09-13 r · 匯出會把 API Key 就地清空（欄位保留、值為空字串），檔案改存到公開「下載」而非 OmniConduit/Drafts，並顯示成功或取消提示。匯出前先確認。匯入提供 取消 / 合併 / 覆蓋；只取對話與記事，不採用檔案中的設定，並把活動對話指向最新的那則。<br>2026-09-13 q · 「数据」标签页的「估算 / 删除」并排显示，样式同「取消 / 保存」。<br>2026-09-13 p · 「数据」标签页可确认从本地状态删除估算出的对话。本步不会删除磁盘文件。<br>2026-09-13 o · 「数据」标签页的估算行已加大间距便于点按；提示文字说明点按即收藏保留。<br>2026-09-13 n · 「数据」标签页：点按估算行即可收藏该对话并保留它。<br>2026-09-13 m · 「数据」标签页的「估算」实时读取阈值，并按来源分组（[chat]/[plan]/[code]）。<br>2026-09-13 l · 「数据」标签页的「估算」会列出早于该阈值的未收藏对话。<br>2026-09-13 k · 「数据」标签页的进度条显示 localStorage 负载量与 5 MB 参考上限的对比。<br>2026-09-13 j · 设置新增「数据」标签页，保存未收藏对话的按天清理阈值（默认 90 天）。本步仅保存，尚未执行清理。<br>2026-09-13 i · 运行栏：第一行保存、下拉、收藏；第二行删除与导出。<br>2026-09-13 h · 对话向右滑改为手动改名。代码模式标题不再追加「 · code」。<br>2026-09-13 g · 对话列表：点模式图标收藏；长按标题 1 秒改名。运行栏下拉框拉长。<br>2026-09-13 f · 收藏：对话列表用星标；已收藏对话不可删除也不可被自动裁剪。侧栏可只看收藏。语言切换移至设置。<br>2026-09-13 e · 点击对话图片即可在应用内查看，点任意处关闭；长按仍为保存。<br>2026-09-13 d · DeepSeek 估算单价已更新为 2026-09-10 官方 Flash 价格（已安装版本自动迁移）。<br>2026-09-13 c · 历史消息保留条数默认改为 100（原 40）。<br>2026-09-13 b · 实时日期/时间 rider 只写在一条已存储的用户消息上并永久保留；后续发送原样复用该消息，最新的用户消息保持干净，rider 不会再漂进可缓存前缀。聊天调试也不再把它标记为「从更早一行剥离」。<br>2026-09-13 a · 实时日期/时间戳改为每个会话只写一次：第一次带搜索包发送时冻结到 <code>chat.liveStamp</code>，之后原样复用，最后一条用户消息不再每轮移动。工具包与系统前缀不变。<br>2026-09-12 a · 设置里「费用 / 说明」被套进「通用」（General 少一个 &lt;/div&gt;）。浮层只按 id 互斥关闭。聊天调试长按会 pointer capture，并忽略 pointerleave。调试打开时不再压在设置/记事本上面。<br>2026-09-08 e5 · 聊天调试模式：「聊天」(general) 模式下长按空发送键 2 秒，查看最近一次实际发出的请求体、可缓存前缀哈希，以及与上一轮的差异。仅展示，不改变发送与序列化。<br>2026-09-08 e4 · Code 线束上限 16→32。触顶收割逻辑不变。<br>2026-09-08 e3 · Code 线束上限 10→16。触顶后的无工具续写会收割 DSML（例如 edit_file）并执行，再带工具收一轮。<br>2026-09-08 e2 · 流式调试浮层在发送结束后保留收据（官方 tool_calls / DSML 是否看见与解析 / 是否 dispatch / 停止原因）。点按复制。不改变工具行为。<br>2026-09-08 e1 · DeepSeek Flash 常把工具调用写成正文/思维里的 <code>&lt;|DSML|invoke&gt;</code>，而不是 <code>delta.tool_calls</code>。宿主会收割这些块（全角竖线与带空格的 ASCII 竖线），执行 <code>view_file</code>/<code>find</code>/<code>edit_file</code>，不把标记画进气泡，并写一条桌面备注 <code>DSML harvested: …</code>。同线还包括：冻结的 Code 系统前缀（BUILD/EDIT 与回复长度改挂在用户消息标签上）；<code>view_file</code> 在 ≤1500 行且 ≤100k 字符时返回整份 desk 文件。<br><i>补丁规则：改核心行为时必须同时改 CORE_BUILD 和本 About 段。禁止无声核心修改。</i><br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
     "modal.cancel":"取消",
     "modal.save":"保存",
     "drag.overlay":"🗎 拖放文件以添加到对话",
@@ -2955,11 +2961,14 @@ const I18N = {
     "userName.default":"我",
     "aiName.default":"AI",
     "vendor.local":"本地",
-    "context.clear":"清除上下文",
-    "context.clear.title":"清除上下文 —— 开启新上下文，保留可见历史（Ctrl/⌘+K）",
+    "context.clear":"删除上一轮",
+    "context.clear.title":"删除上一条用户提问及其 AI 回复（Ctrl/⌘+K）。不新开缓存窗口。",
     "context.divider":"上下文已清除 —— 之前的消息不会再发送给模型",
     "context.divider.remove":"移除这条分隔线 —— 恢复之前的上下文",
-    "context.empty":"无需清除 —— 上下文已是新的。",
+    "context.empty":"没有可删的上一轮。",
+    "context.delete.confirm":"删除上一条提问和它后面的 AI 回复？更早的轮次留在缓存前缀里。",
+    "context.delete.blocked":"等回复结束（或先停止）再删。",
+    "context.delete.done":"已删除上一轮。",
     "welcome.title":"欢迎",
     "welcome.greeting":"👋 你好！我是 **Chatbox Lite** —— 一个单文件 HTML，在浏览器里让你直连各家 AI 模型。\n\n**⚡ 30 秒上手**\n\n1. 点左下角 **⚙ 设置**\n2. 填一个供应商的 API Key —— 或者用本地 **Ollama**（免费）\n3. 点 **🔄 获取模型列表** 勾选要用的模型\n4. 保存，然后在顶部下拉里选择模型 ✨\n\n💬 也可以直接在下面问我，配置完成前我会给你一些上手贴士。",
     "welcome.q1":"🤔 这是什么？",
@@ -5735,31 +5744,60 @@ function switchChat(id){
    FIRST — otherwise a manual clear would silently discard everything before it
    with no chance to preserve the gist, unlike auto-compression. */
 async function clearContext(){
+  /* Composer Ctrl/⌘+K used to insert a divider and bump cacheEpoch.
+     Chat/Plan now delete the last turn instead — see deleteLastTurn().
+     Kept so leftover callers (scenario internals, tests) still resolve. */
+  return deleteLastTurn();
+}
+
+/* Delete the last user prompt and the assistant reply that followed it.
+   Chat + Plan only. Tail-only splice: the remaining prefix is byte-identical,
+   so cacheEpoch / cachePin stay put. Crossing a divider or starting a new
+   window would miss the whole prefix — do not do that here. */
+function deleteLastTurn(){
+  const mode = (typeof currentModeKey === "function") ? currentModeKey()
+    : (typeof appMode !== "undefined" ? appMode : "plan");
+  if(mode === "code") return;
   const chat = currentChat();
-  if(!chat || !chat.messages.length) return;
-  // No-op if last visible message is already a divider, or only dividers/empty since last divider
-  const last = chat.messages[chat.messages.length-1];
-  if(last && last.role === "divider"){
+  if(!chat || !Array.isArray(chat.messages) || !chat.messages.length){
     flashStatus(t("context.empty"));
     return;
   }
-  // Avoid clearing inside the welcome chat — it has no real LLM context
-  if(chat.isWelcome && !hasConfiguredLLM()){
+  if(typeof isStreaming === "function" && isStreaming(chat.id)){
+    flashStatus(t("context.delete.blocked"));
+    return;
+  }
+  const msgs = chat.messages;
+  let aiIdx = -1, userIdx = -1;
+  for(let i = msgs.length - 1; i >= 0; i--){
+    const role = msgs[i] && msgs[i].role;
+    if(role === "divider") break;          // do not delete across a context cut
+    if(role === "system-note") continue;
+    if(role === "assistant" && aiIdx < 0){ aiIdx = i; continue; }
+    if(role === "user"){ userIdx = i; break; }
+  }
+  if(userIdx < 0 && aiIdx < 0){
     flashStatus(t("context.empty"));
     return;
   }
-  let compressed = false;
-  if(chat.kind === "scenario"){
-    // Silent: falls back to a plain clear below if there's nothing worth
-    // compressing, no model is configured, or the compression call fails.
-    try{ compressed = await runCompression(chat, { keepRecent: 0, silent: true }); }
-    catch{ compressed = false; }
+  const ok = (typeof confirm === "function")
+    ? confirm(t("context.delete.confirm") || t("context.clear.title"))
+    : true;
+  if(!ok) return;
+  // Highest index first so earlier indexes stay valid.
+  const drop = [aiIdx, userIdx].filter(i => i >= 0).sort((a,b)=>b-a);
+  // De-dupe in case they collapsed somehow.
+  const seen = new Set();
+  for(const i of drop){
+    if(seen.has(i)) continue;
+    seen.add(i);
+    msgs.splice(i, 1);
   }
-  if(!compressed){
-    chat.messages.push({ role:"divider", time: Date.now() });
-    bumpCacheEpoch(chat);
-    saveState(); renderMessages();
-  }
+  // Intentionally NO bumpCacheEpoch: we only removed the uncached tail.
+  saveState();
+  if(typeof renderMessages === "function") renderMessages();
+  if(typeof renderChatList === "function") renderChatList();
+  flashStatus(t("context.delete.done"));
 }
 
 /* Undo a previous context-clear: remove the divider at idx */
@@ -9599,7 +9637,7 @@ function applyModeUI(){
   document.getElementById("chatView").classList.toggle("hide", !(isPlan || isGeneral || isCodeSession));
   const runView = document.getElementById("runView");
   if(runView) runView.classList.toggle("hide", !isRun);
-  // Scissors clear-context is a chat/plan affordance: hidden in Code (both submodes).
+  // Delete-last-turn is a chat/plan affordance: hidden in Code (both submodes).
   // Versions is its Code-session counterpart — same composer slot, opposite gating.
   const ctxBtn = document.getElementById("clearCtxBtn");
   if(ctxBtn) ctxBtn.classList.toggle("hide", appMode === "code");
@@ -12202,18 +12240,32 @@ function liveStampRepairTarget(chat, messages, stamp){
    out clean and the stamped one is never re-stamped or stripped — the cached
    prefix stops moving. The wired-out path below is only a repair for the case
    where the stored message somehow missed the persist. */
+function oldestStoredUserMessage(chat){
+  const list = (chat && Array.isArray(chat.messages)) ? chat.messages : null;
+  if(!list) return null;
+  for(let i = 0; i < list.length; i++){
+    const m = list[i];
+    if(m && m.role === "user") return m;
+  }
+  return null;
+}
 function stampLiveDateOnce(chat, messages){
   if(!chat || !Array.isArray(messages)) return;
   if(!chat.liveStamp){
     chat.liveStamp = "Current date/time (this browser): "+new Date().toString()+". When web_search returns headlines or dates, treat them as live facts. Do not reject them because the year is after your training cutoff.";
   }
-  if(liveStampPresentInChat(chat, chat.liveStamp)) return;
-  if(liveStampAlreadyPresent(messages, chat.liveStamp)) return;
-  const target = liveStampRepairTarget(chat, messages, chat.liveStamp);
-  // The repair target IS the stored object whenever the window and chat.messages
-  // overlap (buildOpenAIMessages slices, it does not copy), so stamping it has
-  // already persisted; there is no second write to make.
-  if(target) appendLiveStampToLatestUser([target], chat.liveStamp);
+  const stamp = chat.liveStamp;
+  // Persist FIRST onto the stored oldest user. buildOpenAIMessages() copies
+  // user content into fresh {role,content} objects, so stamping the wire
+  // array alone never wrote chat.messages — next send re-injected ~200 chars
+  // of date rider as if it were new prefix junk.
+  if(!liveStampPresentInChat(chat, stamp)){
+    const stored = oldestStoredUserMessage(chat);
+    if(stored) appendLiveStampToLatestUser([stored], stamp);
+  }
+  if(liveStampAlreadyPresent(messages, stamp)) return;
+  const target = liveStampRepairTarget(chat, messages, stamp);
+  if(target) appendLiveStampToLatestUser([target], stamp);
 }
 /* DeepSeek native web (Responses API) — NO LONGER a search vehicle. Official
    api.deepseek.com Responses ignored the built-in {type:"web_search"} server tool, so
@@ -12401,8 +12453,17 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   // Kimi-only live-retrieval rider: one extra system message for Moonshot turns, and
   // only in the outgoing request (never stored into chat history). Not for DeepSeek.
   if(onKimi && typeof KIMI_LIVE_RIDER === "string"){
-    const firstSys = (messages[0] && messages[0].role === "system") ? 1 : 0;
-    messages.splice(firstSys, 0, { role:"system", content: KIMI_LIVE_RIDER });
+    // Prefix-stable: same bytes at token 0 every Moonshot turn. A second
+    // system message after identity used to sit in the cached prefix as an
+    // extra block; keep it as the lead of the existing system message.
+    if(messages[0] && messages[0].role === "system"){
+      const cur = String(messages[0].content || "");
+      if(cur.indexOf(KIMI_LIVE_RIDER) < 0){
+        messages[0].content = KIMI_LIVE_RIDER + (cur ? "\n\n" + cur : "");
+      }
+    }else{
+      messages.unshift({ role:"system", content: KIMI_LIVE_RIDER });
+    }
   }
   // Resolve tool packs up front so the date stamp is applied whenever a live-search
   // pack is actually attached — not only when the Tavily/webSearch toggle is ON.
@@ -17309,6 +17370,51 @@ async function handoffPlanToCode(){
      The native suggestion/candidate bar lives outside the WebView and cannot
      be intercepted from JS; see the note in the handoff.
      ------------------------------------------------------------------ */
+  /* WebView IME: first focus almost always gets adjustResize. A quick
+     refocus after dismiss often does not — the visual viewport shrinks,
+     window.innerHeight does not, composer sits under the keyboard.
+     Waiting ~4s "fixes" it because the WebView eventually settles.
+     Measure overlap and pad the composer. When adjustResize DID shrink
+     the WebView, innerHeight tracks visualViewport and --kb-inset stays 0. */
+  function setupVisualViewportInset(){
+    if(window.__ocVvInsetBound) return;
+    window.__ocVvInsetBound = true;
+    const root = document.documentElement;
+    const apply = ()=>{
+      try{
+        const vv = window.visualViewport;
+        if(!vv){
+          root.style.setProperty("--kb-inset", "0px");
+          return;
+        }
+        const overlap = Math.max(0, Math.round(window.innerHeight - vv.height - (vv.offsetTop || 0)));
+        // Ignore 1–2px jitter; treat tiny values as "already resized".
+        const px = overlap >= 8 ? overlap : 0;
+        root.style.setProperty("--kb-inset", px + "px");
+      }catch(e){}
+    };
+    const applySoon = ()=>{
+      apply();
+      requestAnimationFrame(apply);
+      setTimeout(apply, 50);
+      setTimeout(apply, 180);
+      setTimeout(apply, 400);
+    };
+    try{
+      const vv = window.visualViewport;
+      if(vv){
+        vv.addEventListener("resize", apply, {passive:true});
+        vv.addEventListener("scroll", apply, {passive:true});
+      }
+    }catch(e){}
+    window.addEventListener("resize", apply, {passive:true});
+    window.addEventListener("focusin", (e)=>{
+      const tag = (e.target && e.target.tagName || "").toLowerCase();
+      if(tag === "textarea" || tag === "input") applySoon();
+    }, true);
+    window.addEventListener("focusout", ()=>setTimeout(apply, 80), true);
+    apply();
+  }
   function guardComposerChrome(){
     const wrap = document.querySelector(".composer-wrap");
     if(!wrap || wrap.dataset.imeGuard === "1") return;
@@ -17421,6 +17527,7 @@ async function handoffPlanToCode(){
     onRoots("pointercancel", clearGesture, { passive:true });
   }
   guardComposerChrome();
+  setupVisualViewportInset();
 
   /* ------------------------------------------------------------------
      Tap the transcript (anything above the divider) → drop the composer
@@ -17455,6 +17562,13 @@ async function handoffPlanToCode(){
     msgs.addEventListener("mousedown", ()=>{ if(document.activeElement === ta) ta.blur(); }, true);
   })();
 
+  ta.addEventListener("focus", ()=>{
+    try{
+      requestAnimationFrame(()=>{
+        try{ ta.scrollIntoView({ block:"end", inline:"nearest", behavior:"instant" }); }catch(e){}
+      });
+    }catch(e){}
+  });
   ta.addEventListener("input",()=>autoresize(ta));
   ta.addEventListener("keydown",(e)=>{
     // Mobile-friendly: Enter always inserts a newline. Send via the button,
@@ -17583,11 +17697,11 @@ async function handoffPlanToCode(){
       // Cmd/Ctrl+N is OS-intercepted in most browsers; left as a best-effort
       // for standalone PWAs / Electron-like hosts that don't reserve it.
       if(k==="n"){ e.preventDefault(); newChat(); return; }
-      // Clear context is a chat/plan shortcut. In Code the scissors is hidden, so
-      // leave the key alone rather than silently clearing the desk chat's context.
+      // Delete last turn is a chat/plan shortcut. In Code the trash is hidden, so
+      // leave the key alone rather than silently deleting a desk turn.
       if(k==="k"){
         if(appMode === "code") return;
-        e.preventDefault(); clearContext(); return;
+        e.preventDefault(); deleteLastTurn(); return;
       }
     } else {
       // Browser-safe alternative for new chat
