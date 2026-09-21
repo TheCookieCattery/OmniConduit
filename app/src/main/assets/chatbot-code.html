@@ -22,6 +22,7 @@
 <style>
 :root{
   --kb-inset:0px;         /* visualViewport keyboard overlap; 0 when adjustResize already shrank the WebView */
+  --bottom-inset:max(12px, env(safe-area-inset-bottom, 0px));  /* one shared bottom gap: sidebar footer, modal footer, notepad panel */
   /* 浅色：暖白纸 + 雾蓝点缀 — 久看不刺眼 */
   --bg:#faf8f3;           /* 主背景：暖米白 */
   --bg-2:#f2eee5;         /* 侧栏/卡片：奶杏 */
@@ -260,16 +261,12 @@ html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"
 .chat-item-swipe .chat-item.active{background:var(--bg-3)}
 .chat-item-swipe .chat-item.swiping{transition:none}
 .chat-item-swipe .chat-item.swipe-out{transition:transform .18s ease-in;transform:translateX(-110%)!important}
-.sidebar-footer{padding:8px;padding-bottom:max(8px,env(safe-area-inset-bottom,0px));border-top:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.sidebar-footer{padding:8px;padding-bottom:var(--bottom-inset);border-top:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .sidebar-footer button{padding:8px 6px;border-radius:8px;color:var(--fg-2);font-size:13px;display:flex;align-items:center;justify-content:center;gap:6px;min-width:0}
 .sidebar-footer button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sidebar-footer button:hover{background:var(--bg-3);color:var(--fg)}
 .sidebar-footer button.active{background:var(--accent);color:#fff}
 .sidebar-footer button svg.fi{width:15px;height:15px;flex-shrink:0}
-.github-link{grid-column:1 / -1;justify-self:center;display:inline-flex;align-items:center;justify-content:center;width:28px;height:24px;margin-top:2px;color:var(--fg-2);opacity:.22;filter:grayscale(1);transition:opacity .25s ease,color .25s ease,filter .3s ease;border-radius:6px;text-decoration:none}
-.github-link:hover{opacity:1;filter:grayscale(0);color:var(--fg);background:var(--bg-3)}
-.github-link svg{width:14px;height:14px;display:block}
-
 /* Main */
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
 .top-bar{padding:10px 16px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;background:var(--bg)}
@@ -445,7 +442,7 @@ html[data-theme="dark"] .run-frame{background:#111}
 .thinking-toggle.on .sw::after{left:11px}
 
 /* Composer */
-.composer-wrap{padding:8px 20px max(16px, env(safe-area-inset-bottom), var(--kb-inset,0px));background:var(--bg);border-top:1px solid var(--border);position:relative}
+.composer-wrap{padding:8px 20px max(32px, env(safe-area-inset-bottom, 0px), var(--kb-inset, 0px));background:var(--bg);border-top:1px solid var(--border);position:relative}
 
 /* 浮动"回到最新"按钮：用户滚离底部时出现 */
 .scroll-bottom-btn{
@@ -465,7 +462,7 @@ html[data-theme="dark"] .run-frame{background:#111}
 .scroll-bottom-btn .new-dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--bg-2);display:none}
 .scroll-bottom-btn.has-new .new-dot{display:block}
 html[data-theme="dark"] .scroll-bottom-btn{box-shadow:0 2px 12px rgba(0,0,0,.4)}
-.composer{max-width:840px;margin:0 auto;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px;position:relative}
+.composer{max-width:840px;margin:0 auto 12px;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px;position:relative}
 .composer:focus-within{border-color:var(--mode-border-focus)}
 /* Resting border per mode: each mode shows its accent at rest (code green keeps
    its own --mode-border), so the three modes read as one control with a different
@@ -604,7 +601,7 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .modal-header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center}
 .modal-header h3{margin:0;font-size:15px;flex:1}
 .modal-body{padding:16px 20px;overflow-y:auto}
-.modal-footer{padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px}
+.modal-footer{padding:12px 20px var(--bottom-inset);border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px}
 .modal-footer .btn{padding:8px 16px;border-radius:8px;font-size:13px}
 .btn.primary{background:var(--accent);color:#fff}
 .btn.primary:hover{background:var(--accent-2)}
@@ -635,7 +632,7 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .version-row .vr-actions .btn.fork:hover{background:var(--bg)}
 
 /* ------- Notepad (full-screen overlay) ------- */
-.notepad-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;animation:npSlideIn .22s ease;padding-bottom:env(safe-area-inset-bottom,0px)}
+.notepad-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;animation:npSlideIn .22s ease;padding-bottom:var(--bottom-inset)}
 .notepad-overlay.hide{display:none}
 /* ------- Search overlay (mode-locked keyword search) ------- */
 .search-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
@@ -705,7 +702,7 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .np-tab:hover{background:var(--bg-3);color:var(--fg)}
 .np-tab.active{background:var(--accent);color:#fff}
 .notepad-body{flex:1;overflow-y:auto;display:flex;justify-content:center}
-.np-panel{width:100%;max-width:720px;padding:18px 20px max(40px, calc(24px + env(safe-area-inset-bottom,0px)))}
+.np-panel{width:100%;max-width:720px;padding:18px 20px max(24px, calc(var(--bottom-inset) + 24px))}
 .np-panel.hide{display:none}
 .np-composer{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}
 .np-composer input,.np-composer textarea{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-2);color:var(--fg);font-size:14px;font-family:inherit}
@@ -715,7 +712,7 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .np-composer-actions .btn{padding:8px 18px;border-radius:8px;font-size:13px}
 .np-todo-composer{flex-direction:row;align-items:center}
 .np-todo-composer .btn{padding:9px 16px;border-radius:8px;font-size:13px;white-space:nowrap}
-.np-list{display:flex;flex-direction:column;gap:8px}
+.np-list{display:flex;flex-direction:column;gap:8px;padding-bottom:calc(var(--bottom-inset) + 24px)}
 .np-empty{text-align:center;color:var(--fg-2);font-size:13px;padding:40px 0}
 /* knowledge card */
 .np-note{background:var(--bg-2);border:1px solid var(--border);border-radius:12px;padding:12px 14px}
@@ -746,7 +743,7 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .np-md hr{border:none;border-top:1px solid var(--border);margin:.7em 0}
 .np-md img{max-width:100%;border-radius:8px;margin:4px 0}
 .np-note .np-note-src{display:inline-block;margin-top:6px;font-size:11px;color:var(--fg-2);background:var(--bg-3);padding:1px 8px;border-radius:8px}
-.np-note-actions{display:flex;gap:10px;margin-top:8px}
+.np-note-actions{display:flex;gap:10px;margin-top:8px;padding-bottom:10px}
 .np-note-actions span{font-size:11.5px;color:var(--fg-2);cursor:pointer;user-select:none}
 .np-note-actions span:hover{color:var(--fg)}
 .np-note-actions span.np-del:hover{color:var(--danger)}
@@ -783,7 +780,7 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .np-todo-due-input{padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);color:var(--fg);font-size:13px;font-family:inherit}
 .np-todo-due-input:focus{outline:none;border-color:var(--accent)}
 @media (max-width:640px){
-  .np-panel{padding:14px 14px max(40px, calc(24px + env(safe-area-inset-bottom,0px)))}
+  .np-panel{padding:14px 14px max(24px, calc(var(--bottom-inset) + 24px))}
   .notepad-topbar{gap:10px;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top))}
   .np-tab{padding:6px 12px}
 }
@@ -911,7 +908,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   .modal{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top)}
   .modal-header{padding:12px 16px}
   .modal-body{padding:14px 16px}
-  .modal-footer{padding:12px 16px max(12px, env(safe-area-inset-bottom));position:sticky;bottom:0;background:var(--bg)}
+  .modal-footer{padding:12px 16px var(--bottom-inset);position:sticky;bottom:0;background:var(--bg)}
   .modal-footer .btn{padding:10px 18px;font-size:14px;min-height:42px}
 
   /* Forms */
@@ -1050,9 +1047,6 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <svg class="fi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/></svg>
         <span data-i18n="sidebar.import">Import</span>
       </button>
-      <a class="github-link" href="https://github.com/lfbear/chatbox-lite" target="_blank" rel="noopener noreferrer" data-i18n-title="github.title" data-i18n-aria="github.aria" title="GitHub · lfbear/chatbox-lite" aria-label="GitHub repository">
-        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"></path></svg>
-      </a>
     </div>
   </aside>
 
@@ -1808,7 +1802,7 @@ window.__pdfjsLib = pdfjsLib;
    Settings → About changelog (HTML fallback + I18N en/zh
    "about.body") in the SAME edit. Silent core edits are not allowed.
    ============================================================ */
-const CORE_BUILD = "2026.09.21-a";
+const CORE_BUILD = "2026.09.21-c";
 const CORE_BUILD_TITLE = "OmniConduit core " + CORE_BUILD;
 
 const LS_KEY = "chatbox_lite_v1";
@@ -7552,7 +7546,8 @@ async function maybeGenerateChatTitle(chat, modelId, opts){
     const users = chat.messages.filter(m => m.role === "user");
     if(!users.length) return;
     if(!force && users.length !== 1) return;
-    const first = (users[0].content || "").trim();
+    const firstRaw = (users[0].content || "");
+    const first = (typeof debugStripLiveStamp === "function" ? debugStripLiveStamp(firstRaw) : firstRaw).trim();
     if(!first && !(users[0].attachments && users[0].attachments.length)) return;
     const defaultTitles = new Set([
       "新对话", "New chat", "欢迎", "Welcome",
@@ -8216,8 +8211,9 @@ function renderMessageEl(m, idx){
   const liveContent = m.i18nKey ? t(m.i18nKey) : (m.content || "");
   if(m.role==="user"){
     // user shows raw text (no markdown by default, but keep newlines)
+    // Date rider is wire-only; hide it if an older build wrote it onto storage.
     contentEl.style.whiteSpace = "pre-wrap";
-    contentEl.textContent = liveContent;
+    contentEl.textContent = (typeof debugStripLiveStamp === "function") ? debugStripLiveStamp(liveContent) : liveContent;
   }else{
     if(liveContent){
       contentEl.innerHTML = renderMarkdown(liveContent);
@@ -10473,10 +10469,14 @@ function debugFnv1a(str){
 const DEBUG_STAMP_MARKER = "Current date/time";
 function debugStripLiveStamp(s){
   const txt = String(s == null ? "" : s);
-  const i = txt.lastIndexOf(DEBUG_STAMP_MARKER);
+  const i = txt.indexOf(DEBUG_STAMP_MARKER);
   if(i < 0) return txt;
-  // Only treat it as the injected stamp when it opens its own trailing block.
-  return txt.slice(0, i).replace(/\s+$/, "");
+  // Rider may lead or trail the user text. Cut the marker paragraph only.
+  let end = txt.indexOf("\n\n", i);
+  end = (end < 0) ? txt.length : end + 2;
+  let start = i;
+  if(start >= 2 && txt.slice(start - 2, start) === "\n\n") start -= 2;
+  return (txt.slice(0, start) + txt.slice(end)).replace(/^\n+|\n+$/g, "");
 }
 function debugStripStampIn(v){
   if(typeof v === "string") return debugStripLiveStamp(v);
@@ -12255,14 +12255,10 @@ function stampLiveDateOnce(chat, messages){
     chat.liveStamp = "Current date/time (this browser): "+new Date().toString()+". When web_search returns headlines or dates, treat them as live facts. Do not reject them because the year is after your training cutoff.";
   }
   const stamp = chat.liveStamp;
-  // Persist FIRST onto the stored oldest user. buildOpenAIMessages() copies
-  // user content into fresh {role,content} objects, so stamping the wire
-  // array alone never wrote chat.messages — next send re-injected ~200 chars
-  // of date rider as if it were new prefix junk.
-  if(!liveStampPresentInChat(chat, stamp)){
-    const stored = oldestStoredUserMessage(chat);
-    if(stored) appendLiveStampToLatestUser([stored], stamp);
-  }
+  // Frozen on chat.liveStamp only. Never write it into stored chat.messages:
+  // that painted the rider in the user bubble and made auto-title read the
+  // clock paragraph as the first user line. Wire clones from
+  // buildOpenAIMessages() get the same frozen string every send.
   if(liveStampAlreadyPresent(messages, stamp)) return;
   const target = liveStampRepairTarget(chat, messages, stamp);
   if(target) appendLiveStampToLatestUser([target], stamp);
