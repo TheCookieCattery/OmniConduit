@@ -660,6 +660,43 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .search-hit mark{background:color-mix(in srgb,var(--accent) 28%,transparent);color:inherit;padding:0 2px;border-radius:3px}
 .search-empty{color:var(--fg-2);font-size:13px;padding:20px 8px;text-align:center}
 
+/* ------- Help overlay (sidebar "?") -------
+   Full-screen overlay, same family and conventions as .search-overlay /
+   .notepad-overlay (fixed inset:0, z-index:150, own Back button, scroll
+   contained inside). Two panes: left index, right content. */
+.help-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;animation:npSlideIn .22s ease;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+.help-overlay.hide{display:none}
+.help-topbar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);flex-shrink:0}
+.help-title{font-size:14px;font-weight:600}
+.help-body{flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden}
+/* Left index: narrow vertical list. ~12ch keeps "Overview"/"Settings" from
+   wrapping while staying a thin rail rather than a second nav bar. */
+.help-index{flex:0 0 auto;width:12ch;max-width:12ch;display:flex;flex-direction:column;gap:4px;overflow-y:auto;overflow-x:hidden;padding:10px 8px;border-right:1px solid var(--border);scrollbar-width:none}
+.help-index::-webkit-scrollbar{display:none}
+.help-idx-item{flex:0 0 auto;display:block;width:100%;text-align:left;padding:8px 9px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--fg-2);font-size:12.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.help-idx-item:hover{background:var(--bg-2);color:var(--fg)}
+.help-idx-item.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.help-content{flex:1 1 auto;min-width:0;overflow-y:auto;padding:14px 16px 28px}
+.help-panel.hide{display:none}
+/* In-pane Controls / Tips switch. Same underline idiom as the Settings .tabs,
+   scaled down so it reads as a sub-level, not a second left index. */
+.help-subtabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:2px 0 12px}
+.help-subtab{padding:6px 12px;font-size:12.5px;color:var(--fg-2);border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.help-subtab:hover{color:var(--fg)}
+.help-subtab.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+.help-subpane.hide{display:none}
+/* One control per line: the icon/name leads, the clause follows. */
+.help-subpane ul{margin:0;padding-left:18px}
+.help-subpane li{font-size:13px;line-height:1.6;color:var(--fg-2);margin-bottom:7px}
+.help-panel h4{margin:0 0 8px;font-size:15px;color:var(--fg)}
+.help-panel h5{margin:16px 0 6px;font-size:12px;color:var(--fg-2);text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+.help-panel p{margin:0 0 10px;font-size:13px;line-height:1.6;color:var(--fg-2)}
+.help-panel ul{margin:0 0 10px;padding-left:18px}
+.help-panel li{font-size:13px;line-height:1.6;color:var(--fg-2);margin-bottom:5px}
+.help-panel b{color:var(--fg)}
+.help-panel code{font-size:12px;background:var(--bg-2);border:1px solid var(--border);border-radius:4px;padding:1px 4px}
+.help-key{display:inline-block;font-size:11.5px;background:var(--bg-2);border:1px solid var(--border);border-radius:5px;padding:1px 5px;color:var(--fg);font-weight:600}
+
 /* ------- Chat Debug Mode (general mode only) -------
    Full-screen overlay, same conventions as .search-overlay. Scroll is contained
    inside #chatDebugBody so the page behind never scrolls. */
@@ -934,6 +971,11 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 @media (max-width:380px){
   .thinking-toggle{padding:4px 6px}
   .new-chat{font-size:14px}
+  /* Last resort only: at this width a 12ch left rail would crush the content
+     column, so the help index stacks above it instead. */
+  .help-body{flex-direction:column}
+  .help-index{flex-direction:row;width:auto;max-width:none;overflow-x:auto;overflow-y:hidden;border-right:none;border-bottom:1px solid var(--border)}
+  .help-idx-item{width:auto;flex:0 0 auto;text-align:center}
 }
 
 /* Desktop / iPad landscape: keep persistent sidebar */
@@ -1025,7 +1067,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <span class="logo">🧿 OmniConduit</span>
       <button class="icon-btn" id="searchBtn" data-i18n-title="search.chats.title" title="Search chats">🔍</button>
       <button class="icon-btn lang-btn" id="favsBtn" data-i18n-title="sidebar.favsOnly.title" title="Show starred chats only">☆</button>
-      <button class="icon-btn" id="themeBtn" data-i18n-title="theme.toggle.title" title="Toggle theme">🌓</button>
+      <button class="icon-btn" id="helpBtn" data-i18n-title="help.open.title" title="Help">?</button>
     </div>
     <button class="new-chat" id="newChatBtn" data-i18n="sidebar.newChat">＋ New chat</button>
     <button class="new-chat scenario" id="newScenarioBtn" data-i18n="sidebar.newScenario" style="display:none" hidden>🎬 New scenario</button>
@@ -1349,6 +1391,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         </div>
         <div class="form-row"><label data-i18n="general.historyN.label">History messages kept (context length)</label><input id="cfg_history_n" type="number" min="2" step="1" value="100" inputmode="numeric" /></div>
         <div class="form-row"><label data-i18n="general.lang.label">Interface language</label><select id="cfg_lang"><option value="en">English</option><option value="zh">中文</option></select></div>
+        <div class="form-row"><label data-i18n="general.theme.label">Theme</label>
+          <select id="cfg_theme">
+            <option value="dark" data-i18n="general.theme.dark">Dark</option>
+            <option value="light" data-i18n="general.theme.light">Light</option>
+          </select>
+          <span class="hint" data-i18n="general.theme.hint">Applies to the whole app. Message text colours are adjusted automatically for contrast.</span>
+        </div>
         <div class="form-row"><label data-i18n="general.ctxBudget.label">Context token budget (rough estimate)</label><input id="cfg_ctx_budget" type="number" min="0" step="256" inputmode="numeric" data-i18n-placeholder="general.ctxBudget.placeholder" placeholder="Leave empty to disable" /><span class="hint" data-i18n="general.ctxBudget.hint">Second-stage trimming on top of the message count above: the oldest messages are dropped until the estimated prompt fits. Estimation is rough (CJK about 1 char/token, other text about 4 chars/token). Set it somewhat below your model real context window.</span></div>
         <div class="form-row oc-power-user"><label data-i18n="general.thinkMode.label">Thinking mode (what is requested)</label>
           <select id="cfg_think_mode">
@@ -1764,6 +1813,21 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   </div>
 </div>
 
+<!-- Help — full-screen overlay, left index + right content -->
+<div class="help-overlay hide" id="helpOverlay">
+  <div class="help-topbar">
+    <button type="button" class="notepad-back" id="helpBack" data-i18n-title="help.back.title" title="Back">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+      <span data-i18n="help.back">Back</span>
+    </button>
+    <span class="help-title" data-i18n="help.title">❓ Help</span>
+  </div>
+  <div class="help-body">
+    <div class="help-index" id="helpIndex" role="tablist"></div>
+    <div class="help-content" id="helpContent"></div>
+  </div>
+</div>
+
 <div class="chat-debug-overlay hide" id="chatDebugOverlay">
   <div class="chat-debug-top">
     <span class="chat-debug-title" data-i18n="chatdebug.title">Chat Debug Mode</span>
@@ -1997,6 +2061,50 @@ const I18N = {
     "notepad.todo.due.edit.title":"Click to change or clear the due time",
     "notepad.src.fromChat":"From chat · {0}",
     "notepad.saved":"✓ Saved",
+    "general.theme.label":"Theme",
+    "general.theme.dark":"Dark",
+    "general.theme.light":"Light",
+    "general.theme.hint":"Applies to the whole app. Message text colours are adjusted automatically for contrast.",
+    "help.open.title":"Help",
+    "help.title":"❓ Help",
+    "help.back":"Back",
+    "help.back.title":"Back",
+    "help.idx.overview":"Overview",
+    "help.idx.sidebar":"Sidebar",
+    "help.idx.chat":"Chat",
+    "help.idx.plan":"Plan",
+    "help.idx.code":"Code",
+    "help.idx.settings":"Settings",
+    "help.overview.title":"Overview",
+    "help.sidebar.title":"Sidebar",
+    "help.chat.title":"Chat mode",
+    "help.plan.title":"Plan mode",
+    "help.code.title":"Code mode",
+    "help.settings.title":"Settings",
+    "help.tips.h":"Tips",
+    "help.tab.controls":"Controls",
+    "help.tab.tips":"Tips",
+    "help.tab.composer":"Composer",
+    "help.tab.sidebar":"Sidebar",
+
+    "help.overview.lead":"OmniConduit has three modes: Chat, Plan, Code.\nThe tabs at the top switch mode. Each mode has its own chat, model, and settings.\n\nChat and Plan talk in the transcript.\nCode builds one index.html micro-app you can run in the shell.\n\nTheme, language, models, and prompts are in Settings → General.\nThis ? page is Help. Back closes it.\n\nKeys and chats stay on this device (localStorage).\nNothing is sent except to the API you configured.\nExport / Import is in the sidebar footer.",
+
+    "help.chat.lead":"Use Chat for normal talk. This mode has its own conversation and model.",
+    "help.chat.composer":"Chat / Plan / Code — switch mode; Chat is highlighted here.\nModel dropdown — which model answers.\nShort / Normal / Detailed — how long replies should be.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n🔍 web search — turn web search on or off.\n🗑 trash — delete the last turn.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
+    "help.chat.tips":"Tap a chat image to view it full-screen; long-press to save it.\nLong-press empty Send for 2 seconds to open Chat Debug.\nEach mode remembers its own model and reply length.",
+
+    "help.sidebar.lead":"Each mode has its own sidebar contents — its own chat list, its own sessions. The buttons around that list are shared by every mode.",
+    "help.sidebar.body":"☰ — opens the sidebar on a phone.\n🔍 — search chats in the current mode.\n☆ — show starred chats only.\n? — this Help page.\n＋ New chat — start a fresh conversation in the current mode.\nChat list — the sessions for the mode you are in.\nSwipe a chat right — rename or delete it.\nStar a chat — keep it safe from cleanup.\n📝 Notepad — notes and to-dos.\n⚙ Settings — all configuration.\n⬇ Export — save a backup of your chats.\n⬆ Import — restore a backup.",
+
+    "help.plan.lead":"Plan settles what to build. It asks questions and writes the spec — it does not write app source.",
+    "help.plan.composer":"Chat / Plan / Code — switch mode; Plan is highlighted here.\nModel dropdown — the model that plans.\nShort / Normal / Detailed — how long replies should be.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n🔍 web search — turn web search on or off.\n🗑 trash — delete the last turn.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.\nLong-press empty Send — finalize the spec for Code (see Tips).",
+    "help.plan.tips":"Long-press empty Send to finalize specs for Code.\nThe summary uses the Code model, not the Plan model.\nIt is copied into a new Code session for you to edit before sending.\nWait for \"Planning complete, ready for handoff\" before handing off.\nPlan writes goals, steps and open questions — not HTML.\nAnswer its questions briefly; vague specs make vague apps.",
+
+    "help.code.lead":"Code builds one index.html micro-app and runs it in the shell. The source lives on the project desk, separate from the transcript.",
+    "help.code.composer":"Chat / Plan / Code — switch mode; Code is highlighted here.\nModel dropdown — the model that writes code.\nLight / Heavy — output budget (16k or 64k tokens), not tone.\n💡 or ⚙ — the code harness switch, NOT web search.\n💡 Auto: lit means the harness is on; tapping switches to Manual.\n⚙ Manual: tapping turns the harness on or off.\n🕘 version history and rollback for the desk file.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
+    "help.code.tips":"The 🗑 delete-last-turn button is hidden in Code — use 🕘 versions instead.\nThe first build is a full document; later turns edit the desk file.\nA message containing \"Would you kindly\" forces a full rebuild.\nAsk for one change at a time; small edits are safer than rewrites.\nSaved apps live on the device, not in the chat list.\nUse ← Code to leave a running app and return here.",
+
+    "help.settings.body":"Tap ⚙ Settings in the sidebar footer.\nProviders is the tab you need first — base URL, API key, model list.\nGeneral holds theme, language, models and prompts.\nData finds and deletes old chats, and shows storage use.\nCosts holds rate cards; About holds the version.\nSave applies your changes; Cancel discards them.\nExport and Import are not here — they live in the sidebar; see Sidebar.",
     "notepad.msg.save":"Save to notepad",
     "notepad.msg.save.title":"Save this message as a note in the notepad",
     "notepad.md.bold":"Bold (**text**)",
@@ -2537,6 +2645,49 @@ const I18N = {
     "notepad.todo.due.edit.title":"点击可修改或清除预计完成时间",
     "notepad.src.fromChat":"来自对话 · {0}",
     "notepad.saved":"✓ 已存",
+    "general.theme.label":"主题",
+    "general.theme.dark":"深色",
+    "general.theme.light":"浅色",
+    "general.theme.hint":"作用于整个应用。消息文字颜色会自动调整以保证对比度。",
+    "help.open.title":"帮助",
+    "help.title":"❓ 帮助",
+    "help.back":"返回",
+    "help.back.title":"返回",
+    "help.idx.overview":"总览",
+    "help.idx.sidebar":"侧栏",
+    "help.idx.chat":"对话",
+    "help.idx.plan":"规划",
+    "help.idx.code":"代码",
+    "help.idx.settings":"设置",
+    "help.overview.title":"总览",
+    "help.sidebar.title":"侧栏",
+    "help.chat.title":"对话模式",
+    "help.plan.title":"规划模式",
+    "help.code.title":"代码模式",
+    "help.settings.title":"设置",
+    "help.tips.h":"小技巧",
+    "help.tab.controls":"控件",
+    "help.tab.tips":"小技巧",
+    "help.tab.composer":"输入区",
+    "help.tab.sidebar":"侧栏",
+    "help.overview.lead":"OmniConduit 有三个模式：对话、规划、代码。\n顶部的标签页用来切换模式。每个模式有自己的对话、模型和设置。\n\n对话和规划在聊天记录里交流。\n代码模式会做出一个可在外壳中运行的 index.html 小应用。\n\n主题、语言、模型和提示词都在 设置 → 通用 里。\n这个 ? 页面就是帮助。按返回即可关闭。\n\n密钥和聊天记录都留在这台设备上（localStorage）。\n除了你自己配置的 API，不会发送到任何地方。\n导出 / 导入 在侧栏底部。",
+
+    "help.chat.lead":"日常聊天用对话模式。这个模式有自己的对话和模型。",
+    "help.chat.composer":"对话 / 规划 / 代码 —— 切换模式；这里高亮的是对话。\n模型下拉 —— 由哪个模型回答。\n短 / 普通 / 详细 —— 回复要多长。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n🔍 联网搜索 —— 打开或关闭联网搜索。\n🗑 垃圾桶 —— 删除最后一轮。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
+    "help.chat.tips":"点聊天里的图片可以全屏查看；长按则是保存。\n在对话模式长按空的发送键 2 秒，打开对话调试。\n每个模式各自记住自己的模型和回复长度。",
+
+    "help.sidebar.lead":"每个模式有各自的侧栏内容 —— 各自的对话列表、各自的会话。列表周围的按钮是所有模式共用的。",
+    "help.sidebar.body":"☰ —— 手机上打开侧栏。\n🔍 —— 在当前模式里搜索对话。\n☆ —— 只看已加星的对话。\n? —— 本帮助页。\n＋ 新建对话 —— 在当前模式里开始一段新对话。\n对话列表 —— 当前模式下的所有会话。\n对话向右滑 —— 重命名或删除。\n给对话加星 —— 清理时不会被删掉。\n📝 记事本 —— 笔记和待办。\n⚙ 设置 —— 所有配置。\n⬇ 导出 —— 备份你的对话。\n⬆ 导入 —— 恢复备份。",
+
+    "help.plan.lead":"规划模式负责定清楚要做什么。它提问并写出规格 —— 不写应用源码。",
+    "help.plan.composer":"对话 / 规划 / 代码 —— 切换模式；这里高亮的是规划。\n模型下拉 —— 负责规划的模型。\n短 / 普通 / 详细 —— 回复要多长。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n🔍 联网搜索 —— 打开或关闭联网搜索。\n🗑 垃圾桶 —— 删除最后一轮。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。\n长按空的发送键 —— 为代码模式定稿规格（见小技巧）。",
+    "help.plan.tips":"长按空的发送键，为代码模式定稿规格。\n这份总结用的是代码模式的模型，不是规划模式的。\n它会复制进一个新的代码会话，你可以先改再发。\n等到出现 “Planning complete, ready for handoff” 再交接。\n规划写的是目标、步骤和待确认的问题 —— 不是 HTML。\n它的提问尽量简短回答；规格含糊，做出来的东西也含糊。",
+
+    "help.code.lead":"代码模式会做出一个 index.html 小应用，并在外壳里运行它。源码放在项目台面上，和聊天记录分开。",
+    "help.code.composer":"对话 / 规划 / 代码 —— 切换模式；这里高亮的是代码。\n模型下拉 —— 负责写代码的模型。\n轻 / 重 —— 输出预算（16k 或 64k token），不是语气。\n💡 或 ⚙ —— 代码线束开关，不是联网搜索。\n💡 自动：亮起表示线束已开；点一下切到手动。\n⚙ 手动：点一下开或关线束。\n🕘 台面文件的版本历史与回滚。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
+    "help.code.tips":"代码模式里 🗑 删除最后一轮是隐藏的 —— 请改用 🕘 版本。\n第一次构建输出完整文档；之后的轮次是改台面文件。\n消息里含 “Would you kindly” 会强制整体重建。\n一次只改一件事；小改动比整篇重写安全。\n保存的应用在设备上，不在对话列表里。\n点 ← 代码 可从运行中的应用返回这里。",
+
+    "help.settings.body":"点侧栏底部的 ⚙ 设置。\n第一个要配的是模型供应商 —— Base URL、API Key、模型列表。\n通用里放主题、语言、模型和提示词。\n数据用来查找和删除旧对话，并显示占用空间。\n费用里是费率卡；说明里是版本信息。\n保存才会生效；取消会丢弃改动。\n导出和导入不在这里 —— 它们在侧栏，见「侧栏」页。",
     "notepad.msg.save":"存入记事本",
     "notepad.msg.save.title":"把这条消息存为记事本中的一条笔记",
     "notepad.md.bold":"加粗（**文字**）",
@@ -5048,6 +5199,14 @@ window.onImageLightboxBack = function(){
 window.onCostCardBack = function(){
   if(typeof isCostCardOpen === "function" && isCostCardOpen()){
     costCardClose();
+    return true;
+  }
+  return false;
+};
+/* Help overlay: full-screen, so back closes it before anything beneath. */
+window.onHelpBack = function(){
+  if(typeof isHelpOpen === "function" && isHelpOpen()){
+    closeHelp();
     return true;
   }
   return false;
@@ -13597,6 +13756,7 @@ function openSettings(){
   { const _dc = document.getElementById("cfg_dataCutoff"); if(_dc) _dc.value = state.general.dataCutoffDays || 90; }
   if(typeof refreshLsMeter === "function") refreshLsMeter();
   { const _l = document.getElementById("cfg_lang"); if(_l) _l.value = curLang(); }
+  { const _th = document.getElementById("cfg_theme"); if(_th) _th.value = state.theme === "light" ? "light" : "dark"; }
   document.getElementById("cfg_ctx_budget").value = state.general.contextTokenBudget ?? "";
   document.getElementById("cfg_think_mode").value = thinkMode();
   document.getElementById("cfg_reasoning_effort").value = state.general.reasoningEffort || "";
@@ -13798,6 +13958,7 @@ function showHostNotAllowedDialog(unknown){
 
 function saveSettings(){
   const c = state.config;
+  let _themeChanged = false;
   if(!c.kimi) c.kimi = { base:"https://api.moonshot.cn/v1", key:"", models:"" };
   for(const p of ["openai","kimi","claude","gemini","ollama"]){
     c[p].base = document.getElementById(`cfg_${p}_base`).value.trim();
@@ -13823,6 +13984,13 @@ function saveSettings(){
   // Language moved here from the sidebar button; setLang persists + re-applies i18n.
   const _langSel = document.getElementById("cfg_lang");
   if(_langSel && _langSel.value && _langSel.value !== curLang()) setLang(_langSel.value);
+  // Theme: reuse the single state.theme store + applyTheme(); no second source.
+  // Re-apply only on an actual change so a normal Save does not repaint diagrams.
+  const _themeSel = document.getElementById("cfg_theme");
+  if(_themeSel && _themeSel.value && _themeSel.value !== state.theme){
+    state.theme = _themeSel.value === "light" ? "light" : "dark";
+    _themeChanged = true;
+  }
   // 采样类字段保持字符串："" 表示不发送，显式 0 也要能存下来
   const cfgStr = id => document.getElementById(id).value.trim();
   state.general.contextTokenBudget = cfgStr("cfg_ctx_budget");
@@ -13917,7 +14085,9 @@ function saveSettings(){
     dspOff: readTrio("cfg_cost_dsp_off", DEFAULT_COSTS.dspOff),
     dspPk: readTrio("cfg_cost_dsp_pk", DEFAULT_COSTS.dspPk)
   };
-  saveState(); populateModelSelect(); updateThinkingToggle(); updateSearchToggle(); updateEffortSelect(); renderMessages(); closeSettings();
+  saveState(); populateModelSelect(); updateThinkingToggle(); updateSearchToggle(); updateEffortSelect(); renderMessages();
+  if(_themeChanged){ applyTheme(); reRenderAllMermaid(); }
+  closeSettings();
   checkSavedProviderHostsAllowed();
   /* Provider key / base / model-list edits change which rows exist and which cards
      are current, so sweep once after a save. costQueueRefresh() is a no-op when
@@ -16062,6 +16232,129 @@ function setNotepadTab(tab){
   document.querySelectorAll(".np-panel").forEach(p=>p.classList.toggle("hide", p.dataset.nppanel!==tab));
 }
 
+/* ------------------------- Help overlay ------------------------- */
+function openHelp(){
+  closeMobileSidebar();
+  closeAllOverlays("helpOverlay");
+  document.getElementById("helpOverlay").classList.remove("hide");
+  renderHelp();
+  setHelpSection(helpSection);
+}
+function closeHelp(){
+  const el = document.getElementById("helpOverlay");
+  if(el) el.classList.add("hide");
+}
+function isHelpOpen(){
+  const el = document.getElementById("helpOverlay");
+  return el && !el.classList.contains("hide");
+}
+/* Chunk 2: index + panes. Copy (chunk 3) is generated from the same HELP_SECTIONS
+   list, so the index and the right pane can never drift apart. */
+const HELP_SECTIONS = [
+  { id:"overview", fallback:"Overview" },
+  { id:"sidebar",  fallback:"Sidebar" },
+  { id:"chat",     fallback:"Chat" },
+  { id:"plan",     fallback:"Plan" },
+  { id:"code",     fallback:"Code" },
+  { id:"settings", fallback:"Settings" }
+];
+let helpSection = "overview";
+/* In-pane tabs for the three mode pages. Each documents only that mode's
+   top-bar tabs, composer and mode-only buttons — sidebar controls live on the
+   Sidebar page instead. Overview / Sidebar / Settings are single-pane prose. */
+const HELP_TABS = {
+  chat: ["composer", "tips"],
+  plan: ["composer", "tips"],
+  code: ["composer", "tips"]
+};
+
+function renderHelp(){
+  const idx = document.getElementById("helpIndex");
+  const body = document.getElementById("helpContent");
+  if(!idx || !body) return;
+  // t() returns the KEY when a string is missing, so compare before falling back.
+  const tx = (key, fb)=>{ const v = t(key); return (!v || v === key) ? fb : v; };
+  idx.innerHTML = HELP_SECTIONS.map(s =>
+    `<button type="button" class="help-idx-item" data-helpid="${s.id}" data-i18n="help.idx.${s.id}">${tx("help.idx." + s.id, s.fallback)}</button>`
+  ).join("");
+  body.innerHTML = HELP_SECTIONS.map(s =>
+    `<div class="help-panel${s.id === helpSection ? "" : " hide"}" data-helppanel="${s.id}">` +
+      buildHelpPanel(s.id, s.fallback, tx) +
+    `</div>`
+  ).join("");
+  idx.querySelectorAll(".help-idx-item").forEach(b=>{
+    b.onclick = ()=>setHelpSection(b.dataset.helpid);
+  });
+  body.querySelectorAll(".help-subtab").forEach(b=>{
+    b.onclick = ()=>{
+      const panel = b.closest(".help-panel");
+      if(panel) setHelpSubTab(panel, b.dataset.helptab);
+    };
+  });
+}
+
+/* Swap Controls / Tips inside one mode panel. Scoped to that panel so the
+   other pages keep their own sub-tab position. */
+function setHelpSubTab(panel, tab){
+  panel.querySelectorAll(".help-subtab").forEach(b=>b.classList.toggle("active", b.dataset.helptab === tab));
+  panel.querySelectorAll(".help-subpane").forEach(p=>p.classList.toggle("hide", p.dataset.helppane !== tab));
+}
+
+/* Chunk 3 copy. Each section = optional lead paragraph, one or more blocks
+   (heading + bullet list), and an optional tip list. Rendered through t() so
+   every string is translatable; text is escaped so a stray < cannot inject. */
+function buildHelpPanel(id, fallbackTitle, tx){
+  const esc = (s)=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const lines = (key) => {
+    const raw = tx(key, "");
+    if(!raw) return [];
+    return String(raw).split("\n").filter(x=>x.length);
+  };
+  const out = [`<h4 data-i18n="help.${id}.title">${esc(tx("help." + id + ".title", fallbackTitle))}</h4>`];
+
+  const lead = lines(`help.${id}.lead`);
+  if(lead.length){
+    /* A blank line in the source starts a new paragraph block; single newlines
+       inside a block become <br> so the stanza keeps its shape without one
+       <p> margin per line. */
+    const groups = String(tx(`help.${id}.lead`, ""))
+      .split(/\n[ \t]*\n/)
+      .map(g => g.split("\n").filter(x=>x.length))
+      .filter(g => g.length);
+    out.push(groups.map(g =>
+      `<p data-i18n="help.${id}.lead">${g.map(esc).join("<br>")}</p>`
+    ).join(""));
+  }
+
+  /* Three mode pages carry two in-pane tabs: Controls (default) and Tips.
+     Overview and Settings are single-pane prose. */
+  const tabs = HELP_TABS[id];
+  if(!tabs){
+    const body = lines(`help.${id}.body`);
+    if(body.length) out.push(body.map(p=>`<p data-i18n="help.${id}.body">${esc(p)}</p>`).join(""));
+    return out.join("");
+  }
+  out.push(`<div class="help-subtabs" role="tablist">` +
+    tabs.map((tb,n)=>`<button type="button" class="help-subtab${n===0?" active":""}" data-helptab="${tb}" data-i18n="help.tab.${tb}">${esc(tx("help.tab."+tb, tb))}</button>`).join("") +
+  `</div>`);
+  out.push(tabs.map((tb,n)=>{
+    const key = `help.${id}.${tb}`;
+    const items = lines(key);
+    return `<div class="help-subpane${n===0?"":" hide"}" data-helppane="${tb}">` +
+      (items.length ? `<ul data-i18n="${key}">` + items.map(li=>`<li>${esc(li)}</li>`).join("") + `</ul>` : "") +
+    `</div>`;
+  }).join(""));
+  return out.join("");
+}
+
+function setHelpSection(id){
+  helpSection = id || "overview";
+  const idx = document.getElementById("helpIndex");
+  const body = document.getElementById("helpContent");
+  if(idx) idx.querySelectorAll(".help-idx-item").forEach(b=>b.classList.toggle("active", b.dataset.helpid === helpSection));
+  if(body) body.querySelectorAll(".help-panel").forEach(p=>p.classList.toggle("hide", p.dataset.helppanel !== helpSection));
+}
+
 /* --- Knowledge notes --- */
 function addNote({title, body, src}){
   body = (body||"").trim();
@@ -16772,6 +17065,7 @@ function closeAllOverlays(except){
   };
   hide("notepadOverlay");
   hide("searchOverlay");
+  hide("helpOverlay");
   hide("settingsModal");
   hide("versionsModal");
   hide("scenarioModal");
@@ -16860,7 +17154,9 @@ function init(){
     const h = c && (c.memoryHistory||[])[Number(sel.value)];
     if(h) document.getElementById("sc_summary").value = h.text;
   };
-  document.getElementById("themeBtn").onclick = ()=>{ state.theme = state.theme==="dark"?"light":"dark"; saveState(); applyTheme(); reRenderAllMermaid(); };
+  /* Sidebar "?" opens Help. Theme now lives in Settings > General (see bindThemeSelect). */
+  document.getElementById("helpBtn").onclick = ()=>{ closeMobileSidebar(); openHelp(); };
+  document.getElementById("helpBack").onclick = closeHelp;
   // One hex per role; the readable colour is re-derived per theme in applyTheme().
   bindTextColorInputs();
   document.getElementById("favsBtn").onclick = ()=>{
@@ -17686,8 +17982,9 @@ async function handoffPlanToCode(){
     if(e.dataTransfer?.files?.length){ e.preventDefault(); dragCount=0; document.getElementById("dragOverlay").classList.add("hide"); await handleFiles(e.dataTransfer.files); }
   });
 
-  // Notepad: Esc to close
+  // Notepad / Help: Esc to close
   window.addEventListener("keydown",(e)=>{
+    if(e.key==="Escape" && isHelpOpen()){ closeHelp(); return; }
     if(e.key==="Escape" && isSearchOpen()){ closeSearch(); return; }
     if(e.key==="Escape" && isNotepadOpen()){
       // don't hijack Esc while inline-editing a note/todo
