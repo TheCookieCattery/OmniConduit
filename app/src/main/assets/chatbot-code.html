@@ -722,11 +722,21 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
    fixed inset:0, z-index 150, own body scroll. Blocks the shell beneath it. */
 .firstlaunch-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px;padding-top:max(24px,env(safe-area-inset-top));padding-bottom:max(24px,env(safe-area-inset-bottom));animation:reloadOvIn .18s ease}
 .firstlaunch-overlay.hide{display:none}
-.firstlaunch-card{width:min(92vw,420px);text-align:center;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:26px 22px}
+/* max-height + own scroll: the card grows to two inputs on small screens and must
+   never push the buttons off-screen. Step switch swaps .hide between children. */
+.firstlaunch-card{width:min(92vw,460px);max-height:calc(100vh - 48px);overflow-y:auto;-webkit-overflow-scrolling:touch;text-align:center;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:26px 22px}
 .firstlaunch-mark{font-size:34px;line-height:1;margin-bottom:12px}
 .firstlaunch-title{margin:0 0 8px;font-size:17px;font-weight:600;color:var(--fg)}
-.firstlaunch-text{margin:0 0 20px;font-size:13.5px;line-height:1.6;color:var(--fg-2)}
-.firstlaunch-ok{min-width:120px;padding:11px 22px;border-radius:9px;font-size:14px}
+.firstlaunch-text{margin:0 0 16px;font-size:13.5px;line-height:1.6;color:var(--fg-2)}
+/* Left-aligned because it is a numbered tap list, not prose. */
+.firstlaunch-tutorial{margin:0 0 16px;padding:12px 14px;text-align:left;background:var(--bg-3);border:1px solid var(--border);border-radius:10px;font-size:12.5px;line-height:1.85;color:var(--fg-2);word-break:break-word}
+.firstlaunch-tutorial b{color:var(--fg);font-weight:600}
+.firstlaunch-field{text-align:left;margin-bottom:16px}
+.firstlaunch-field label{display:block;margin-bottom:6px;font-size:12.5px;color:var(--fg-2)}
+.firstlaunch-field input{width:100%}
+.firstlaunch-actions{display:flex;flex-direction:column;gap:8px}
+.firstlaunch-btn{width:100%;min-width:120px;padding:11px 18px;border-radius:9px;font-size:14px}
+.firstlaunch-btn[disabled]{opacity:.5;cursor:not-allowed}
 
 /* ------- Chat Debug Mode (general mode only) -------
    Full-screen overlay, same conventions as .search-overlay. Scroll is contained
@@ -1871,13 +1881,61 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   </div>
 </div>
 
-<!-- First-launch welcome — full-screen overlay, blocks the shell beneath -->
+<!-- First-launch wizard — full-screen overlay, blocks the shell beneath.
+     Step 0 picks a path; branch A pastes keys in-overlay (never opens Settings);
+     branch B is a Settings tutorial with no key fields. Boot gate in init() is the
+     only opener. All steps live in the one card; JS swaps .hide between them. -->
 <div class="firstlaunch-overlay hide" id="firstLaunchOverlay">
   <div class="firstlaunch-card">
     <div class="firstlaunch-mark" aria-hidden="true">🧿</div>
-    <h3 class="firstlaunch-title" data-i18n="firstLaunch.title">Welcome to OmniConduit</h3>
-    <p class="firstlaunch-text" data-i18n="firstLaunch.text">This is the placeholder welcome page. Tap OK to start.</p>
-    <button type="button" class="btn primary firstlaunch-ok" id="firstLaunchOk" data-i18n="firstLaunch.ok">OK</button>
+
+    <div class="firstlaunch-step" id="flStepChoose">
+      <h3 class="firstlaunch-title" data-i18n="firstLaunch.title">Welcome to OmniConduit</h3>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.choose.text">Chat / Plan / Code on your own keys. Nothing billed through this app. Keys stay on this device.</p>
+      <div class="firstlaunch-actions">
+        <button type="button" class="btn primary firstlaunch-btn" id="flChooseRecommended" data-i18n="firstLaunch.choose.recommended">Use recommended setup → DeepSeek + Tavily</button>
+        <button type="button" class="btn ghost firstlaunch-btn" id="flChooseSettings" data-i18n="firstLaunch.choose.settings">I’ll set keys in Settings</button>
+      </div>
+    </div>
+
+    <div class="firstlaunch-step hide" id="flStepDeepseek">
+      <h3 class="firstlaunch-title" data-i18n="firstLaunch.ds.title">Step 1 · DeepSeek key</h3>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.ds.text">Chat, Plan and Code all run on this key.</p>
+      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.ds.tutorial">On your phone browser open <b>https://platform.deepseek.com</b> (not the chatbot site)<br>Sign up / log in<br>API keys → Create → copy the <b>sk-</b> key once<br>If a test chat later fails, the account likely has no balance — top up there</div>
+      <div class="form-row firstlaunch-field">
+        <label data-i18n="firstLaunch.ds.label">DeepSeek API Key</label>
+        <input id="fl_deepseek_key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="sk-..." />
+      </div>
+      <div class="firstlaunch-actions">
+        <button type="button" class="btn primary firstlaunch-btn" id="flDeepseekContinue" disabled data-i18n="firstLaunch.continue">Continue</button>
+        <button type="button" class="btn ghost firstlaunch-btn" id="flDeepseekBack" data-i18n="firstLaunch.back">Back</button>
+      </div>
+    </div>
+
+    <div class="firstlaunch-step hide" id="flStepTavily">
+      <h3 class="firstlaunch-title" data-i18n="firstLaunch.tv.title">Step 2 · Web search (optional)</h3>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.tv.text">Without this you can still chat — search and page fetch stay off.</p>
+      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.tv.tutorial">Browser: <b>https://app.tavily.com</b><br>Sign up (no card)<br>Copy the <b>tvly-</b> key<br>1,000 free credits/month; skip if you only want chat for now</div>
+      <div class="form-row firstlaunch-field">
+        <label data-i18n="firstLaunch.tv.label">Tavily API Key</label>
+        <input id="fl_tavily_key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="tvly-..." />
+      </div>
+      <div class="firstlaunch-actions">
+        <button type="button" class="btn primary firstlaunch-btn" id="flTavilyFinish" data-i18n="firstLaunch.finish">Finish</button>
+        <button type="button" class="btn ghost firstlaunch-btn" id="flTavilySkip" data-i18n="firstLaunch.tv.skip">Skip Tavily for now</button>
+        <button type="button" class="btn ghost firstlaunch-btn" id="flTavilyBack" data-i18n="firstLaunch.back">Back</button>
+      </div>
+    </div>
+
+    <div class="firstlaunch-step hide" id="flStepSettings">
+      <h3 class="firstlaunch-title" data-i18n="firstLaunch.settings.title">Add your keys in Settings</h3>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.settings.text">Nothing is set up yet. These are the exact taps:</p>
+      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.settings.tutorial">After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is not on that tab — open the <b>General</b> tab and paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b></div>
+      <div class="firstlaunch-actions">
+        <button type="button" class="btn primary firstlaunch-btn" id="flSettingsOk" data-i18n="firstLaunch.settings.ok">OK</button>
+        <button type="button" class="btn ghost firstlaunch-btn" id="flSettingsBack" data-i18n="firstLaunch.back">Back</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -2494,8 +2552,25 @@ const I18N = {
     "modal.save":"Save",
     "modal.ok":"OK",
     "firstLaunch.title":"Welcome to OmniConduit",
-    "firstLaunch.text":"This is the placeholder welcome page. Tap OK to start.",
-    "firstLaunch.ok":"OK",
+    "firstLaunch.choose.text":"Chat / Plan / Code on your own keys. Nothing billed through this app. Keys stay on this device.",
+    "firstLaunch.choose.recommended":"Use recommended setup → DeepSeek + Tavily",
+    "firstLaunch.choose.settings":"I’ll set keys in Settings",
+    "firstLaunch.back":"Back",
+    "firstLaunch.continue":"Continue",
+    "firstLaunch.finish":"Finish",
+    "firstLaunch.ds.title":"Step 1 · DeepSeek key",
+    "firstLaunch.ds.text":"Chat, Plan and Code all run on this key.",
+    "firstLaunch.ds.tutorial":"On your phone browser open <b>https://platform.deepseek.com</b> (not the chatbot site)<br>Sign up / log in<br>API keys → Create → copy the <b>sk-</b> key once<br>If a test chat later fails, the account likely has no balance — top up there",
+    "firstLaunch.ds.label":"DeepSeek API Key",
+    "firstLaunch.tv.title":"Step 2 · Web search (optional)",
+    "firstLaunch.tv.text":"Without this you can still chat — search and page fetch stay off.",
+    "firstLaunch.tv.tutorial":"Browser: <b>https://app.tavily.com</b><br>Sign up (no card)<br>Copy the <b>tvly-</b> key<br>1,000 free credits/month; skip if you only want chat for now",
+    "firstLaunch.tv.label":"Tavily API Key",
+    "firstLaunch.tv.skip":"Skip Tavily for now",
+    "firstLaunch.settings.title":"Add your keys in Settings",
+    "firstLaunch.settings.text":"Nothing is set up yet. These are the exact taps:",
+    "firstLaunch.settings.tutorial":"After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is not on that tab — open the <b>General</b> tab and paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b>",
+    "firstLaunch.settings.ok":"OK",
     "resetFirstLaunch.title":"Reset first launch?",
     "resetFirstLaunch.text":"This only shows the welcome page again on next open. Your chats, API keys, theme and settings are not touched.",
     "drag.overlay":"🗎 Drop files to add to the conversation",
@@ -3087,8 +3162,25 @@ const I18N = {
     "modal.save":"保存",
     "modal.ok":"确定",
     "firstLaunch.title":"欢迎使用 OmniConduit",
-    "firstLaunch.text":"这是占位的欢迎页。点“确定”开始。",
-    "firstLaunch.ok":"确定",
+    "firstLaunch.choose.text":"对话 / 规划 / 代码，全部使用你自己的 Key。本应用不经手任何计费，Key 只留在这台设备上。",
+    "firstLaunch.choose.recommended":"使用推荐配置 → DeepSeek + Tavily",
+    "firstLaunch.choose.settings":"我自己去设置里填 Key",
+    "firstLaunch.back":"返回",
+    "firstLaunch.continue":"继续",
+    "firstLaunch.finish":"完成",
+    "firstLaunch.ds.title":"第 1 步 · DeepSeek Key",
+    "firstLaunch.ds.text":"对话、规划、代码都靠这个 Key 运行。",
+    "firstLaunch.ds.tutorial":"用手机浏览器打开 <b>https://platform.deepseek.com</b>（不是聊天站点）<br>注册 / 登录<br>API keys → Create → 复制一次性的 <b>sk-</b> Key<br>如果之后测试对话失败，多半是账户没有余额 —— 去那里充值",
+    "firstLaunch.ds.label":"DeepSeek API Key",
+    "firstLaunch.tv.title":"第 2 步 · 联网搜索（可选）",
+    "firstLaunch.tv.text":"不填也能聊天 —— 只是搜索和网页抓取保持关闭。",
+    "firstLaunch.tv.tutorial":"浏览器打开：<b>https://app.tavily.com</b><br>注册（不需要信用卡）<br>复制 <b>tvly-</b> Key<br>每月 1000 免费额度；只想先聊天就跳过",
+    "firstLaunch.tv.label":"Tavily API Key",
+    "firstLaunch.tv.skip":"暂时跳过 Tavily",
+    "firstLaunch.settings.title":"在设置里填入 Key",
+    "firstLaunch.settings.text":"目前还没有任何配置。具体步骤如下：",
+    "firstLaunch.settings.tutorial":"点 OK 之后，点侧边栏左下角的 <b>⚙ 设置</b><br>第一个标签页是 <b>供应商</b>，第一块是 <b>🟢 DeepSeek</b>，把 Key 粘贴到 <b>API Key</b>（<b>sk-...</b>）<br>Tavily 不在这个标签页 —— 打开 <b>通用</b> 标签页，需要搜索就粘贴 <b>tvly-...</b><br>点 <b>保存</b>",
+    "firstLaunch.settings.ok":"确定",
     "resetFirstLaunch.title":"重置首次启动？",
     "resetFirstLaunch.text":"这只会让欢迎页在下次打开时再次出现。你的对话、API Key、主题和设置都不会被改动。",
     "drag.overlay":"🗎 拖放文件以添加到对话",
@@ -16382,8 +16474,79 @@ function isFirstLaunchOpen(){
   const el = document.getElementById("firstLaunchOverlay");
   return !!(el && !el.classList.contains("hide"));
 }
-/* OK: mark done and drop into the normal shell. No routing, no auto-Help. */
+/* Step 0 = choose path. In-memory only: a reload restarts at step 0 and the boot
+   gate decides whether the overlay shows at all, so no LS field is needed. */
+let firstLaunchStep = "choose";
+/* OK on branch B: mark done and drop into the normal shell. No routing, no auto-Help. */
 function firstLaunchOk(){
+  state.firstLaunchDone = true;
+  saveState();
+  closeFirstLaunch();
+}
+/* Show exactly one step. null / unknown id resets to step 0 while still open. */
+function setFirstLaunchStep(step){
+  const known = { choose:"flStepChoose", deepseek:"flStepDeepseek", tavily:"flStepTavily", settings:"flStepSettings" };
+  firstLaunchStep = known[step] ? step : "choose";
+  for(const key in known){
+    const el = document.getElementById(known[key]);
+    if(el) el.classList.toggle("hide", key !== firstLaunchStep);
+  }
+  if(firstLaunchStep === "deepseek"){
+    /* Do not restore a cancelled paste, and do not re-enable Continue off stale text. */
+    const inp = document.getElementById("fl_deepseek_key");
+    if(inp) inp.value = "";
+    firstLaunchSyncContinue();
+  }
+}
+function firstLaunchDeepseekKey(){
+  const el = document.getElementById("fl_deepseek_key");
+  return el ? String(el.value || "").trim() : "";
+}
+function firstLaunchTavilyKey(){
+  const el = document.getElementById("fl_tavily_key");
+  return el ? String(el.value || "").trim() : "";
+}
+/* Continue stays disabled until a non-empty DeepSeek key is pasted. Nothing is
+   required — Back and the Settings branch both leave without a key. */
+function firstLaunchSyncContinue(){
+  const btn = document.getElementById("flDeepseekContinue");
+  if(btn) btn.disabled = !firstLaunchDeepseekKey();
+}
+/* The DOM sync is the whole point: saveSettings() later hydrates state from these
+   very inputs, so an empty input would wipe what the wizard just wrote.
+   We never call saveSettings() here — it closes the modal and reads every field. */
+function firstLaunchMirrorToSettingsDom(){
+  const dsEl = document.getElementById("cfg_openai_key");
+  const tvEl = document.getElementById("cfg_tavily_key");
+  const dsKey = firstLaunchDeepseekKey();
+  const tvKey = firstLaunchTavilyKey();
+  if(dsEl && dsKey) dsEl.value = dsKey;
+  if(tvEl && tvKey) tvEl.value = tvKey;
+}
+/* Branch A finish. Tavily is optional: an empty box simply leaves it unset. */
+function firstLaunchSaveRecommended(){
+  const dsKey = firstLaunchDeepseekKey();
+  const tvKey = firstLaunchTavilyKey();
+  if(!state.config) state.config = {};
+  if(!state.config.openai) state.config.openai = { base:"https://api.deepseek.com/v1", key:"", models:"" };
+  /* Trim only. No live ping, no key-format check. */
+  if(dsKey){
+    /* Internal id stays "openai"; the UI label is DeepSeek and the base is already set. */
+    state.config.openai.key = dsKey;
+    if(!String(state.config.openai.base || "").trim()){
+      state.config.openai.base = "https://api.deepseek.com/v1";
+    }
+  }
+  if(tvKey){
+    if(!state.general) state.general = {};
+    state.general.tavilyKey = tvKey;
+  }
+  firstLaunchMirrorToSettingsDom();
+  /* Drop the raw plaintext from the wizard inputs once it is stored: the DOM sync
+     above is already done, and the overlay must not keep a copy lying around. */
+  const dsIn = document.getElementById("fl_deepseek_key"); if(dsIn) dsIn.value = "";
+  const tvIn = document.getElementById("fl_tavily_key"); if(tvIn) tvIn.value = "";
+  const contBtn = document.getElementById("flDeepseekContinue"); if(contBtn) contBtn.disabled = true;
   state.firstLaunchDone = true;
   saveState();
   closeFirstLaunch();
@@ -17337,8 +17500,21 @@ function init(){
   /* Sidebar "?" opens Help. Theme now lives in Settings > General (see bindThemeSelect). */
   document.getElementById("helpBtn").onclick = ()=>{ closeMobileSidebar(); openHelp(); };
   document.getElementById("helpBack").onclick = closeHelp;
-  /* First-launch placeholder: OK dismisses and persists. */
-  document.getElementById("firstLaunchOk").onclick = firstLaunchOk;
+  /* First-launch wizard: step 0 picks a path, branch A pastes keys in-overlay
+     (never opens Settings), branch B is a Settings tutorial with no key fields.
+     setFirstLaunchStep is safe on a hidden overlay: it only toggles .hide. */
+  setFirstLaunchStep("choose");
+  document.getElementById("flChooseRecommended").onclick = ()=>setFirstLaunchStep("deepseek");
+  document.getElementById("flChooseSettings").onclick = ()=>setFirstLaunchStep("settings");
+  document.getElementById("flDeepseekContinue").onclick = ()=>setFirstLaunchStep("tavily");
+  document.getElementById("flDeepseekBack").onclick = ()=>setFirstLaunchStep("choose");
+  const flDsInput = document.getElementById("fl_deepseek_key");
+  if(flDsInput) flDsInput.addEventListener("input", firstLaunchSyncContinue);
+  document.getElementById("flTavilyFinish").onclick = firstLaunchSaveRecommended;
+  document.getElementById("flTavilySkip").onclick = firstLaunchSaveRecommended;
+  document.getElementById("flTavilyBack").onclick = ()=>setFirstLaunchStep("deepseek");
+  document.getElementById("flSettingsOk").onclick = firstLaunchOk;
+  document.getElementById("flSettingsBack").onclick = ()=>setFirstLaunchStep("choose");
   /* Debug reset: 5s hold on the brand mark opens a confirm (card modal family). */
   const brandMark = document.getElementById("brandMark");
   if(brandMark){
