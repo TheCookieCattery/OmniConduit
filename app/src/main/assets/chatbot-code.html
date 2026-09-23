@@ -191,8 +191,28 @@ a{-webkit-tap-highlight-color:transparent}
 .icon-btn:hover{background:var(--bg-3);color:var(--fg)}
 .icon-btn.on{color:#fff;background:var(--accent);border:1px solid var(--accent)}
 .icon-btn.on:hover{background:var(--accent-2);color:#fff}
-.effort-select{height:32px;max-width:78px;padding:0 6px;border-radius:8px;border:1px solid var(--border);background:var(--bg-2);color:var(--fg);font-size:12px;cursor:pointer}
-.effort-select:focus{outline:none;border-color:var(--accent)}
+/* Thinking-level picker. The chip is a <button>; there is no native <select>
+   anywhere, so no OS/WebView listbox can open. The dark panel below is the
+   only open surface. */
+.effort-picker{position:relative;display:inline-flex;flex-shrink:0;vertical-align:middle}
+/* Fixed width: min == max, so the chip never resizes between off/low/high/max
+   nor between en ("off".."max") and zh ("关"/"低"/"高"/"最高"). Text-only — no
+   caret — so the whole box is label room; wide enough for the longest string. */
+.effort-chip{width:46px;min-width:46px;max-width:46px;height:32px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;padding:0 5px;border-radius:8px;border:1px solid var(--border);background:var(--bg-2);color:var(--fg);font-size:12px;line-height:1;cursor:pointer;-webkit-user-select:none;user-select:none;white-space:nowrap;overflow:hidden;flex-shrink:0}
+.effort-chip:hover{background:var(--bg-3)}
+.effort-chip:focus-visible{outline:none;border-color:var(--accent)}
+.effort-chip .effort-chip-label{overflow:hidden;text-overflow:clip;text-align:center}
+/* Open menu: anchored above the chip (composer sits at the viewport bottom).
+   Sized for thumbs — 44px rows and a larger radio. Wider than the chip is
+   fine; the panel is absolutely positioned so it never widens the trigger. */
+.effort-popup{position:absolute;bottom:calc(100% + 8px);left:0;min-width:186px;background:var(--bg);border:1px solid var(--border);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.24);padding:8px;z-index:60;display:none}
+.effort-popup.open{display:block}
+.effort-popup .effort-group-label{font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-2);padding:8px 12px 6px;margin:0;cursor:default;-webkit-user-select:none;user-select:none}
+.effort-option{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:44px;padding:10px 12px;border-radius:9px;font-size:14px;color:var(--fg);cursor:pointer;text-align:left;box-sizing:border-box}
+.effort-option:hover,.effort-option:active{background:var(--bg-2)}
+.effort-option .effort-radio{width:20px;height:20px;border-radius:50%;border:2px solid var(--border);flex-shrink:0;position:relative;box-sizing:border-box}
+.effort-option[aria-checked="true"] .effort-radio{border-color:var(--accent)}
+.effort-option[aria-checked="true"] .effort-radio::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent)}
 .lang-btn{width:auto;padding:0 8px;font-size:11px;font-weight:600;letter-spacing:.04em}
 /* PWA-only controls — hidden in browser tabs, shown only when the app runs standalone */
 .pwa-only{display:none}
@@ -1133,12 +1153,24 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <label class="icon-btn" id="attachImageBtn" for="cameraInput" data-i18n-title="attach.image.title" title="Take photo">📷</label>
             <button class="icon-btn" id="attachFileBtn" data-i18n-title="attach.file.title" title="Upload file (PDF/Word/TXT/code)">📎</button>
             <button class="icon-btn" id="webSearchBtn" data-i18n-title="search.toggle.title" title="Web search (Kimi $web_search / Tavily)">🔍</button>
-            <select id="effortSelect" class="effort-select" data-i18n-title="effort.select.title" title="Reasoning effort (Kimi / DeepSeek)">
-              <option value="off" data-i18n="effort.off">off</option>
-              <option value="low">low</option>
-              <option value="high">high</option>
-              <option value="max">max</option>
-            </select>
+            <span class="effort-picker" id="effortPicker">
+              <!-- Chip = display + open/close only. It is a real <button>, not a
+                   <select>, so no native/OS listbox can ever open.
+                   #effortValue is a hidden input: it holds the current value
+                   (pinnedThink() reads it) and can never render a picker. -->
+              <button type="button" class="effort-chip" id="effortChip" aria-haspopup="true" aria-expanded="false" aria-label="Thinking mode" data-i18n-aria="effort.group">
+                <span class="effort-chip-label" id="effortChipLabel">off</span>
+              </button>
+              <input type="hidden" id="effortValue" value="off" />
+              <!-- Open menu: the ONLY open surface. Heading, then four radios. -->
+              <div class="effort-popup" id="effortPopup" role="radiogroup" aria-labelledby="effortGroupLabel">
+                <div class="effort-group-label" id="effortGroupLabel" data-i18n="effort.group">Thinking mode</div>
+                <button type="button" class="effort-option" role="radio" data-effort="off" aria-checked="false"><span data-i18n="effort.off">off</span><span class="effort-radio" aria-hidden="true"></span></button>
+                <button type="button" class="effort-option" role="radio" data-effort="low" aria-checked="false"><span data-i18n="effort.low">low</span><span class="effort-radio" aria-hidden="true"></span></button>
+                <button type="button" class="effort-option" role="radio" data-effort="high" aria-checked="false"><span data-i18n="effort.high">high</span><span class="effort-radio" aria-hidden="true"></span></button>
+                <button type="button" class="effort-option" role="radio" data-effort="max" aria-checked="false"><span data-i18n="effort.max">max</span><span class="effort-radio" aria-hidden="true"></span></button>
+              </div>
+            </span>
             <input type="file" id="fileInput" multiple class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <span class="composer-sep" aria-hidden="true"></span>
@@ -2260,6 +2292,10 @@ const I18N = {
     "composer.input.placeholder.code":"Code: talk first. Full HTML only after you type Would you kindly. Long-press empty Send to Run.",
     "composer.input.placeholder.general":"Chat mode - ask anything. Attach files or turn on 🔍 for Tavily search.",
     "effort.off":"off",
+    "effort.group":"Thinking mode",
+    "effort.low":"low",
+    "effort.high":"high",
+    "effort.max":"max",
     "attach.image.title":"Take photo",
     "image.save.failed":"Could not save the photo.",
     "image.save.hint":"Hold a photo to save it to Downloads.",
@@ -2849,6 +2885,10 @@ const I18N = {
     "composer.input.placeholder.code":"代码模式：先讨论。只有你写了 Would you kindly 才会输出完整 HTML。长按空发送 → 运行。",
     "composer.input.placeholder.general":"对话模式 - 随便问。可附件，开 🔍 使用 Tavily 搜索。",
     "effort.off":"关",
+    "effort.group":"思考模式",
+    "effort.low":"低",
+    "effort.high":"高",
+    "effort.max":"最高",
     "attach.image.title":"拍照",
     "image.save.failed":"无法保存照片。",
     "image.save.hint":"长按照片可保存到「下载」。",
@@ -3214,6 +3254,9 @@ function setLang(lang){
   applyI18n();
   populateModelSelect();
   updateThinkingToggle();
+  // The chip label and the menu rows are localized (effort.off/low/high/max),
+  // so re-sync them after the locale changes.
+  if(typeof updateEffortSelect === "function") updateEffortSelect();
   if(typeof updateLengthBtn === "function") updateLengthBtn();
   renderChatList();
   renderMessages();
@@ -11720,7 +11763,8 @@ function pinnedEffort(chat){
 function pinnedThink(chat){
   // Harness edit turns never pay for hidden chain-of-thought.
   if(harnessOnForChat(chat)) return "off";
-  const el = document.getElementById("effortSelect");
+  // Value holder for the composer thinking chip (it used to be a <select>).
+  const el = document.getElementById("effortValue");
   if(el && el.value === "off") return "off";
   const pin = chat && chat.cachePin;
   if(pin && (pin.think === "on" || pin.think === "off" || pin.think === "auto")) return pin.think;
@@ -14219,12 +14263,50 @@ function updateSearchToggle(){
     el.setAttribute("aria-label", t("search.toggle.title"));
   }
 }
+/* Localized label for an effort value. Internal values stay off/low/high/max;
+   only the display string is translated. */
+function effortLabel(v){
+  const key = "effort." + (v || "off");
+  return t(key) || v || "off";
+}
 function updateEffortSelect(){
-  const el = document.getElementById("effortSelect");
+  const el = document.getElementById("effortValue");
   if(!el) return;
   // Per-mode value: explicit user choice for this mode, else the mode default
   // (chat → off, code → off, plan → low). "off" is the empty-effort state.
   el.value = reasoningEffortDisplayForMode(currentModeKey());
+  syncEffortPicker();
+}
+/* Mirror the current value onto the closed chip label and the menu radios.
+   #effortValue is the single source of truth; this is display only. */
+function syncEffortPicker(){
+  const el = document.getElementById("effortValue");
+  if(!el) return;
+  const v = el.value || "off";
+  const label = document.getElementById("effortChipLabel");
+  // Chip shows the localized value only — never the group label.
+  if(label) label.textContent = effortLabel(v);
+  // Localize the visible option text too, so a locale switch updates both the
+  // chip and the menu together (values are untouched).
+  document.querySelectorAll("#effortPopup .effort-option").forEach(btn=>{
+    const val = btn.dataset.effort;
+    const txt = btn.querySelector("span:not(.effort-radio)");
+    if(txt) txt.textContent = effortLabel(val);
+    btn.setAttribute("aria-checked", val === v ? "true" : "false");
+  });
+}
+function closeEffortPopup(){
+  const pop = document.getElementById("effortPopup");
+  if(pop) pop.classList.remove("open");
+  const chip = document.getElementById("effortChip");
+  if(chip) chip.setAttribute("aria-expanded", "false");
+}
+function openEffortPopup(){
+  syncEffortPicker();
+  const pop = document.getElementById("effortPopup");
+  if(pop) pop.classList.add("open");
+  const chip = document.getElementById("effortChip");
+  if(chip) chip.setAttribute("aria-expanded", "true");
 }
 /* Reply-length options are per mode. Code mode picks an output-token BUDGET
    (light 16k / heavy 64k, sent as max_tokens|max_output_tokens — see outputTokenCap);
@@ -17710,8 +17792,9 @@ async function handoffPlanToCode(){
       saveState(); updateSearchToggle();
     }
   };
-  document.getElementById("effortSelect").onchange = ()=>{
-    const v = document.getElementById("effortSelect").value || "";
+  /* Single apply path for the chip/menu. There is no native control any more,
+     so this is the only way a value is ever set. */
+  function applyEffortChoice(v){
     const liveChat = (typeof currentChat === "function") ? currentChat() : null;
     const pin = liveChat && liveChat.cachePin;
     if(v === "off"){
@@ -17736,7 +17819,35 @@ async function handoffPlanToCode(){
     if(showEl) showEl.checked = !!state.general.showThinking;
     updateEffortSelect();
     saveState();
-  };
+  }
+  /* Thinking picker: chip toggles the dark menu. No native control exists, so
+     the white OS listbox can never appear. */
+  const effortPopupEl = document.getElementById("effortPopup");
+  const effortChipEl = document.getElementById("effortChip");
+  if(effortChipEl && effortPopupEl){
+    effortChipEl.addEventListener("click", (e)=>{
+      e.preventDefault(); e.stopPropagation();
+      if(effortPopupEl.classList.contains("open")) closeEffortPopup();
+      else openEffortPopup();
+    });
+    effortPopupEl.addEventListener("click", (e)=>{
+      const btn = e.target.closest(".effort-option");
+      if(!btn) return;                    // heading / padding: no mode change
+      e.preventDefault(); e.stopPropagation();
+      const v = btn.dataset.effort || "off";
+      applyEffortChoice(v);               // sets #effortValue, chip, persistence
+      closeEffortPopup();                 // close-on-select
+    });
+    // Tapping elsewhere (or Escape) closes without changing the mode.
+    document.addEventListener("click", (e)=>{
+      if(!effortPopupEl.classList.contains("open")) return;
+      if(e.target.closest("#effortPicker")) return;
+      closeEffortPopup();
+    });
+    document.addEventListener("keydown", (e)=>{
+      if(e.key === "Escape") closeEffortPopup();
+    });
+  }
   // thinkingToggle removed from top bar; effort select "OFF" controls showThinking.
   const thinkingToggleEl = document.getElementById("thinkingToggle");
   if(thinkingToggleEl){
