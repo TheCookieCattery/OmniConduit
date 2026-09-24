@@ -1,2 +1,2 @@
-// Inert. Temporary syntax-check helper from the settings-UI investigation.
+// Inert. Temporary syntax-check helper.
 export {};
