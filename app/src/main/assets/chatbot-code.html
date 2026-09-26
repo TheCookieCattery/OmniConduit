@@ -2151,18 +2151,20 @@ const CONTINUITY_PLAY_POLICY = [
   "Do not treat a CANON line as an event that happened unless CURRENT STATE says it happened.",
   "If CANON and the recent transcript disagree on something already done, follow the recent transcript until the next merge."
 ].join("\n");
-/* The full Continuity system tail: policy always, then the canon when nonempty.
-   Byte-stable between merges — no timestamps, no turn counts, no counters. */
+/* The Continuity system tail: POLICY ONLY, forever. The canon text is deliberately
+   NOT concatenated here — it rides the wire as its own system node injected just
+   before the newest user message (see buildOpenAIMessages). That keeps message[0]
+   byte-stable across merges, so a canon rewrite cannot invalidate the provider's
+   cached prefix from the first changed token through the whole history.
+   No timestamps, no turn counts, no counters, no canon. */
 function continuitySystemTail(chat){
-  const policy = CONTINUITY_PLAY_POLICY;
-  const canon = (typeof continuityCanon === "function") ? continuityCanon(chat) : "";
-  return canon ? (policy + "\n\nCANON\n" + canon) : policy;
+  return CONTINUITY_PLAY_POLICY;
 }
-/* UNUSED since the cache-B change. Kept deliberately: it is the reference shape if a
-   future provider ever needs a mid-transcript canon. Nothing calls it — the canon now
-   lives in the system tail. role:"system" was chosen because mergeAdjacentRoles() folds
+/* Live: the one CANON wire node, injected by buildOpenAIMessages() immediately before
+   the newest user message. role:"system" is load-bearing — mergeAdjacentRoles() folds
    adjacent SAME-role messages, so a user-role block would be swallowed into the newest
-   user turn. Never written to chat.messages. */
+   user turn. Never written to chat.messages; wire clones only. Returns null when the
+   canon is empty, so a fresh thread injects nothing. */
 function continuityCanonWireBlock(chat){
   const canon = continuityCanon(chat);
   if(!canon) return null;
@@ -2269,6 +2271,10 @@ async function continuityMaybeMerge(chat){
     "\n\nRECENT TRANSCRIPT:\n" + body;
   const merged = await continuityOneShot(chat, continuityMergePromptText(), userContent);
   if(!merged) return false;                 // failure keeps the old canon
+  // Identical text is a genuine no-op: the wire node would be byte-identical, so the
+  // write and the checkpoint bump would buy nothing. Return false and leave the latch
+  // (canonAfterUserTurns) alone so the ladder state stays truthful.
+  if(merged.trim() === prior.trim()) return false;
   chat.canon = merged;
   chat.canonAfterUserTurns = turns;
   saveState();
@@ -13625,11 +13631,21 @@ function buildOpenAIMessages(chat, opts){
       out.push({role:"user", content:txt});
     }
   }
-  // Continuity no longer injects anything here. The canon used to be spliced in as a
-  // system block before the newest user message, which shifted every later message by
-  // one slot on every turn and broke the provider prefix cache. Policy + canon now ride
-  // the END of the system prompt (see effectiveSystemPrompt). continuityCanonWireBlock
-  // is retained but deliberately unused.
+  // Continuity: the canon rides as ONE system node placed immediately before the newest
+  // user message. It is deliberately NOT in message[0] (that would make every merge move
+  // the cached prefix) and NOT at a fixed index (that would shift slots every turn).
+  // role:"system" keeps mergeAdjacentRoles() below from folding it into the user turn.
+  // Empty canon (fresh thread / before the first merge) injects nothing.
+  if(typeof continuityCanonWireBlock === "function" && typeof continuityOn === "function"
+     && continuityOn(chat)){
+    const canonBlock = continuityCanonWireBlock(chat);
+    if(canonBlock){
+      const insertAt = (typeof continuityLastUserIndex === "function")
+        ? continuityLastUserIndex(out) : -1;
+      // No user message yet -> nothing to anchor before, so skip entirely.
+      if(insertAt >= 0) out.splice(insertAt, 0, canonBlock);
+    }
+  }
   // 丢弃错误轮次后可能留下连续 user 消息；部分本地 chat template
   // （Gemma / Mistral 系）会直接报 "roles must alternate"。合并掉。
   return mergeAdjacentRoles(out, (a,b)=>{
