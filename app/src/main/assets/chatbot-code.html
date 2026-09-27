@@ -742,6 +742,12 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .firstlaunch-mark{font-size:34px;line-height:1;margin-bottom:12px}
 .firstlaunch-title{margin:0 0 8px;font-size:17px;font-weight:600;color:var(--fg)}
 .firstlaunch-text{margin:0 0 16px;font-size:13.5px;line-height:1.6;color:var(--fg-2)}
+/* One-line "how to get Help later" note on the choose step. Deliberately compact
+   so the intro + this line never push the two route buttons off a phone screen. */
+.firstlaunch-help-line{margin:0 0 14px;font-size:12.5px;line-height:1.5;color:var(--fg-2)}
+.firstlaunch-help-line b{color:var(--fg);font-weight:600}
+/* The ❓ in that sentence is the emoji, so it renders exactly like the sidebar
+   #helpBtn control it names. No colour is set here: the font draws it. */
 /* Left-aligned because it is a numbered tap list, not prose. */
 .firstlaunch-tutorial{margin:0 0 16px;padding:12px 14px;text-align:left;background:var(--bg-3);border:1px solid var(--border);border-radius:10px;font-size:12.5px;line-height:1.85;color:var(--fg-2);word-break:break-word}
 .firstlaunch-tutorial b{color:var(--fg);font-weight:600}
@@ -1122,7 +1128,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <span class="logo" id="brandMark">🧿 OmniConduit</span>
       <button class="icon-btn" id="searchBtn" data-i18n-title="search.chats.title" title="Search chats">🔍</button>
       <button class="icon-btn lang-btn" id="favsBtn" data-i18n-title="sidebar.favsOnly.title" title="Show starred chats only">☆</button>
-      <button class="icon-btn" id="helpBtn" data-i18n-title="help.open.title" title="Help">?</button>
+      <button class="icon-btn" id="helpBtn" data-i18n-title="help.open.title" title="Help">❓</button>
     </div>
     <button class="new-chat" id="newChatBtn" data-i18n="sidebar.newChat">＋ New chat</button>
     <button class="new-chat scenario" id="newScenarioBtn" data-i18n="sidebar.newScenario" style="display:none" hidden>🎬 New scenario</button>
@@ -1923,7 +1929,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
     <div class="firstlaunch-step" id="flStepChoose">
       <h3 class="firstlaunch-title" data-i18n="firstLaunch.title">Welcome to OmniConduit</h3>
-      <p class="firstlaunch-text" data-i18n="firstLaunch.choose.text">Chat / Plan / Code on your own keys. Nothing billed through this app. Keys stay on this device.</p>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.choose.text">Chat / Plan / Code in one shell, on your own keys. Nothing billed through this app. Keys stay on this device.</p>
+      <p class="firstlaunch-help-line" data-i18n-html="firstLaunch.choose.help">Later, tap <b>☰</b> at the top-left to open the sidebar, then tap <b class="fl-help-mark">❓</b> Help.</p>
       <div class="firstlaunch-actions">
         <button type="button" class="btn primary firstlaunch-btn" id="flChooseRecommended" data-i18n="firstLaunch.choose.recommended">Use recommended setup → DeepSeek + Tavily</button>
         <button type="button" class="btn ghost firstlaunch-btn" id="flChooseSettings" data-i18n="firstLaunch.choose.settings">I’ll set keys in Settings</button>
@@ -3125,7 +3132,8 @@ const I18N = {
     "modal.save":"Save",
     "modal.ok":"OK",
     "firstLaunch.title":"Welcome to OmniConduit",
-    "firstLaunch.choose.text":"Chat / Plan / Code on your own keys. Nothing billed through this app. Keys stay on this device.",
+    "firstLaunch.choose.text":"Chat / Plan / Code in one shell, on your own keys. Nothing billed through this app. Keys stay on this device.",
+    "firstLaunch.choose.help":"Later, tap <b>☰</b> at the top-left to open the sidebar, then tap <b class=\"fl-help-mark\">❓</b> Help.",
     "firstLaunch.choose.recommended":"Use recommended setup → DeepSeek + Tavily",
     "firstLaunch.choose.settings":"I’ll set keys in Settings",
     "firstLaunch.back":"Back",
@@ -3762,7 +3770,8 @@ const I18N = {
     "modal.save":"保存",
     "modal.ok":"确定",
     "firstLaunch.title":"欢迎使用 OmniConduit",
-    "firstLaunch.choose.text":"对话 / 规划 / 代码，全部使用你自己的 Key。本应用不经手任何计费，Key 只留在这台设备上。",
+    "firstLaunch.choose.text":"对话 / 规划 / 代码，同一个外壳，全部使用你自己的 Key。本应用不经手任何计费，Key 只留在这台设备上。",
+    "firstLaunch.choose.help":"以后点左上角的 <b>☰</b> 打开侧栏，再点 <b class=\"fl-help-mark\">❓</b> 帮助。",
     "firstLaunch.choose.recommended":"使用推荐配置 → DeepSeek + Tavily",
     "firstLaunch.choose.settings":"我自己去设置里填 Key",
     "firstLaunch.back":"返回",
