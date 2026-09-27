@@ -1968,6 +1968,16 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <button type="button" class="btn ghost firstlaunch-btn" id="flSettingsBack" data-i18n="firstLaunch.back">Back</button>
       </div>
     </div>
+
+    <div class="firstlaunch-step hide" id="flStepPermissions">
+      <h3 class="firstlaunch-title" data-i18n="firstLaunch.perm.title">Permissions</h3>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.perm.text">Chat only needs internet.</p>
+      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.perm.tutorial">Camera / mic / location are for capture, voice, maps, or a micro-app that uses them.<br>App files and Android 10+ Downloads save do not need a storage permission.<br>System settings may list these because the app can use them later. You can deny and still chat.</div>
+      <div class="firstlaunch-actions">
+        <button type="button" class="btn primary firstlaunch-btn" id="flPermContinue" data-i18n="firstLaunch.perm.continue">Continue</button>
+        <button type="button" class="btn ghost firstlaunch-btn" id="flPermBack" data-i18n="firstLaunch.back">Back</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -3134,6 +3144,10 @@ const I18N = {
     "firstLaunch.settings.text":"Nothing is set up yet. These are the exact taps:",
     "firstLaunch.settings.tutorial":"After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is not on that tab — open the <b>General</b> tab and paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b>",
     "firstLaunch.settings.ok":"OK",
+    "firstLaunch.perm.title":"Permissions",
+    "firstLaunch.perm.text":"Chat only needs internet.",
+    "firstLaunch.perm.tutorial":"Camera / mic / location are for capture, voice, maps, or a micro-app that uses them.<br>App files and Android 10+ Downloads save do not need a storage permission.<br>System settings may list these because the app can use them later. You can deny and still chat.",
+    "firstLaunch.perm.continue":"Continue",
     "resetFirstLaunch.title":"Reset first launch?",
     "resetFirstLaunch.text":"This only shows the welcome page again on next open. Your chats, API keys, theme and settings are not touched.",
     "drag.overlay":"🗎 Drop files to add to the conversation",
@@ -3767,6 +3781,10 @@ const I18N = {
     "firstLaunch.settings.text":"目前还没有任何配置。具体步骤如下：",
     "firstLaunch.settings.tutorial":"点 OK 之后，点侧边栏左下角的 <b>⚙ 设置</b><br>第一个标签页是 <b>供应商</b>，第一块是 <b>🟢 DeepSeek</b>，把 Key 粘贴到 <b>API Key</b>（<b>sk-...</b>）<br>Tavily 不在这个标签页 —— 打开 <b>通用</b> 标签页，需要搜索就粘贴 <b>tvly-...</b><br>点 <b>保存</b>",
     "firstLaunch.settings.ok":"确定",
+    "firstLaunch.perm.title":"权限",
+    "firstLaunch.perm.text":"聊天只需要联网。",
+    "firstLaunch.perm.tutorial":"相机 / 麦克风 / 定位用于拍照、语音、地图，或需要它们的微应用。<br>应用文件和 Android 10+ 的下载保存不需要存储权限。<br>系统设置里可能会列出这些权限，因为应用之后可能用到。你可以拒绝，照样能聊天。",
+    "firstLaunch.perm.continue":"继续",
     "resetFirstLaunch.title":"重置首次启动？",
     "resetFirstLaunch.text":"这只会让欢迎页在下次打开时再次出现。你的对话、API Key、主题和设置都不会被改动。",
     "drag.overlay":"🗎 拖放文件以添加到对话",
@@ -17346,16 +17364,23 @@ function isFirstLaunchOpen(){
 /* Step 0 = choose path. In-memory only: a reload restarts at step 0 and the boot
    gate decides whether the overlay shows at all, so no LS field is needed. */
 let firstLaunchStep = "choose";
-/* OK on branch B: mark done and drop into the normal shell. No routing, no auto-Help. */
+/* Which step sent the user to the permissions page, so Back returns there.
+   In-memory only, same as firstLaunchStep. */
+let firstLaunchPermReturn = "choose";
+/* Every route into the permissions page records where Back should go. */
+function goFirstLaunchPermissions(from){
+  firstLaunchPermReturn = from;
+  setFirstLaunchStep("permissions");
+}
+/* Branch B: the Settings tutorial is done. This no longer finishes onboarding —
+   every route now lands on the permissions page, which owns firstLaunchDone. */
 function firstLaunchOk(){
-  state.firstLaunchDone = true;
-  saveState();
-  closeFirstLaunch();
+  goFirstLaunchPermissions("settings");
 }
 /* Show exactly one step: every known step gets .hide except the active one.
    Runs for the overlay itself too, so opening always lands on a single step. */
 function setFirstLaunchStep(step){
-  const known = { choose:"flStepChoose", deepseek:"flStepDeepseek", tavily:"flStepTavily", settings:"flStepSettings" };
+  const known = { choose:"flStepChoose", deepseek:"flStepDeepseek", tavily:"flStepTavily", settings:"flStepSettings", permissions:"flStepPermissions" };
   firstLaunchStep = known[step] ? step : "choose";
   for(const key in known){
     const el = document.getElementById(known[key]);
@@ -17396,7 +17421,8 @@ function firstLaunchMirrorToSettingsDom(){
   if(dsEl && dsKey) dsEl.value = dsKey;
   if(tvEl && tvKey) tvEl.value = tvKey;
 }
-/* Branch A finish. Tavily is optional: an empty box simply leaves it unset. */
+/* Branch A finish: store the keys, then hand off to the permissions page. The
+   wizard no longer closes itself here — firstLaunchPermContinue() does that. */
 function firstLaunchSaveRecommended(){
   const dsKey = firstLaunchDeepseekKey();
   const tvKey = firstLaunchTavilyKey();
@@ -17420,6 +17446,18 @@ function firstLaunchSaveRecommended(){
   const dsIn = document.getElementById("fl_deepseek_key"); if(dsIn) dsIn.value = "";
   const tvIn = document.getElementById("fl_tavily_key"); if(tvIn) tvIn.value = "";
   const contBtn = document.getElementById("flDeepseekContinue"); if(contBtn) contBtn.disabled = true;
+  /* Persist the keys, but NOT firstLaunchDone: the flow is not finished yet. */
+  saveState();
+  goFirstLaunchPermissions("tavily");
+}
+/* The only writer of firstLaunchDone. Requests the three runtime permissions via
+   the host bridge, then closes the overlay immediately: the OS dialog is the skip
+   path, so a deny must still drop the user into the shell. */
+function firstLaunchPermContinue(){
+  try{
+    const host = window.HtmlShellFirstLaunch;
+    if(host && typeof host.requestCorePermissions === "function") host.requestCorePermissions();
+  }catch(e){ console.warn("[firstLaunch] permissions request failed", e); }
   state.firstLaunchDone = true;
   saveState();
   closeFirstLaunch();
@@ -18511,6 +18549,11 @@ function init(){
   document.getElementById("flTavilyBack").onclick = ()=>setFirstLaunchStep("deepseek");
   document.getElementById("flSettingsOk").onclick = firstLaunchOk;
   document.getElementById("flSettingsBack").onclick = ()=>setFirstLaunchStep("choose");
+  /* Permissions step (both routes land here): one button, requests then finishes.
+     Back returns to whichever route brought the user in. */
+  document.getElementById("flPermContinue").onclick = firstLaunchPermContinue;
+  document.getElementById("flPermBack").onclick = ()=>
+    setFirstLaunchStep(firstLaunchPermReturn || "choose");
   /* Debug reset: 5s hold on the brand mark opens a confirm (card modal family). */
   const brandMark = document.getElementById("brandMark");
   if(brandMark){

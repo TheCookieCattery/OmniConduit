@@ -53,9 +53,14 @@ class MainActivity : ComponentActivity() {
         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
         .build()
 
+    /* Result of the first-launch permissions request. Deliberately does NOTHING:
+       reloading the page here would drop the user's in-memory wizard/chat state and
+       was only ever a side effect of launching before the shell existed. The page
+       already closed the overlay before the dialog appeared, so a deny (or a grant)
+       needs no follow-up. */
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            loadUrl()
+            // no-op on purpose
         }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -113,6 +118,10 @@ class MainActivity : ComponentActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         setupWebView()
+        /* Unconditional first paint. Nothing else loads the page any more (the
+           permission callback no longer does), so a cold start that never shows the
+           permissions dialog would otherwise sit on a blank WebView. */
+        loadUrl()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // Let the page consume back first (e.g. the chat-photo lightbox).
@@ -129,13 +138,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
-        permissionLauncher.launch(
-            arrayOf(
-                Manifest.permission.CAMERA,
-                Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            )
-        )
     }
 
     /**
@@ -273,6 +275,31 @@ class MainActivity : ComponentActivity() {
         }
         // Native export path for in-page "Export .html" — added before loadUrl
         webView.addJavascriptInterface(HtmlShellBridge(this), "HtmlShell")
+        // First-launch permissions step only. Nothing requests these at startup any more.
+        webView.addJavascriptInterface(FirstLaunchBridge(), "HtmlShellFirstLaunch")
+    }
+
+    /**
+     * JS API: window.HtmlShellFirstLaunch.requestCorePermissions() -> String
+     * Fired once by the first-launch permissions page's Continue button. Launches the
+     * camera / mic / location array. The result is ignored: a denial is not an error
+     * and the page has already dropped the user into the shell.
+     */
+    private inner class FirstLaunchBridge {
+        @android.webkit.JavascriptInterface
+        fun requestCorePermissions(): String {
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                permissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.CAMERA,
+                        Manifest.permission.RECORD_AUDIO,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                    )
+                )
+            }
+            return "{\"ok\":true}"
+        }
     }
 
     private fun blockedResponse(): WebResourceResponse {
