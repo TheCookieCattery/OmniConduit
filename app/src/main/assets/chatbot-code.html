@@ -1438,13 +1438,17 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <div class="form-row"><label data-i18n="continuity.initial.label">First merge after (user turns)</label><input id="cfg_continuity_initial" type="number" min="1" max="50" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.initial.hint">Range 1–50. The first canon merge runs after this many of your messages.</span></div>
           <div class="form-row"><label data-i18n="continuity.interval.label">Then every (user turns)</label><input id="cfg_continuity_interval" type="number" min="1" max="50" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.interval.hint">Range 1–50. After the first merge, how many of your messages between merges.</span></div>
         </div>
-        <div class="form-row"><label data-i18n="continuity.maxWords.label">Continuity · canon word cap</label><input id="cfg_continuity_max_words" type="number" min="1" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.maxWords.hint">How many words the canon may keep. Also substituted for {N} in both prompts below.</span></div>
+        <div class="row-2">
+          <div class="form-row"><label data-i18n="continuity.initialWords.label">Canon initial word budget</label><input id="cfg_continuity_initial_words" type="number" min="100" max="20000" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.initialWords.hint">Budget at 0 user turns. Range 100–20000.</span></div>
+          <div class="form-row"><label data-i18n="continuity.turnWords.label">Extra words per user turn</label><input id="cfg_continuity_turn_words" type="number" min="0" max="500" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.turnWords.hint">Range 0–500. 0 freezes the budget at the initial value.</span></div>
+        </div>
+        <div class="form-row"><span class="hint" data-i18n="continuity.wordBudget.hint">Canon budget = initial + per-turn × current user turns. Applied at merge and rebuild only; an existing canon is never remeasured. Also substituted for {N} in both prompts below.</span></div>
         <div class="form-row"><label data-i18n="continuity.mergePrompt.label">Continuity · merge prompt</label><textarea id="cfg_continuity_merge" rows="4" placeholder="You maintain CANON, a compact record of an ongoing conversation…"></textarea><span class="hint" data-i18n="continuity.mergePrompt.hint">{N} is replaced by the canon word cap. Output only the canon.</span></div>
         <div class="form-row"><label data-i18n="continuity.rebuildPrompt.label">Continuity · rebuild prompt</label><textarea id="cfg_continuity_rebuild" rows="4" placeholder="From this TRANSCRIPT SLICE only, write CANON at the end of the slice…"></textarea><span class="hint" data-i18n="continuity.rebuildPrompt.hint">{N} is replaced by the canon word cap. Output only the canon.</span></div>
         <div class="form-row"><label data-i18n="general.planSystem.label">Plan mode · system prompt</label><textarea id="cfg_plan_system" rows="4" placeholder="Planning assistant…"></textarea><span class="hint" data-i18n="general.planSystem.hint">Used for every message in Plan mode (requirements, clarifying questions). Scenario chats still use their own scenario instructions.</span></div>
         <div class="form-row"><label data-i18n="general.codeSystem.label">Code mode · system prompt</label><textarea id="cfg_code_system" rows="4" placeholder="HTML micro-app coder…"></textarea><span class="hint" data-i18n="general.codeSystem.hint">Used for every message in Code mode. Full HTML only when the user says "Would you kindly".</span></div>
         <div class="form-row"><label data-i18n="general.summarize.label">Plan → Code · summarize prompt</label><textarea id="cfg_summarize" rows="5" placeholder="Summarize into code-ready specs…"></textarea><span class="hint" data-i18n="general.summarize.hint">Sent as the user message when you long-press empty Send in Plan mode. Uses the Code-mode model (not Plan). The model reply is copied into a new Code session for you to edit and send.</span></div>
-        <div class="form-row"><button type="button" class="btn ghost" id="restorePromptsBtn">Restore all system prompts to default</button><span class="hint">Replace Plan, Code, Summarize, and Continuity (merge + rebuild) prompts with factory defaults, and reset the Continuity interval and word cap. This overwrites your edits; it does not touch API keys, models, or other settings.</span></div>
+        <div class="form-row"><button type="button" class="btn ghost" id="restorePromptsBtn">Restore all system prompts to default</button><span class="hint">Replace Plan, Code, Summarize, and Continuity (merge + rebuild) prompts with factory defaults, and reset the Continuity interval and both canon word budget fields. This overwrites your edits; it does not touch API keys, models, or other settings.</span></div>
         <div class="row-2">
           <div class="form-row"><label data-i18n="general.temperature.label">Temperature</label><input id="cfg_temp" type="number" min="0" max="2" step="0.1" value="0.7" inputmode="decimal" /></div>
           <div class="form-row"><label data-i18n="general.maxTokens.label">Max output tokens</label><input id="cfg_max_tokens" type="number" min="1" step="1" inputmode="numeric" data-i18n-placeholder="general.maxTokens.placeholder" placeholder="Leave empty to use model default" /></div>
@@ -2038,7 +2042,17 @@ const DEFAULT_CONTINUITY_INITIAL = 10;
 const DEFAULT_CONTINUITY_INTERVAL = 5;
 const CONTINUITY_INTERVAL_MIN = 1;
 const CONTINUITY_INTERVAL_MAX = 50;
-const DEFAULT_CONTINUITY_CANON_MAX_WORDS = 1000;
+/* Canon word budget is DYNAMIC: initial + turnCap * user turns. The old single fixed
+   cap (DEFAULT_CONTINUITY_CANON_MAX_WORDS = 1000) is retired as the live budget; its
+   two replacements are the knobs below. Both live in state.general and are read LIVE at
+   merge/rebuild time, so a settings change lands on the next merge, never on the next
+   chat, and an existing chat.canon is never remeasured. */
+const DEFAULT_CONTINUITY_INITIAL_WORDS = 500;
+const DEFAULT_CONTINUITY_TURN_WORDS = 40;
+const CONTINUITY_INITIAL_WORDS_MIN = 100;
+const CONTINUITY_INITIAL_WORDS_MAX = 20000;
+const CONTINUITY_TURN_WORDS_MIN = 0;
+const CONTINUITY_TURN_WORDS_MAX = 500;
 const DEFAULT_CONTINUITY_MERGE_PROMPT = [
   "You maintain CANON, a compact record of an ongoing conversation (any domain: technical work, planning, long writing, etc.).",
   "",
@@ -2080,9 +2094,31 @@ function clampContinuityInitial(v){
   if(!Number.isFinite(n)) return DEFAULT_CONTINUITY_INITIAL;
   return Math.min(CONTINUITY_INTERVAL_MAX, Math.max(CONTINUITY_INTERVAL_MIN, n));
 }
-function continuityCanonMaxWords(){
-  const n = Math.round(Number(state && state.general && state.general.continuityCanonMaxWords));
-  return (Number.isFinite(n) && n > 0) ? n : DEFAULT_CONTINUITY_CANON_MAX_WORDS;
+/* Canon budget clamp, part 1: the starting allowance. Junk falls back to the default. */
+function clampContinuityInitialWordCap(v){
+  const n = Math.round(Number(v));
+  if(!Number.isFinite(n)) return DEFAULT_CONTINUITY_INITIAL_WORDS;
+  return Math.min(CONTINUITY_INITIAL_WORDS_MAX, Math.max(CONTINUITY_INITIAL_WORDS_MIN, n));
+}
+/* Canon budget clamp, part 2: words added per user turn. 0 is LEGAL and means "freeze
+   the budget at the initial value" — so this clamp allows it, unlike the one above. */
+function clampContinuityTurnWordCap(v){
+  const n = Math.round(Number(v));
+  if(!Number.isFinite(n)) return DEFAULT_CONTINUITY_TURN_WORDS;
+  return Math.min(CONTINUITY_TURN_WORDS_MAX, Math.max(CONTINUITY_TURN_WORDS_MIN, n));
+}
+/* THE BUDGET. One place: initial + per-turn * current user turns. `chat` is required —
+   a long thread gets a bigger allowance than a short one, which is the whole point.
+   Falls back to the initial allowance alone (never 0, never NaN) when there is no chat
+   to count, so a caller that cannot supply one still hands the model a sane number.
+   Deliberately NOT continuityCheckpoint()/canonAfterUserTurns (that is a latch, not a
+   turn count) and NOT chatDebug.seq (process-local request ordinal) or chat.liveStamp. */
+function continuityCanonMaxWords(chat){
+  const initial = continuityInitialWordCapValue();
+  const perTurn = continuityTurnWordCapValue();
+  const turns = (typeof continuityUserTurns === "function") ? continuityUserTurns(chat) : 0;
+  if(!Number.isFinite(turns) || turns <= 0) return initial;
+  return clampContinuityInitialWordCap(initial + perTurn * turns);
 }
 /* Substitute {N} without touching any other brace the user may have typed. */
 function continuityPromptWithWordCap(text, words){
@@ -2149,7 +2185,8 @@ const CONTINUITY_PLAY_POLICY = [
   "CURRENT STATE is locked truth (decided or already done). Do not contradict it unless a later user turn clearly revises it.",
   "OPEN THREADS are drafts, plans, and undecided items. They must not veto a later user decision or newer CURRENT STATE.",
   "Do not treat a CANON line as an event that happened unless CURRENT STATE says it happened.",
-  "If CANON and the recent transcript disagree on something already done, follow the recent transcript until the next merge."
+  "If CANON and the recent transcript disagree on something already done, follow the recent transcript until the next merge.",
+  "An item that already exists as done in the recent transcript is done. Do not produce it again because an older OPEN THREADS line said it was unfinished."
 ].join("\n");
 /* The Continuity system tail: POLICY ONLY, forever. The canon text is deliberately
    NOT concatenated here — it rides the wire as its own system node injected just
@@ -2160,17 +2197,169 @@ const CONTINUITY_PLAY_POLICY = [
 function continuitySystemTail(chat){
   return CONTINUITY_PLAY_POLICY;
 }
+/* The five top-level CANON headings the merge prompt asks for, in its order.
+   ENTITIES / CURRENT STATE / RELATIONSHIPS / CONSTRAINTS are LOCKED (what is settled),
+   OPEN THREADS is COLD (drafts and undecided items). Matched case-sensitively as the
+   merge prompt writes them; nothing here is domain- or language-specific. */
+const CONTINUITY_HOT_HEADINGS = ["ENTITIES", "CURRENT STATE", "RELATIONSHIPS", "CONSTRAINTS"];
+const CONTINUITY_COLD_HEADINGS = ["OPEN THREADS"];
+/* Split raw canon text into locked (HOT) and cold (OPEN THREADS) halves.
+   chat.canon is raw merge output with no schema validation, so this parses defensively
+   and never throws: anything it cannot place stays in HOT, which is the conservative
+   direction (an unknown blob is still shown to the model).
+   Returns { hot, cold }. HOT keeps its heading lines (minus any pre-heading blob, which
+   is emitted bare) so the strike filter below can still tell which section a line came
+   from; `hot` is therefore valid canon text, not just a line dump.
+   Pre-heading text belongs to HOT, so a canon written before the headings contract is
+   not silently dropped. */
+function continuitySplitCanon(canon){
+  const text = String(canon || "");
+  if(!text.trim()) return { hot:"", cold:"" };
+  const names = CONTINUITY_HOT_HEADINGS.concat(CONTINUITY_COLD_HEADINGS);
+  const sections = [];              // { name:"" for the pre-heading blob, else heading }
+  let cur = null;
+  for(const line of text.split("\n")){
+    const label = line.trim().replace(/:\s*$/, "").trim();
+    if(names.indexOf(label) >= 0){
+      cur = { name:label, lines:[] };
+      sections.push(cur);
+      continue;
+    }
+    if(!cur){
+      cur = { name:"", lines:[] };
+      sections.push(cur);
+    }
+    cur.lines.push(line);
+  }
+  const isHot = (s) => s.name === "" || CONTINUITY_HOT_HEADINGS.indexOf(s.name) >= 0;
+  // Re-emit each surviving HOT section WITH its heading line so downstream section
+  // detection (CURRENT STATE vs CONSTRAINTS) still works on the returned string.
+  // A section whose lines were all removed upstream drops its heading too, so a struck
+  // section never leaves a bare heading behind.
+  const render = (list) => list.map(s => {
+    const body = s.lines.join("\n").trim();
+    if(!body) return "";
+    return s.name ? (s.name + "\n" + body) : body;
+  }).filter(Boolean);
+  return {
+    hot: render(sections.filter(isHot)).join("\n\n"),
+    cold: render(sections.filter(s => CONTINUITY_COLD_HEADINGS.indexOf(s.name) >= 0)).join("\n\n")
+  };
+}
+/* Drop heading lines that ended up with no body under them, plus the blank run that
+   removal leaves behind. Keeps the wire node free of empty section names. */
+function continuityPruneEmptyHeadings(text){
+  const lines = String(text || "").split("\n");
+  const out = [];
+  for(let i = 0; i < lines.length; i++){
+    const bare = lines[i].trim();
+    const isHeading = CONTINUITY_HOT_HEADINGS.indexOf(bare.replace(/:\s*$/, "").trim()) >= 0;
+    if(isHeading){
+      let hasBody = false;
+      for(let j = i + 1; j < lines.length; j++){
+        const nxt = lines[j].trim();
+        if(!nxt) continue;
+        hasBody = CONTINUITY_HOT_HEADINGS.indexOf(nxt.replace(/:\s*$/, "").trim()) < 0;
+        break;
+      }
+      if(!hasBody) continue;
+    }
+    out.push(lines[i]);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+/* The distinctive string of a HOT line: strip list bullets/numbering/heading colons and
+   take the leading name-or-title run. Used only to test whether the same slot obviously
+   already appeared in the last two transcript messages. */
+function continuityHotLineKey(line){
+  let s = String(line || "").trim();
+  if(!s) return "";
+  s = s.replace(/^[-*\u2022\u00b7]+\s*/, "");
+  s = s.replace(/^\d+[.)]\s*/, "");
+  s = s.replace(/^#+\s*/, "");
+  s = s.replace(/:\s*$/, "").trim();
+  const cut = s.search(/[(:：,;。;]|\s[-–—]\s/);
+  if(cut > 0) s = s.slice(0, cut).trim();
+  return s.length >= 2 ? s : "";
+}
+/* Last non-empty message body for a role, scanned from the end. */
+function continuityLastBodyByRole(chat, role){
+  const msgs = (chat && Array.isArray(chat.messages)) ? chat.messages : [];
+  for(let i = msgs.length - 1; i >= 0; i--){
+    const m = msgs[i];
+    if(!m || m.role !== role) continue;
+    const body = String(m.content || "").trim();
+    if(body) return body;
+  }
+  return "";
+}
+/* Conservative local strike on HOT lines only. No extra LLM call, no domain keywords.
+   A line is dropped only when EVERY one of these holds:
+     (a) it is a CURRENT STATE or CONSTRAINTS line — ENTITIES and RELATIONSHIPS describe
+         who/what exists rather than whether a slot is settled, so they are never struck,
+     (b) that same line's key string appears in the last user or last assistant message,
+     (c) its own "not done yet" wording is what the transcript now contradicts — a line
+         with no pending wording is settled state, not a reprint risk, so it stays,
+     (d) the newest user message is a continue/acknowledge move rather than a fresh
+         request that reintroduces the slot (a revision, not a repeat).
+   Unsure => keep the line. */
+function continuityStrikeSettledHotLines(chat, hot){
+  const text = String(hot || "").trim();
+  if(!text) return "";
+  const lastUser = continuityLastBodyByRole(chat, "user");
+  const lastAsst = continuityLastBodyByRole(chat, "assistant");
+  if(!lastUser && !lastAsst) return text;         // nothing to check against
+  const recent = (lastUser + "\n" + lastAsst).trim();
+  if(!recent) return text;
+  // A user turn that re-asks for a slot from scratch means the old text is being
+  // revisited. Any request verb keeps the line; only a bare continue-ish turn strikes.
+  const requesty = /[?？]|\b(write|draft|redo|rewrite|re-?write|change|revise|edit|replace|fix|expand|shorten|another|again|instead|new)\b/i;
+  const userIsContinuation = !requesty.test(lastUser);
+  // The line's own admission that its slot is not settled yet. Matched case-insensitively
+  // for English keywords and literally for the CJK terms the merge prompt's transcript
+  // may carry; no story-, chapter-, or locale-specific vocabulary is added here.
+  const pending = /(?:^|\W)(?:pending|unfinished|undecided|unresolved|not yet|to be|todo|tbd|planned|awaiting)(?:\W|$)|待|未|尚未|未定|未寫|未写|未完成|進行中|进行中|計畫中|计划中/i;
+  const lines = text.split("\n");
+  const kept = [];
+  let curHeading = "";
+  for(const line of lines){
+    const bare = line.trim();
+    if(!bare){ kept.push(line); continue; }
+    const isHeading = CONTINUITY_HOT_HEADINGS.indexOf(bare.replace(/:\s*$/, "").trim()) >= 0;
+    if(isHeading){
+      curHeading = bare.replace(/:\s*$/, "").trim();
+      kept.push(line);
+      continue;
+    }
+    const strikeable = (curHeading === "CURRENT STATE" || curHeading === "CONSTRAINTS");
+    if(!strikeable){ kept.push(line); continue; }
+    const key = continuityHotLineKey(bare);
+    if(!key || key.length < 3){ kept.push(line); continue; }
+    if(!pending.test(bare)){ kept.push(line); continue; }   // settled state does not reprint
+    const seen = recent.indexOf(key) >= 0;
+    if(seen && userIsContinuation) continue;      // slot delivered -> strike the stale line
+    kept.push(line);
+  }
+  return continuityPruneEmptyHeadings(kept.join("\n"));
+}
 /* Live: the one CANON wire node, injected by buildOpenAIMessages() immediately before
    the newest user message. role:"system" is load-bearing — mergeAdjacentRoles() folds
    adjacent SAME-role messages, so a user-role block would be swallowed into the newest
-   user turn. Never written to chat.messages; wire clones only. Returns null when the
-   canon is empty, so a fresh thread injects nothing. */
+   user turn. Never written to chat.messages; wire clones only.
+   Only the LOCKED headings (HOT) are injected. OPEN THREADS (COLD) is deliberately not
+   sent: it goes stale between merges, and the transcript above this node is the better
+   source for anything it still lists as unfinished. chat.canon keeps OPEN on disk.
+   Returns null when HOT is empty, so a fresh thread — or an OPEN-only canon — injects
+   nothing at all. */
 function continuityCanonWireBlock(chat){
   const canon = continuityCanon(chat);
   if(!canon) return null;
+  const parts = continuitySplitCanon(canon);
+  const hot = continuityStrikeSettledHotLines(chat, parts.hot);
+  if(!hot) return null;
   return {
     role: "system",
-    content: "CANON (authoritative summary of earlier turns; supersedes any conflicting detail in the transcript below):\n" + canon
+    content: "CANON (locked snapshot of earlier turns). If this disagrees with the recent transcript above on something already done, follow the transcript.\n" + hot
   };
 }
 /* First index in `msgs` of the newest user message (or -1). The canon block goes
@@ -2217,13 +2406,23 @@ function continuityInitialValue(){
   try{ return clampContinuityInitial(state.general.continuityInitial); }
   catch(e){ return DEFAULT_CONTINUITY_INITIAL; }
 }
-function continuityMergePromptText(){
-  const raw = (state.general.continuityMergePrompt || "").trim() || DEFAULT_CONTINUITY_MERGE_PROMPT;
-  return continuityPromptWithWordCap(raw, continuityCanonMaxWords());
+/* Canon-budget knobs. Same shape as continuityIntervalValue above: read live from
+   state.general, clamp on the way out, default on any failure. */
+function continuityInitialWordCapValue(){
+  try{ return clampContinuityInitialWordCap(state.general.continuityInitialWordCap); }
+  catch(e){ return DEFAULT_CONTINUITY_INITIAL_WORDS; }
 }
-function continuityRebuildPromptText(){
+function continuityTurnWordCapValue(){
+  try{ return clampContinuityTurnWordCap(state.general.continuityTurnWordCap); }
+  catch(e){ return DEFAULT_CONTINUITY_TURN_WORDS; }
+}
+function continuityMergePromptText(chat){
+  const raw = (state.general.continuityMergePrompt || "").trim() || DEFAULT_CONTINUITY_MERGE_PROMPT;
+  return continuityPromptWithWordCap(raw, continuityCanonMaxWords(chat));
+}
+function continuityRebuildPromptText(chat){
   const raw = (state.general.continuityRebuildPrompt || "").trim() || DEFAULT_CONTINUITY_REBUILD_PROMPT;
-  return continuityPromptWithWordCap(raw, continuityCanonMaxWords());
+  return continuityPromptWithWordCap(raw, continuityCanonMaxWords(chat));
 }
 /* Shared one-shot runner. think off + effort low + noStream, same model as the chat.
    Returns "" on any failure so callers keep the old canon. Never throws. */
@@ -2269,7 +2468,7 @@ async function continuityMaybeMerge(chat){
   const prior = continuityCanon(chat);
   const userContent = "CURRENT CANON:\n" + (prior || "(empty)") +
     "\n\nRECENT TRANSCRIPT:\n" + body;
-  const merged = await continuityOneShot(chat, continuityMergePromptText(), userContent);
+  const merged = await continuityOneShot(chat, continuityMergePromptText(chat), userContent);
   if(!merged) return false;                 // failure keeps the old canon
   // Identical text is a genuine no-op: the wire node would be byte-identical, so the
   // write and the checkpoint bump would buy nothing. Return false and leave the latch
@@ -2310,7 +2509,7 @@ async function continuityMaybeRebuild(chat){
     return true;
   }
   // Rebuild deliberately does NOT receive the old canon.
-  const rebuilt = await continuityOneShot(chat, continuityRebuildPromptText(),
+  const rebuilt = await continuityOneShot(chat, continuityRebuildPromptText(chat),
     "TRANSCRIPT SLICE:\n" + body);
   if(!rebuilt) return false;                // failure keeps the old canon
   chat.canon = rebuilt;
@@ -2396,7 +2595,8 @@ const DEFAULT_STATE = {
     // Continuity (patch 1). Settings only; the per-chat flag lives on the chat object.
     continuityInitial: DEFAULT_CONTINUITY_INITIAL,            // first merge at this many user turns, 1–50
     continuityInterval: DEFAULT_CONTINUITY_INTERVAL,          // then every N user turns, 1–50
-    continuityCanonMaxWords: DEFAULT_CONTINUITY_CANON_MAX_WORDS,
+    continuityInitialWordCap: DEFAULT_CONTINUITY_INITIAL_WORDS, // canon budget at 0 turns
+    continuityTurnWordCap: DEFAULT_CONTINUITY_TURN_WORDS,       // + this many words per user turn
     continuityMergePrompt: DEFAULT_CONTINUITY_MERGE_PROMPT,
     continuityRebuildPrompt: DEFAULT_CONTINUITY_REBUILD_PROMPT
   },
@@ -2804,8 +3004,11 @@ const I18N = {
     "continuity.initial.hint":"Range 1–50. The first canon merge runs after this many of your messages.",
     "continuity.interval.label":"Then every (user turns)",
     "continuity.interval.hint":"Range 1–50. After the first merge, how many of your messages between merges.",
-    "continuity.maxWords.label":"Continuity · canon word cap",
-    "continuity.maxWords.hint":"How many words the canon may keep. Also substituted for {N} in both prompts below.",
+    "continuity.initialWords.label":"Canon initial word budget",
+    "continuity.initialWords.hint":"Budget at 0 user turns. Range 100–20000.",
+    "continuity.turnWords.label":"Extra words per user turn",
+    "continuity.turnWords.hint":"Range 0–500. 0 freezes the budget at the initial value.",
+    "continuity.wordBudget.hint":"Canon budget = initial + per-turn × current user turns. Applied at merge and rebuild only; an existing canon is never remeasured. Also substituted for {N} in both prompts below.",
     "continuity.mergePrompt.label":"Continuity · merge prompt",
     "continuity.mergePrompt.hint":"{N} is replaced by the canon word cap. Output only the canon.",
     "continuity.rebuildPrompt.label":"Continuity · rebuild prompt",
@@ -3427,8 +3630,11 @@ const I18N = {
     "continuity.initial.hint":"范围 1–50。达到这么多条你自己的消息后，进行第一次 Canon 合并。",
     "continuity.interval.label":"之后每（用户回合数）",
     "continuity.interval.hint":"范围 1–50。首次合并之后，每隔多少条你的消息再合并一次。",
-    "continuity.maxWords.label":"连续性 · Canon 字数上限",
-    "continuity.maxWords.hint":"Canon 最多保留的字数。同时会替换下方两个提示词中的 {N}。",
+    "continuity.initialWords.label":"Canon 初始字数预算",
+    "continuity.initialWords.hint":"0 个用户回合时的预算。范围 100–20000。",
+    "continuity.turnWords.label":"每个用户回合增加的字数",
+    "continuity.turnWords.hint":"范围 0–500。填 0 表示预算固定在初始值。",
+    "continuity.wordBudget.hint":"Canon 预算 = 初始值 + 每回合增量 × 当前用户回合数。仅在合并与重建时生效；已存在的 Canon 不会被重新计量。同时会替换下方两个提示词中的 {N}。",
     "continuity.mergePrompt.label":"连续性 · 合并提示词",
     "continuity.mergePrompt.hint":"{N} 会被替换为 Canon 字数上限。只输出 Canon。",
     "continuity.rebuildPrompt.label":"连续性 · 重建提示词",
@@ -14378,7 +14584,8 @@ function openSettings(){
   // Continuity (patch 1). Same store + same save path as generalSystemPrompt.
   { const _cin = document.getElementById("cfg_continuity_initial"); if(_cin) _cin.value = clampContinuityInitial(state.general.continuityInitial); }
   { const _ci = document.getElementById("cfg_continuity_interval"); if(_ci) _ci.value = clampContinuityInterval(state.general.continuityInterval); }
-  { const _cw = document.getElementById("cfg_continuity_max_words"); if(_cw) _cw.value = continuityCanonMaxWords(); }
+  { const _cw = document.getElementById("cfg_continuity_initial_words"); if(_cw) _cw.value = continuityInitialWordCapValue(); }
+  { const _ctw = document.getElementById("cfg_continuity_turn_words"); if(_ctw) _ctw.value = continuityTurnWordCapValue(); }
   { const _cm = document.getElementById("cfg_continuity_merge"); if(_cm) _cm.value = state.general.continuityMergePrompt || DEFAULT_CONTINUITY_MERGE_PROMPT; }
   { const _cr = document.getElementById("cfg_continuity_rebuild"); if(_cr) _cr.value = state.general.continuityRebuildPrompt || DEFAULT_CONTINUITY_REBUILD_PROMPT; }
   document.getElementById("cfg_temp").value = state.general.temperature;
@@ -14610,17 +14817,16 @@ function saveSettings(){
   state.general.codeSystemPrompt = document.getElementById("cfg_code_system").value;
   state.general.summarizePrompt = document.getElementById("cfg_summarize").value;
   // Continuity (patch 1). Interval is clamped here so a hand-typed 999 or 0 can never
-  // reach the future merge loop; the word cap falls back to its default when unset.
+  // reach the future merge loop; the canon word budget knobs are clamped the same way.
   {
     const _cin = document.getElementById("cfg_continuity_initial");
     if(_cin) state.general.continuityInitial = clampContinuityInitial(_cin.value);
     const _ci = document.getElementById("cfg_continuity_interval");
     if(_ci) state.general.continuityInterval = clampContinuityInterval(_ci.value);
-    const _cw = document.getElementById("cfg_continuity_max_words");
-    if(_cw){
-      const _n = Math.round(Number(_cw.value));
-      state.general.continuityCanonMaxWords = (Number.isFinite(_n) && _n > 0) ? _n : DEFAULT_CONTINUITY_CANON_MAX_WORDS;
-    }
+    const _cw = document.getElementById("cfg_continuity_initial_words");
+    if(_cw) state.general.continuityInitialWordCap = clampContinuityInitialWordCap(_cw.value);
+    const _ctw = document.getElementById("cfg_continuity_turn_words");
+    if(_ctw) state.general.continuityTurnWordCap = clampContinuityTurnWordCap(_ctw.value);
     const _cm = document.getElementById("cfg_continuity_merge");
     if(_cm) state.general.continuityMergePrompt = _cm.value;
     const _cr = document.getElementById("cfg_continuity_rebuild");
@@ -14759,7 +14965,8 @@ function restoreDefaultSystemPrompts(){
   g.continuityRebuildPrompt = DEFAULT_CONTINUITY_REBUILD_PROMPT;
   g.continuityInitial = DEFAULT_CONTINUITY_INITIAL;
   g.continuityInterval = DEFAULT_CONTINUITY_INTERVAL;
-  g.continuityCanonMaxWords = DEFAULT_CONTINUITY_CANON_MAX_WORDS;
+  g.continuityInitialWordCap = DEFAULT_CONTINUITY_INITIAL_WORDS;
+  g.continuityTurnWordCap = DEFAULT_CONTINUITY_TURN_WORDS;
   const p = document.getElementById("cfg_plan_system"); if(p) p.value = g.planSystemPrompt;
   const c = document.getElementById("cfg_code_system"); if(c) c.value = g.codeSystemPrompt;
   const s = document.getElementById("cfg_summarize"); if(s) s.value = g.summarizePrompt;
@@ -14767,7 +14974,8 @@ function restoreDefaultSystemPrompts(){
   const cr = document.getElementById("cfg_continuity_rebuild"); if(cr) cr.value = g.continuityRebuildPrompt;
   const cin = document.getElementById("cfg_continuity_initial"); if(cin) cin.value = g.continuityInitial;
   const ci = document.getElementById("cfg_continuity_interval"); if(ci) ci.value = g.continuityInterval;
-  const cw = document.getElementById("cfg_continuity_max_words"); if(cw) cw.value = g.continuityCanonMaxWords;
+  const cw = document.getElementById("cfg_continuity_initial_words"); if(cw) cw.value = g.continuityInitialWordCap;
+  const ctw = document.getElementById("cfg_continuity_turn_words"); if(ctw) ctw.value = g.continuityTurnWordCap;
   saveState();
   flashStatus("Prompts restored");
 }
