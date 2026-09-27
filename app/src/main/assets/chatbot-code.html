@@ -13419,9 +13419,15 @@ function usageHit(u){ return (u && u.cached != null) ? Math.max(0, u.cached) : 0
 function usageOut(u){ return (u && u.completion != null) ? Math.max(0, u.completion) : 0; }
 function usageMiss(u){
   if(!u) return 0;
-  if(u.miss != null && Number.isFinite(u.miss)) return Math.max(0, u.miss);
-  const p = (u.prompt != null) ? u.prompt : 0;
-  return Math.max(0, p - usageHit(u));
+  const hit = usageHit(u);
+  const p = (u.prompt != null && Number.isFinite(u.prompt)) ? Math.max(0, u.prompt) : 0;
+  const bySub = Math.max(0, p - hit);
+  const hasApi = (u.miss != null && Number.isFinite(u.miss));
+  if(!hasApi) return bySub;
+  const api = Math.max(0, u.miss);
+  /* Providers send miss/cache_write 0 on a full miss; 0 is finite, so trusting it under-billed input to $0. */
+  if(api === 0 && bySub > 0) return bySub;
+  return api;
 }
 function parseWindowMins(s){
   const m = String(s||"").match(/(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/);
