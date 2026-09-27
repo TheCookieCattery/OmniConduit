@@ -2120,6 +2120,18 @@ function continuityCanonMaxWords(chat){
   if(!Number.isFinite(turns) || turns <= 0) return initial;
   return clampContinuityInitialWordCap(initial + perTurn * turns);
 }
+/* THE CANON COUNTER. The single definition of "used" for the canon-budget display.
+   Counts NON-WHITESPACE CHARACTERS: whitespace (space, tab, newline) is 0, everything
+   else (CJK, Latin letters, digits, punctuation) is 1. Counted in Unicode CODE POINTS,
+   so an astral character (emoji, rare CJK ext) is 1 — not 1 per UTF-16 unit. That is why
+   this spreads the string instead of using .length. Pure and never throws. */
+function continuityWordCount(text){
+  let n = 0;
+  for(const ch of String(text == null ? "" : text)){
+    if(!/\s/.test(ch)) n++;
+  }
+  return n;
+}
 /* Substitute {N} without touching any other brace the user may have typed. */
 function continuityPromptWithWordCap(text, words){
   return String(text == null ? "" : text).replace(/\{N\}/g, String(words));
@@ -17939,9 +17951,21 @@ function chatDebugCopyBtn(getText){
   });
   return b;
 }
-/* Collapsible section; `wire` is copied verbatim (so that is what a bug report
-   should contain). `kind` renders a diff as coloured lines. */
-function chatDebugSection(titleKey, wire, kind, noteEl){
+/* Flatten a diff into the same text the <pre> shows: "+ " / "− " / "  " per line.
+   Always returns a STRING — chatDebugCopyBtn must never receive an object. */
+function chatDebugDiffText(hunks){
+  return (hunks || []).map(h =>
+    (h.t === "add" ? "+ " : h.t === "del" ? "− " : "  ") + (h.text == null ? "" : h.text)
+  ).join("\n");
+}
+/* Collapsible section. `wire` is the RENDER payload (a string for text sections, a
+   {hunks} object for a diff) and `copyText` is what the copy button yields — always a
+   plain string, so a diff can render from hunks while copying human-readable text.
+   `kind` renders a diff as coloured lines.
+   `wire == null` means "this section renders ONLY its noteEl" — no wire twin. Meta
+   uses that: its visible body is the kv grid (noteEl), while its copy string is built
+   from the same rows and never becomes a DOM node. */
+function chatDebugSection(titleKey, wire, kind, noteEl, copyText){
   const d = document.createElement("details");
   d.className = "cdb-sec";
   d.open = true;
@@ -17950,12 +17974,17 @@ function chatDebugSection(titleKey, wire, kind, noteEl){
   const label = document.createElement("span");
   label.textContent = t(titleKey);
   sum.appendChild(label);
-  sum.appendChild(chatDebugCopyBtn(()=>wire));
+  sum.appendChild(chatDebugCopyBtn(()=>{
+    if(copyText != null) return copyText;
+    return (kind === "diff") ? chatDebugDiffText(wire && wire.hunks) : wire;
+  }));
   d.appendChild(sum);
   const box = document.createElement("div");
   box.className = "cdb-sec-body";
   if(noteEl) box.appendChild(noteEl);
-  if(kind === "diff"){
+  if(wire == null){
+    // Note-only section: the noteEl above IS the body. Render nothing else.
+  }else if(kind === "diff"){
     const pre = document.createElement("pre");
     pre.className = "cdb-code";
     for(const h of (wire.hunks || [])){
@@ -17975,7 +18004,37 @@ function chatDebugSection(titleKey, wire, kind, noteEl){
   d.appendChild(box);
   return d;
 }
-function chatDebugMetaEl(e){
+/* The chat-owned continuity rows, as data. Shared by BOTH meta paths so an entry-less
+   panel (slice 3) and an entry-backed panel (slice 2) can never disagree about canon.
+   Reads the live chat; never mutates it and never influences the request. Returns [] for
+   a non-Continuity chat, so the rows simply do not appear there. */
+function chatDebugContinuityRows(cc){
+  const rows = [];
+  try{
+    if(!cc || cc.continuityEnabled !== true) return rows;
+    rows.push(["continuityEnabled", "true"]);
+    rows.push(["canonAfterUserTurns", String(Number(cc.canonAfterUserTurns) || 0)]);
+    rows.push(["canon", cc.canon ? String(cc.canon) : "—"]);
+    // Canon budget (slice 2) — DISPLAY ONLY. UNIT: non-whitespace CHARACTERS, not the
+    // words {N} is written in, so the label reads 字 rather than "words". The cap is an
+    // instruction handed to the merge prompt, never an enforcer: if the stored canon is
+    // over budget we report the real used number and truncate nothing.
+    const _cap = continuityCanonMaxWords(cc);
+    const _used = continuityWordCount(cc.canon);
+    rows.push(["canon 字", _used + " / " + _cap]);
+    rows.push(["canonInitialWords", String(continuityInitialWordCapValue())]);
+    rows.push(["canonTurnWords", String(continuityTurnWordCapValue())]);
+    rows.push(["continuityUserTurns", String(continuityUserTurns(cc))]);
+  }catch(_){}
+  return rows;
+}
+/* The meta rows, as data. Build once and share: the grid below renders them and the
+   copy button serializes the SAME rows, so the clipboard can never drift from what
+   the panel shows. Returns [{k, v}] in display order.
+   NOTE: every row here describes a REQUEST (url, headers, hash, prefix…). Call it only
+   with a real ring entry — never with a fabricated one. The entry-less panel uses
+   chatDebugChatRows() below instead. */
+function chatDebugMetaRows(e){
   const rows = [
     [t("chatdebug.kv.time"), new Date(e.at).toLocaleString()],
     [t("chatdebug.kv.chat"), e.chatId || "—"],
@@ -17989,24 +18048,56 @@ function chatDebugMetaEl(e){
     [t("chatdebug.kv.pin"), e.cachePin ? JSON.stringify(e.cachePin) : "—"],
     ["Prefix", e.hashPrefix + " · " + (e.prefixChars||0) + " chars"]
   ];
-  // Continuity (patch 1) — DISPLAY ONLY. Reads the live chat; never mutates it and
-  // never influences the request. Rows appear only for a Continuity thread.
+  // Continuity — DISPLAY ONLY. Rows appear only for a Continuity thread.
   try{
     const _cc = (state.chats || []).find(x => x.id === e.chatId);
-    if(_cc && _cc.continuityEnabled === true){
-      rows.push(["continuityEnabled", "true"]);
-      rows.push(["canonAfterUserTurns", String(Number(_cc.canonAfterUserTurns) || 0)]);
-      rows.push(["canon", _cc.canon ? String(_cc.canon) : "—"]);
+    for(const r of chatDebugContinuityRows(_cc)) rows.push(r);
+  }catch(_){}
+  return rows;
+}
+/* The entry-less meta rows (slice 3): what the CURRENT CHAT owns, with no request to
+   describe. No url, no headers, no hash, no timestamp-of-a-request, no model-of-a-send —
+   those belong to a request and there isn't one. Reads chat fields only; never reads
+   chat.messages and never fabricates a ring entry. */
+function chatDebugChatRows(chat){
+  const rows = [];
+  try{
+    if(chat){
+      rows.push([t("chatdebug.kv.chat"), chat.id || "—"]);
+      rows.push([t("chatdebug.kv.model"), chat.model || "—"]);
+      rows.push(["mode", normalizeChatMode(chat.mode)]);
+      rows.push(["kind", chat.kind || "—"]);
+      for(const r of chatDebugContinuityRows(chat)) rows.push(r);
+    }else{
+      rows.push([t("chatdebug.kv.chat"), "—"]);
     }
   }catch(_){}
+  return rows;
+}
+/* Serialize any row list for the clipboard: one "key: value" line each. */
+function chatDebugRowsText(rows){
+  return (rows || []).map(([k,v]) => k + ": " + (v == null ? "" : v)).join("\n");
+}
+/* Same rows, serialized for the clipboard: one "key: value" line each. */
+function chatDebugMetaText(e){
+  return chatDebugRowsText(chatDebugMetaRows(e));
+}
+function chatDebugChatText(chat){
+  return chatDebugRowsText(chatDebugChatRows(chat));
+}
+/* Render a row list as the kv grid. Takes rows, so both meta paths share one renderer. */
+function chatDebugRowsEl(rows){
   const grid = document.createElement("div");
   grid.className = "cdb-kv";
-  for(const [k,v] of rows){
+  for(const [k,v] of (rows || [])){
     const kk = document.createElement("div"); kk.className = "k"; kk.textContent = k;
     const vv = document.createElement("div"); vv.className = "v"; vv.textContent = v;
     grid.appendChild(kk); grid.appendChild(vv);
   }
   return grid;
+}
+function chatDebugMetaEl(e){
+  return chatDebugRowsEl(chatDebugMetaRows(e));
 }
 function chatDebugRenderPickers(){
   const list = chatDebugFirstOfTurn(state.activeChatId);
@@ -18053,6 +18144,16 @@ function chatDebugRender(){
   const pickers = document.getElementById("chatDebugPickers");
   if(pickers) pickers.style.display = list.length > 1 ? "" : "none";
   if(!list.length){
+    // Slice 3 — no request captured this session, but the chat still knows things.
+    // Render the chat-owned facts, then the "request logs need a send" note UNDER them.
+    // Headers/body/prefix/diff are request-only: they are simply not drawn, so their
+    // empty copy buttons cannot appear either. No ring entry is created here.
+    const _chat = currentChat();
+    body.appendChild(chatDebugSection(
+      "chatdebug.sec.meta", null, null,
+      chatDebugRowsEl(chatDebugChatRows(_chat)),
+      chatDebugChatText(_chat)
+    ));
     const p = document.createElement("div");
     p.className = "cdb-empty";
     p.textContent = t("chatdebug.empty");
@@ -18064,7 +18165,9 @@ function chatDebugRender(){
   const prev = list.find(x=>x.seq === chatDebugView.pickA)
     || chatDebugFirstOfTurn(state.activeChatId).filter(x=>x.seq < e.seq).pop()
     || null;
-  body.appendChild(chatDebugSection("chatdebug.sec.meta", "", null, chatDebugMetaEl(e)));
+  // Meta: visible body is the kv grid only (noteEl). The plaintext twin exists ONLY as
+  // the copy payload, so `wire` is null — no second dump on screen.
+  body.appendChild(chatDebugSection("chatdebug.sec.meta", null, null, chatDebugMetaEl(e), chatDebugMetaText(e)));
   body.appendChild(chatDebugSection("chatdebug.sec.headers", JSON.stringify(e.headersRedacted, null, 2)));
   body.appendChild(chatDebugSection("chatdebug.sec.body", e.pretty));
   // Cacheable prefix: same hash means the cacheable region did not move.
@@ -18079,7 +18182,7 @@ function chatDebugRender(){
   const preEl = document.createElement("div");
   preEl.className = prefixCls;
   preEl.textContent = prefixText;
-  body.appendChild(chatDebugSection("chatdebug.sec.prefix", "", null, preEl));
+  body.appendChild(chatDebugSection("chatdebug.sec.prefix", prefixText, null, preEl));
   // Diff: default pair is first-of-turn N vs first-of-turn N-1 in this chat.
   const note = document.createElement("div");
   note.className = "cdb-sub";
@@ -18088,7 +18191,7 @@ function chatDebugRender(){
     const p = document.createElement("div");
     p.className = "cdb-empty";
     p.textContent = t("chatdebug.diff.need");
-    body.appendChild(chatDebugSection("chatdebug.sec.diff", "", null, p));
+    body.appendChild(chatDebugSection("chatdebug.sec.diff", p.textContent, null, p));
   }else{
     const d = debugLineDiff(prev.pretty.split("\n"), e.pretty.split("\n"));
     const wire = { hunks: d.hunks };
@@ -18107,7 +18210,9 @@ function chatDebugRender(){
     const holder = document.createElement("div");
     holder.appendChild(sumEl);
     holder.appendChild(note);
-    body.appendChild(chatDebugSection("chatdebug.sec.diff", wire, "diff", holder));
+    // Render from the hunks; copy the summary + note + the flattened hunks.
+    const copyText = text + "\n" + t("chatdebug.diff.note") + "\n\n" + chatDebugDiffText(d.hunks);
+    body.appendChild(chatDebugSection("chatdebug.sec.diff", wire, "diff", holder, copyText));
   }
 }
 function closeAllOverlays(except){
