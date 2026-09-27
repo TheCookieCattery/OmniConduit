@@ -250,6 +250,17 @@ body.standalone .pwa-only{display:inline-flex}
 .new-chat:hover{background:var(--accent-2)}
 .new-chat.scenario{margin-top:0;background:var(--bg-3);color:var(--fg);border:1px solid var(--border)}
 .new-chat.scenario:hover{background:var(--bg-2)}
+/* Chat Debug hold on the NEW CHAT long-press (slice 4). The composer glitter is not
+   available on a sidebar button, so the button itself reads as "armed" using the same
+   teal palette as .glitter-debug. Below the fold, so it animates cheaply. */
+.new-chat.glitter-debug{
+  background:#1d8f85;
+  box-shadow:0 0 0 2px #4fd1c5, 0 0 12px rgba(79,209,197,.55);
+}
+.new-chat.glitter-debug.scenario{background:#1d8f85;color:#fff}
+@media (prefers-reduced-motion:reduce){
+  .new-chat.glitter-debug{box-shadow:0 0 0 2px #1d8f85}
+}
 .scenario-presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-bottom:6px}
 .scenario-preset{display:flex;align-items:center;gap:6px;padding:8px 10px;background:var(--bg-2);border:1px solid var(--border);border-radius:8px;font-size:12px;cursor:pointer;text-align:left}
 .scenario-preset:hover{background:var(--bg-3);border-color:var(--accent)}
@@ -3011,6 +3022,12 @@ const I18N = {
     "general.generalSystem.label":"General mode · system prompt",
     "general.generalSystem.hint":"Used for every message in General chat. Independent from Plan/Code.",
     "continuity.welcome":"This thread is Continuity (long-thread recall). An extra LLM call will run every N user turns. Don't spend a heavy reasoning model on that merge. Canon is injected on the wire later.",
+    "continuity.hold.off":"Keep holding to turn ON Continuity for this chat…",
+    "continuity.hold.on":"Keep holding to turn OFF Continuity for this chat…",
+    "continuity.enabled":"Continuity on for this chat.",
+    "continuity.disabled":"Continuity off for this chat.",
+    "continuity.already":"This chat is already Continuity.",
+    "continuity.unavailable":"Continuity needs a blank Chat (general) thread.",
     "continuity.section.label":"Continuity",
     "continuity.initial.label":"First merge after (user turns)",
     "continuity.initial.hint":"Range 1–50. The first canon merge runs after this many of your messages.",
@@ -3637,6 +3654,12 @@ const I18N = {
     "general.generalSystem.label":"对话模式 · 系统提示词",
     "general.generalSystem.hint":"用于对话模式的每一条消息。与规划/代码模式相互独立。",
     "continuity.welcome":"本线程是「连续性」线程（长对话记忆）。每 N 个用户回合会额外发起一次 LLM 调用。不要为那次合并使用高开销的推理模型。Canon 稍后会在请求中注入。",
+    "continuity.hold.off":"继续按住，为本对话开启连续性…",
+    "continuity.hold.on":"继续按住，为本对话关闭连续性…",
+    "continuity.enabled":"已为本对话开启连续性。",
+    "continuity.disabled":"已为本对话关闭连续性。",
+    "continuity.already":"本对话已经是连续性。",
+    "continuity.unavailable":"连续性需要空白「对话」（通用）线程。",
     "continuity.section.label":"连续性",
     "continuity.initial.label":"首次合并在（用户回合数）之后",
     "continuity.initial.hint":"范围 1–50。达到这么多条你自己的消息后，进行第一次 Canon 合并。",
@@ -6527,33 +6550,138 @@ function newContinuityChat(){
   queueDiagnosticSave("newContinuityChat");
   return true;
 }
-/* Long-press New Chat -> Continuity. Chat mode ONLY: in Plan/Code this returns
-   before arming a timer, so a long-press there is just a slow tap (no behavior
-   change for Plan/Code). A plain tap is handled by the onclick binding, and the
-   longPressFired latch below stops an armed long-press from also calling newChat()
-   via the trailing click. The empty-#sendBtn long-press is a different element. */
+/* Is this chat still a BLANK session? Only role "user" and "assistant" rows count as
+   history. A Continuity thread legitimately carries a role:"system-note" welcome row
+   (dividers and system prompts may also exist), so those must NOT block — otherwise the
+   welcome note we just seeded would lock the feature out of its own thread.
+   Any user OR assistant row means the thread is live. */
+function continuityChatIsBlank(c){
+  try{
+    const msgs = (c && Array.isArray(c.messages)) ? c.messages : [];
+    for(const msg of msgs){
+      if(!msg) continue;
+      if(msg.role === "user" || msg.role === "assistant") return false;
+    }
+    return true;
+  }catch(_){ return false; }
+}
+/* ---------------- Continuity TOGGLE in place (slice 5, product lock C2a) ----------------
+   Flips Continuity on the CURRENT general chat. Deliberately NOT newContinuityChat():
+   that one calls newChat() first, so it would abandon the chat the user is looking at.
+   This one never creates, never switches, and never sends.
+   Both edges are BLANK-SESSION ONLY. A chat with any user/assistant row is refused
+   outright, so the hold becomes a no-op after the first turn and there is no path that
+   can clear a live thread's canon.
+   Returns:
+     "enabled"  — flipped on just now
+     "disabled" — flipped off just now
+     "blocked"  — no current chat, not a general chat, not general appMode, or the session
+                  is not blank */
+function continuityToggleCurrentChat(){
+  if(currentModeKey() !== "general") return "blocked";
+  const chat = currentChat();
+  if(!chat) return "blocked";
+  if(normalizeChatMode(chat.mode) !== "general") return "blocked";
+  // Blank-session guard lives here too, not only at the gesture: a live thread must never
+  // be flipped in EITHER direction from any entry point. Checked BEFORE the on/off
+  // branch, so it gates both edges with one rule.
+  if(!continuityChatIsBlank(chat)) return "blocked";
+  if(continuityOn(chat)){
+    // ---- OFF ----
+    chat.continuityEnabled = false;
+    chat.canon = "";
+    chat.canonAfterUserTurns = 0;
+    removeContinuityWelcomeNote(chat);
+    saveState(); renderMessages(); updateTopBar();
+    queueDiagnosticSave("continuityToggleCurrentChat");
+    return "disabled";
+  }
+  // ---- ON ----
+  chat.continuityEnabled = true;
+  // Only fill the canon fields when they are genuinely unset — never clobber a value a
+  // previous Continuity life (or a restore) left on this chat.
+  if(typeof chat.canon !== "string") chat.canon = "";
+  if(!Number.isFinite(Number(chat.canonAfterUserTurns))) chat.canonAfterUserTurns = 0;
+  // Helpers are defined earlier in the file; the typeof guard keeps this callable even if
+  // the welcome-note patch is absent.
+  if(typeof seedContinuityWelcomeNote === "function") seedContinuityWelcomeNote(chat);
+  saveState(); renderMessages(); updateTopBar();
+  queueDiagnosticSave("continuityToggleCurrentChat");
+  return "enabled";
+}
+/* Remove the welcome system-note that seedContinuityWelcomeNote() added, and only that
+   note. Identified by the continuityWelcome === true marker it sets on the row, so a
+   user's own system-note with any other content is never touched.
+   Clears continuityWelcomeSeeded so a later re-enable can seed a fresh note (otherwise
+   the seed helper would short-circuit and the thread would come back with no note).
+   Never deletes any other message. */
+function removeContinuityWelcomeNote(chat){
+  try{
+    if(!chat || !Array.isArray(chat.messages)) return false;
+    const before = chat.messages.length;
+    chat.messages = chat.messages.filter(m => !(m && m.role === "system-note" && m.continuityWelcome === true));
+    chat.continuityWelcomeSeeded = false;
+    return chat.messages.length !== before;
+  }catch(_){ return false; }
+}
+/* Long-press New Chat. Chat mode ONLY: in Plan/Code this returns before arming a
+   timer, so a long-press there is just a slow tap (no behavior change for Plan/Code).
+   A plain tap is handled by the onclick binding, and the `fired` latch below stops an
+   armed long-press from also calling newChat() via the trailing click.
+   Slice 4: the hold now opens Chat Debug on the CURRENT chat — it never creates or
+   switches a chat. The hold hint/glitter/haptic that used to live on #sendBtn moves
+   here, so SEND no longer advertises Chat Debug.
+   The continuity entry is kept reachable on the SAME gesture: a normal hold opens
+   debug, and a hold started with Shift/Alt/Ctrl/⌘ still starts a Continuity thread.
+   Slice 6 will settle the final binding.
+   The empty-#sendBtn long-press is a different element and is untouched this slice. */
 function setupNewChatLongPress(){
   const btn = document.getElementById("newChatBtn");
   if(!btn || btn.dataset.continuityBound) return;
   btn.dataset.continuityBound = "1";
   const HOLD_MS = 550;
   let timer = null, fired = false;
-  const cancel = ()=>{ if(timer){ clearTimeout(timer); timer = null; } };
-  const start = ()=>{
+  const haptic = (pat)=>{ try{ if(navigator.vibrate) navigator.vibrate(pat); }catch{} };
+  const glitter = (on)=>{
+    // #newChatBtn lives in the sidebar, not inside .composer, so the composer glitter
+    // cannot apply here. Mark the button itself; CSS decides how it reads.
+    btn.classList.toggle("glitter-debug", !!on);
+  };
+  /* Does this hold mean "Continuity" rather than "open debug"? A modifier key at
+     pointerdown. Read once at arm time so the whole hold keeps its meaning. */
+  const wantsContinuity = (e)=>
+    !!(e && (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey));
+  const cancel = ()=>{
+    if(timer){ clearTimeout(timer); timer = null; }
+    glitter(false);
+  };
+  const start = (e)=>{
     fired = false;
     cancel();
     // Cheapest possible opt-out: no timer is ever armed outside Chat mode.
     if(currentModeKey() !== "general") return;
+    // Same predicate SEND uses: general mode, and not mid-stream.
+    if(!chatDebugCanArm()) return;
+    try{ if(e && e.pointerId != null) btn.setPointerCapture(e.pointerId); }catch(_){}
+    glitter(true);
+    haptic(12);
+    flashStatus(t("chatdebug.hold"), 2000);
+    const continuityHold = wantsContinuity(e);
     timer = setTimeout(()=>{
       timer = null;
       fired = true;
-      if(!newContinuityChat()){
-        // Lost the race (mode switched mid-hold): fall back to a normal new chat.
-        newChat();
+      glitter(false);
+      haptic([24, 40, 48]);
+      if(continuityHold){
+        if(!newContinuityChat()) newChat();
+        return;
       }
+      // Open debug on the CURRENT chat. Never create or switch a chat here.
+      if(!currentChat()){ flashStatus(t("chatdebug.empty"), 2000); return; }
+      chatDebugPanelOpen();
     }, HOLD_MS);
   };
-  btn.addEventListener("pointerdown", (e)=>{ if(e && e.pointerId != null){ try{ btn.setPointerCapture(e.pointerId); }catch(_){} } start(); });
+  btn.addEventListener("pointerdown", (e)=>{ try{ if(e && e.pointerId != null) btn.setPointerCapture(e.pointerId); }catch(_){} start(e); });
   btn.addEventListener("pointerup", cancel);
   btn.addEventListener("pointerleave", cancel);
   btn.addEventListener("pointercancel", cancel);
@@ -18307,12 +18435,15 @@ function init(){
   renderSaveDebugPanel();
 
   document.getElementById("newChatBtn").onclick = newChat;
-  /* Continuity entry (patch 1) — long-press New Chat in CHAT mode only.
-     Click is untouched: setupNewChatLongPress opts out of its own timer for a plain
-     tap, so newChat() still runs exactly once from the line above.
+  /* New Chat gestures (slice 4). Click is untouched: setupNewChatLongPress opts out of
+     its own timer for a plain tap, so newChat() still runs exactly once from the line
+     above and still CREATES a chat.
+     Long-press (550 ms) in Chat mode now opens Chat Debug on the CURRENT chat and never
+     creates or switches one. A hold started with a modifier still starts Continuity.
      Plan/Code are untouched: the handler returns before arming, so a long-press there
-     is just a slow tap. The empty-#sendBtn long-press (Chat Debug, 2s) is a different
-     element and is not touched. */
+     is just a slow tap.
+     The empty-#sendBtn long-press still opens Chat Debug too (unchanged until slice 5);
+     it just no longer advertises itself. */
   setupNewChatLongPress();
   document.getElementById("newScenarioBtn").onclick = newScenarioChat;
   document.getElementById("scenarioBtn").onclick = ()=>{ const c = currentChat(); if(c && c.kind==="scenario") openScenarioModal(c.id); };
@@ -18523,13 +18654,14 @@ async function handoffPlanToCode(){
 
 
   // Long-press Send (empty input):
-  //   Chat/general mode → open Chat Debug Mode (display-only)
+  //   Chat/general mode → enable Continuity on the CURRENT chat (slice 5, product lock C2a)
   //   Plan mode → finalize specs and hand off to a new Code session
   //   Code mode → Run latest HTML micro-app
+  // Chat Debug is no longer on this button: slice 4 moved the entry to long-press New Chat.
   (function setupLongPressSend(){
     const btn = document.getElementById("sendBtn");
     if(!btn) return;
-    let timer = null, longFired = false, holdingPlan = false, holdingDebug = false;
+    let timer = null, longFired = false, holdingPlan = false, holdingCont = false;
     const composer = ()=> document.querySelector(".composer");
     const inputEmpty = ()=>{
       const ta = document.getElementById("input");
@@ -18540,31 +18672,48 @@ async function handoffPlanToCode(){
     };
     const stopGlitter = ()=>{
       holdingPlan = false;
-      holdingDebug = false;
+      holdingCont = false;
       const box = composer();
       if(box){
         box.classList.remove("glitter-press");
         box.classList.remove("glitter-debug");
       }
     };
+    /* Continuity hold is available exactly where continuityToggleCurrentChat() would
+       succeed: general appMode, not mid-stream, a general current chat, and a blank
+       session. Never the legacy "chat" alias, never plan/code, never while the button is
+       acting as Stop. The blank check uses the same helper the toggle does, so the hint
+       can never promise a flip the toggle would refuse. */
+    const continuityHoldOk = ()=>{
+      try{
+        if(typeof appMode === "undefined" || appMode !== "general") return false;
+        if(typeof isStreaming === "function" && state && state.activeChatId && isStreaming(state.activeChatId)) return false;
+        const c = (typeof currentChat === "function") ? currentChat() : null;
+        if(!c) return false;
+        if(normalizeChatMode(c.mode) !== "general") return false;
+        // Blank session only — no user/assistant rows. A live thread never arms.
+        return continuityChatIsBlank(c);
+      }catch(_){ return false; }
+    };
     const start = (e)=>{
       longFired = false;
       stopGlitter();
       if(timer){ clearTimeout(timer); timer=null; }
       if(!inputEmpty()) return;
-      // Chat Debug: Chat (general) tab only — never the legacy "chat" alias,
-      // never plan/code, and never while the button is acting as Stop.
-      const debugHold = chatDebugCanArm();
+      const contHold = continuityHoldOk();
       const planHold = (appMode === "plan" || appMode === "chat");
       const codeHold = (appMode === "code" && codeSubMode === "session");
-      if(!debugHold && !planHold && !codeHold) return;
+      if(!contHold && !planHold && !codeHold) return;
       try{ if(e && e.pointerId != null) btn.setPointerCapture(e.pointerId); }catch(_){}
-      if(debugHold){
-        holdingDebug = true;
+      if(contHold){
+        holdingCont = true;
         const box = composer();
-        if(box){ box.classList.add("glitter-press"); box.classList.add("glitter-debug"); }
+        if(box) box.classList.add("glitter-press");
         haptic(12);
-        flashStatus(t("chatdebug.hold"), 2000);
+        // Say which way the hold will flip. Reaching here means the chat is blank, so the
+        // only two outcomes are on and off.
+        const _c = currentChat();
+        flashStatus(t(continuityOn(_c) ? "continuity.hold.off" : "continuity.hold.on"), 2000);
       }else if(planHold){
         holdingPlan = true;
         const box = composer();
@@ -18572,21 +18721,23 @@ async function handoffPlanToCode(){
         haptic(12);
         flashStatus(t("plan.handoff.hold"), 2000);
       }
-      const wait = (debugHold || planHold) ? 2000 : 550;
+      // 550 ms for every branch: this no longer competes with the 2 s debug hold (that
+      // gesture lives on #newChatBtn since slice 4).
+      const wait = 550;
       timer = setTimeout(()=>{
         timer = null;
         if(!inputEmpty()){ stopGlitter(); return; }
-        // A stream may have started mid-hold. The panel is display-only, so open
-        // it anyway (empty state or the last captured body) — never swallow the
-        // gesture silently, which read as "long-press does nothing".
-        if(debugHold && !chatDebugCanArm()) flashStatus(t("chatdebug.empty"), 2000);
         longFired = true;
-        if(debugHold){
+        if(codeHold && !contHold && !planHold){
+          runFromCurrentChat();
+        }else if(contHold){
           haptic([24, 40, 48]);
           stopGlitter();
-          chatDebugPanelOpen();
-        }else if(codeHold){
-          runFromCurrentChat();
+          // Toggle in place on a blank chat. Never creates/switches a chat, never sends.
+          const r = continuityToggleCurrentChat();
+          if(r === "enabled") flashStatus(t("continuity.enabled"), 2200);
+          else if(r === "disabled") flashStatus(t("continuity.disabled"), 2200);
+          else flashStatus(t("continuity.unavailable"), 2000);
         }else if(planHold){
           haptic([24, 40, 48]);
           stopGlitter();
