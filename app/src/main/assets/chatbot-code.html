@@ -741,6 +741,9 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .firstlaunch-card{width:min(92vw,460px);max-height:calc(100vh - 48px);overflow-y:auto;-webkit-overflow-scrolling:touch;text-align:center;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:26px 22px}
 .firstlaunch-mark{font-size:34px;line-height:1;margin-bottom:12px}
 .firstlaunch-title{margin:0 0 8px;font-size:17px;font-weight:600;color:var(--fg)}
+/* Language step only: both names are shown because no language is chosen yet. */
+.firstlaunch-title-alt{display:block;margin-top:4px;font-size:14px;font-weight:600;color:var(--fg-2)}
+.firstlaunch-lang-actions{margin-top:18px}
 .firstlaunch-text{margin:0 0 16px;font-size:13.5px;line-height:1.6;color:var(--fg-2)}
 /* One-line "how to get Help later" note on the choose step. Deliberately compact
    so the intro + this line never push the two route buttons off a phone screen. */
@@ -944,6 +947,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 .empty-state .prompts{margin-top:24px;display:grid;grid-template-columns:repeat(2,1fr);gap:8px;max-width:600px;width:100%}
 .empty-state .prompts button{padding:12px;background:var(--bg-2);border:1px solid var(--border);border-radius:10px;text-align:left;font-size:13px;color:var(--fg)}
 .empty-state .prompts button:hover{border-color:var(--accent)}
+.empty-state .empty-tip{margin:3.25em 0 0;padding-top:16px;border-top:1px solid var(--border);max-width:520px;font-size:12.5px;line-height:1.5;color:var(--fg-2);opacity:.8}
 /* Welcome-chat suggestion chips */
 .welcome-suggestions{max-width:840px;margin:0 auto;padding:0 20px 8px;display:flex;flex-wrap:wrap;gap:8px}
 .welcome-suggestions button{padding:6px 12px;background:var(--bg-2);border:1px solid var(--border);border-radius:18px;font-size:12.5px;color:var(--fg);cursor:pointer;transition:all .15s}
@@ -1927,20 +1931,29 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   <div class="firstlaunch-card">
     <div class="firstlaunch-mark" aria-hidden="true">🧿</div>
 
-    <div class="firstlaunch-step" id="flStepChoose">
+    <div class="firstlaunch-step" id="flStepLanguage">
+      <h3 class="firstlaunch-title">Welcome to OmniConduit<br><span class="firstlaunch-title-alt">欢迎使用 OmniConduit</span></h3>
+      <div class="firstlaunch-actions firstlaunch-lang-actions">
+        <button type="button" class="btn primary firstlaunch-btn" id="flLangEn">English</button>
+        <button type="button" class="btn ghost firstlaunch-btn" id="flLangZh">中文</button>
+      </div>
+    </div>
+
+    <div class="firstlaunch-step hide" id="flStepChoose">
       <h3 class="firstlaunch-title" data-i18n="firstLaunch.title">Welcome to OmniConduit</h3>
-      <p class="firstlaunch-text" data-i18n="firstLaunch.choose.text">Chat / Plan / Code in one shell, on your own keys. Nothing billed through this app. Keys stay on this device.</p>
-      <p class="firstlaunch-help-line" data-i18n-html="firstLaunch.choose.help">Later, tap <b>☰</b> at the top-left to open the sidebar, then tap <b class="fl-help-mark">❓</b> Help.</p>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.choose.text">Chat / Plan / Code in one shell. Nothing billed through this app. Keys stay on this device.</p>
+      <p class="firstlaunch-help-line" data-i18n="firstLaunch.choose.help">Open the sidebar (top-left), then tap the red ? for Help.</p>
       <div class="firstlaunch-actions">
         <button type="button" class="btn primary firstlaunch-btn" id="flChooseRecommended" data-i18n="firstLaunch.choose.recommended">Use recommended setup → DeepSeek + Tavily</button>
         <button type="button" class="btn ghost firstlaunch-btn" id="flChooseSettings" data-i18n="firstLaunch.choose.settings">I’ll set keys in Settings</button>
+        <button type="button" class="btn ghost firstlaunch-btn" id="flChooseBack" data-i18n="firstLaunch.back">Back</button>
       </div>
     </div>
 
     <div class="firstlaunch-step hide" id="flStepDeepseek">
       <h3 class="firstlaunch-title" data-i18n="firstLaunch.ds.title">Step 1 · DeepSeek key</h3>
       <p class="firstlaunch-text" data-i18n="firstLaunch.ds.text">Chat, Plan and Code all run on this key.</p>
-      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.ds.tutorial">On your phone browser open <b>https://platform.deepseek.com</b> (not the chatbot site)<br>Sign up / log in<br>API keys → Create → copy the <b>sk-</b> key once<br>If a test chat later fails, the account likely has no balance — top up there</div>
+      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.ds.tutorial">On your phone browser open <b>https://platform.deepseek.com</b> (not the chatbot site) → sign up / log in → API keys → Create → copy the <b>sk-</b> key once. If a test chat later fails, the account likely has no balance.</div>
       <div class="form-row firstlaunch-field">
         <label data-i18n="firstLaunch.ds.label">DeepSeek API Key</label>
         <input id="fl_deepseek_key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="sk-..." />
@@ -1954,7 +1967,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
     <div class="firstlaunch-step hide" id="flStepTavily">
       <h3 class="firstlaunch-title" data-i18n="firstLaunch.tv.title">Step 2 · Web search (optional)</h3>
       <p class="firstlaunch-text" data-i18n="firstLaunch.tv.text">Without this you can still chat — search and page fetch stay off.</p>
-      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.tv.tutorial">Browser: <b>https://app.tavily.com</b><br>Sign up (no card)<br>Copy the <b>tvly-</b> key<br>1,000 free credits/month; skip if you only want chat for now</div>
+      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.tv.tutorial">Browser: <b>https://app.tavily.com</b> → sign up → copy the <b>tvly-</b> key.</div>
       <div class="form-row firstlaunch-field">
         <label data-i18n="firstLaunch.tv.label">Tavily API Key</label>
         <input id="fl_tavily_key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="tvly-..." />
@@ -1968,7 +1981,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
     <div class="firstlaunch-step hide" id="flStepSettings">
       <h3 class="firstlaunch-title" data-i18n="firstLaunch.settings.title">Add your keys in Settings</h3>
-      <p class="firstlaunch-text" data-i18n="firstLaunch.settings.text">Nothing is set up yet. These are the exact taps:</p>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.settings.text">Open Settings and paste your DeepSeek / other keys. You can also look around first with no keys.</p>
       <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.settings.tutorial">After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is not on that tab — open the <b>General</b> tab and paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b></div>
       <div class="firstlaunch-actions">
         <button type="button" class="btn primary firstlaunch-btn" id="flSettingsOk" data-i18n="firstLaunch.settings.ok">OK</button>
@@ -1978,8 +1991,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
     <div class="firstlaunch-step hide" id="flStepPermissions">
       <h3 class="firstlaunch-title" data-i18n="firstLaunch.perm.title">Permissions</h3>
-      <p class="firstlaunch-text" data-i18n="firstLaunch.perm.text">Chat only needs internet.</p>
-      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.perm.tutorial">Camera / mic / location are for capture, voice, maps, or a micro-app that uses them.<br>App files and Android 10+ Downloads save do not need a storage permission.<br>System settings may list these because the app can use them later. You can deny and still chat.</div>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.perm.text">Chat needs internet, not camera, mic, or storage.</p>
+      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.perm.tutorial">Files the app already saved need no storage permission. On Android 10+, the current Downloads save uses MediaStore and does not show a storage dialog.<br>Camera, mic, and location are for those features or a micro-app that uses them.<br>Android will ask now. You can deny and still chat.</div>
       <div class="firstlaunch-actions">
         <button type="button" class="btn primary firstlaunch-btn" id="flPermContinue" data-i18n="firstLaunch.perm.continue">Continue</button>
         <button type="button" class="btn ghost firstlaunch-btn" id="flPermBack" data-i18n="firstLaunch.back">Back</button>
@@ -2772,24 +2785,24 @@ const I18N = {
     "help.tab.composer":"Composer",
     "help.tab.sidebar":"Sidebar",
 
-    "help.overview.lead":"OmniConduit has three modes: Chat, Plan, Code.\nThe tabs at the top switch mode. Each mode has its own chat, model, and settings.\n\nChat and Plan talk in the transcript.\nCode builds one index.html micro-app you can run in the shell.\n\nTheme, language, models, and prompts are in Settings → General.\nThis ? page is Help. Back closes it.\n\nKeys and chats stay on this device (localStorage).\nNothing is sent except to the API you configured.\nExport / Import is in the sidebar footer.",
+    "help.overview.lead":"OmniConduit has three modes: Chat, Plan, Code.\nThe tabs at the top switch mode. Each mode has its own chat, model, and settings.\n\nChat and Plan talk in the transcript.\nCode builds one index.html micro-app you can run in the shell.\n\nTheme, language, models, and prompts are in Settings → General.\n\nKeys and chats stay on this device (localStorage).\nNothing is sent except to the API you configured.",
 
     "help.chat.lead":"Use Chat for normal talk. This mode has its own conversation and model.",
     "help.chat.composer":"Chat / Plan / Code — switch mode; Chat is highlighted here.\nModel dropdown — which model answers.\nShort / Normal / Detailed — how long replies should be.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n🔍 web search — turn web search on or off.\n🗑 trash — delete the last turn.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
-    "help.chat.tips":"Tap a chat image to view it full-screen; long-press to save it.\nLong-press empty Send for 2 seconds to open Chat Debug.\nEach mode remembers its own model and reply length.",
+    "help.chat.tips":"Tap a chat image to view it full-screen; long-press to save it.\nOn a new chat with no messages and an empty composer, long-press Send to turn Continuity on or off.\nContinuity keeps a running canon for long, structured work (thesis, lab notes, event plans, stories, and the like) so later turns stay consistent. It is not roleplay-only.\nDo not use Continuity on chats with no stable structure. Merges cost extra tokens.",
 
     "help.sidebar.lead":"Each mode has its own sidebar contents — its own chat list, its own sessions. The buttons around that list are shared by every mode.",
-    "help.sidebar.body":"☰ — opens the sidebar on a phone.\n🔍 — search chats in the current mode.\n☆ — show starred chats only.\n? — this Help page.\n＋ New chat — start a fresh conversation in the current mode.\nChat list — the sessions for the mode you are in.\nSwipe a chat right — rename or delete it.\nStar a chat — keep it safe from cleanup.\n📝 Notepad — notes and to-dos.\n⚙ Settings — all configuration.\n⬇ Export — save a backup of your chats.\n⬆ Import — restore a backup.",
+    "help.sidebar.body":"☰ — opens the sidebar on a phone.\n🔍 — search chats in the current mode.\n☆ — show starred chats only.\n? — this Help page.\n＋ New chat — start a fresh conversation in the current mode.\nChat list — the sessions for the mode you are in.\nSwipe a chat right — rename it.\nSwipe a chat left — delete it.\nStar a chat — tap the star to the left of the title. Starred chats stay safe from cleanup.\nLong-press New chat — open Chat Debug for the current chat.\n📝 Notepad — notes and to-dos.\n⚙ Settings — all configuration.\n⬇ Export — save a backup of your chats.\n⬆ Import — restore a backup.",
 
     "help.plan.lead":"Plan settles what to build. It asks questions and writes the spec — it does not write app source.",
-    "help.plan.composer":"Chat / Plan / Code — switch mode; Plan is highlighted here.\nModel dropdown — the model that plans.\nShort / Normal / Detailed — how long replies should be.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n🔍 web search — turn web search on or off.\n🗑 trash — delete the last turn.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.\nLong-press empty Send — finalize the spec for Code (see Tips).",
-    "help.plan.tips":"Long-press empty Send to finalize specs for Code.\nThe summary uses the Code model, not the Plan model.\nIt is copied into a new Code session for you to edit before sending.\nWait for \"Planning complete, ready for handoff\" before handing off.\nPlan writes goals, steps and open questions — not HTML.\nAnswer its questions briefly; vague specs make vague apps.",
+    "help.plan.composer":"Chat / Plan / Code — switch mode; Plan is highlighted here.\nModel dropdown — the model that plans.\nShort / Normal / Detailed — how long replies should be.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n🔍 web search — turn web search on or off.\n🗑 trash — delete the last turn.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
+    "help.plan.tips":"Long-press empty Send hands the spec off as a prompt in a new Code session. Review or edit it there before you send.\nWait for \"Planning complete, ready for handoff\" before handing off.\nPlan writes goals, steps and open questions — not HTML.\nAnswer its questions briefly; vague specs make vague apps.",
 
     "help.code.lead":"Code builds one index.html micro-app and runs it in the shell. The source lives on the project desk, separate from the transcript.",
-    "help.code.composer":"Chat / Plan / Code — switch mode; Code is highlighted here.\nModel dropdown — the model that writes code.\nLight / Heavy — output budget (16k or 64k tokens), not tone.\n💡 or ⚙ — the code harness switch, NOT web search.\n💡 Auto: lit means the harness is on; tapping switches to Manual.\n⚙ Manual: tapping turns the harness on or off.\n🕘 version history and rollback for the desk file.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
-    "help.code.tips":"The 🗑 delete-last-turn button is hidden in Code — use 🕘 versions instead.\nThe first build is a full document; later turns edit the desk file.\nA message containing \"Would you kindly\" forces a full rebuild.\nAsk for one change at a time; small edits are safer than rewrites.\nSaved apps live on the device, not in the chat list.\nUse ← Code to leave a running app and return here.",
+    "help.code.composer":"Chat / Plan / Code — switch mode; Code is highlighted here.\nModel dropdown — the model that writes code.\nLight / Heavy — output budget (16k or 64k tokens), not tone.\nGrounding — whether the model edits the desk file with file tools or answers in the transcript. It follows the chat automatically; the 🔍 button shows and can override it.\n🕘 version history and rollback for the desk file.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
+    "help.code.tips":"The 🗑 delete-last-turn button is hidden in Code — use 🕘 versions instead.\nThe first build is a full document; later turns edit the desk file.\nA message containing \"Would you kindly\" writes to the desk file.\nAsk for one change at a time; small edits are safer than rewrites.\nSaved apps live on the device, not in the chat list.\nUse ← Code to leave a running app and return here.",
 
-    "help.settings.body":"Tap ⚙ Settings in the sidebar footer.\nProviders is the tab you need first — base URL, API key, model list.\nGeneral holds theme, language, models and prompts.\nData finds and deletes old chats, and shows storage use.\nCosts holds rate cards; About holds the version.\nSave applies your changes; Cancel discards them.\nExport and Import are not here — they live in the sidebar; see Sidebar.",
+    "help.settings.body":"Tap ⚙ Settings in the sidebar footer.\nProviders is the tab you need first — base URL, API key, model list.\nGeneral holds theme, language, models and prompts.\nData finds and deletes old chats, and shows storage use.\nSave applies your changes; Cancel discards them.\n\nCosts: one rate card per model in the chat picker, in USD per 1M tokens.\nNumbers are estimates from token counts, not a bill from the provider.\nUpdate asks a costing model (with web search) for current prices; Edit opens the card JSON.\nDeepSeek cards split peak and off-peak, using the account time zone you set.",
     "notepad.msg.save":"Save to notepad",
     "notepad.msg.save.title":"Save this message as a note in the notepad",
     "notepad.md.bold":"Bold (**text**)",
@@ -3132,8 +3145,8 @@ const I18N = {
     "modal.save":"Save",
     "modal.ok":"OK",
     "firstLaunch.title":"Welcome to OmniConduit",
-    "firstLaunch.choose.text":"Chat / Plan / Code in one shell, on your own keys. Nothing billed through this app. Keys stay on this device.",
-    "firstLaunch.choose.help":"Later, tap <b>☰</b> at the top-left to open the sidebar, then tap <b class=\"fl-help-mark\">❓</b> Help.",
+    "firstLaunch.choose.text":"Chat / Plan / Code in one shell. Nothing billed through this app. Keys stay on this device.",
+    "firstLaunch.choose.help":"Open the sidebar (top-left), then tap the red ? for Help.",
     "firstLaunch.choose.recommended":"Use recommended setup → DeepSeek + Tavily",
     "firstLaunch.choose.settings":"I’ll set keys in Settings",
     "firstLaunch.back":"Back",
@@ -3141,20 +3154,20 @@ const I18N = {
     "firstLaunch.finish":"Finish",
     "firstLaunch.ds.title":"Step 1 · DeepSeek key",
     "firstLaunch.ds.text":"Chat, Plan and Code all run on this key.",
-    "firstLaunch.ds.tutorial":"On your phone browser open <b>https://platform.deepseek.com</b> (not the chatbot site)<br>Sign up / log in<br>API keys → Create → copy the <b>sk-</b> key once<br>If a test chat later fails, the account likely has no balance — top up there",
+    "firstLaunch.ds.tutorial":"On your phone browser open <b>https://platform.deepseek.com</b> (not the chatbot site) → sign up / log in → API keys → Create → copy the <b>sk-</b> key once. If a test chat later fails, the account likely has no balance.",
     "firstLaunch.ds.label":"DeepSeek API Key",
     "firstLaunch.tv.title":"Step 2 · Web search (optional)",
     "firstLaunch.tv.text":"Without this you can still chat — search and page fetch stay off.",
-    "firstLaunch.tv.tutorial":"Browser: <b>https://app.tavily.com</b><br>Sign up (no card)<br>Copy the <b>tvly-</b> key<br>1,000 free credits/month; skip if you only want chat for now",
+    "firstLaunch.tv.tutorial":"Browser: <b>https://app.tavily.com</b> → sign up → copy the <b>tvly-</b> key.",
     "firstLaunch.tv.label":"Tavily API Key",
     "firstLaunch.tv.skip":"Skip Tavily for now",
     "firstLaunch.settings.title":"Add your keys in Settings",
-    "firstLaunch.settings.text":"Nothing is set up yet. These are the exact taps:",
+    "firstLaunch.settings.text":"Open Settings and paste your DeepSeek / other keys. You can also look around first with no keys.",
     "firstLaunch.settings.tutorial":"After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is not on that tab — open the <b>General</b> tab and paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b>",
     "firstLaunch.settings.ok":"OK",
     "firstLaunch.perm.title":"Permissions",
-    "firstLaunch.perm.text":"Chat only needs internet.",
-    "firstLaunch.perm.tutorial":"Camera / mic / location are for capture, voice, maps, or a micro-app that uses them.<br>App files and Android 10+ Downloads save do not need a storage permission.<br>System settings may list these because the app can use them later. You can deny and still chat.",
+    "firstLaunch.perm.text":"Chat needs internet, not camera, mic, or storage.",
+    "firstLaunch.perm.tutorial":"Files the app already saved need no storage permission. On Android 10+, the current Downloads save uses MediaStore and does not show a storage dialog.<br>Camera, mic, and location are for those features or a micro-app that uses them.<br>Android will ask now. You can deny and still chat.",
     "firstLaunch.perm.continue":"Continue",
     "resetFirstLaunch.title":"Reset first launch?",
     "resetFirstLaunch.text":"This only shows the welcome page again on next open. Your chats, API keys, theme and settings are not touched.",
@@ -3410,24 +3423,24 @@ const I18N = {
     "help.tab.tips":"小技巧",
     "help.tab.composer":"输入区",
     "help.tab.sidebar":"侧栏",
-    "help.overview.lead":"OmniConduit 有三个模式：对话、规划、代码。\n顶部的标签页用来切换模式。每个模式有自己的对话、模型和设置。\n\n对话和规划在聊天记录里交流。\n代码模式会做出一个可在外壳中运行的 index.html 小应用。\n\n主题、语言、模型和提示词都在 设置 → 通用 里。\n这个 ? 页面就是帮助。按返回即可关闭。\n\n密钥和聊天记录都留在这台设备上（localStorage）。\n除了你自己配置的 API，不会发送到任何地方。\n导出 / 导入 在侧栏底部。",
+    "help.overview.lead":"OmniConduit 有三个模式：对话、规划、代码。\n顶部的标签页用来切换模式。每个模式有自己的对话、模型和设置。\n\n对话和规划在聊天记录里交流。\n代码模式会做出一个可在外壳中运行的 index.html 小应用。\n\n主题、语言、模型和提示词都在 设置 → 通用 里。\n\n密钥和聊天记录都留在这台设备上（localStorage）。\n除了你自己配置的 API，不会发送到任何地方。",
 
     "help.chat.lead":"日常聊天用对话模式。这个模式有自己的对话和模型。",
     "help.chat.composer":"对话 / 规划 / 代码 —— 切换模式；这里高亮的是对话。\n模型下拉 —— 由哪个模型回答。\n短 / 普通 / 详细 —— 回复要多长。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n🔍 联网搜索 —— 打开或关闭联网搜索。\n🗑 垃圾桶 —— 删除最后一轮。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
-    "help.chat.tips":"点聊天里的图片可以全屏查看；长按则是保存。\n在对话模式长按空的发送键 2 秒，打开对话调试。\n每个模式各自记住自己的模型和回复长度。",
+    "help.chat.tips":"点聊天里的图片可以全屏查看；长按则是保存。\n在没有任何消息、输入框也为空的新对话里，长按发送键可以开启或关闭连续性。\n连续性为长期、结构化的写作（论文、实验记录、活动方案、故事等）保留一份持续更新的正典，让后面的轮次保持一致。它不是只能用来角色扮演。\n没有稳定结构的对话不要开启连续性。合并会额外消耗 token。",
 
     "help.sidebar.lead":"每个模式有各自的侧栏内容 —— 各自的对话列表、各自的会话。列表周围的按钮是所有模式共用的。",
-    "help.sidebar.body":"☰ —— 手机上打开侧栏。\n🔍 —— 在当前模式里搜索对话。\n☆ —— 只看已加星的对话。\n? —— 本帮助页。\n＋ 新建对话 —— 在当前模式里开始一段新对话。\n对话列表 —— 当前模式下的所有会话。\n对话向右滑 —— 重命名或删除。\n给对话加星 —— 清理时不会被删掉。\n📝 记事本 —— 笔记和待办。\n⚙ 设置 —— 所有配置。\n⬇ 导出 —— 备份你的对话。\n⬆ 导入 —— 恢复备份。",
+    "help.sidebar.body":"☰ —— 手机上打开侧栏。\n🔍 —— 在当前模式里搜索对话。\n☆ —— 只看已加星的对话。\n? —— 本帮助页。\n＋ 新建对话 —— 在当前模式里开始一段新对话。\n对话列表 —— 当前模式下的所有会话。\n对话向右滑 —— 重命名。\n对话向左滑 —— 删除。\n给对话加星 —— 点标题左边的星标。已加星的对话不会被清理掉。\n长按「新建对话」—— 为当前对话打开对话调试。\n📝 记事本 —— 笔记和待办。\n⚙ 设置 —— 所有配置。\n⬇ 导出 —— 备份你的对话。\n⬆ 导入 —— 恢复备份。",
 
     "help.plan.lead":"规划模式负责定清楚要做什么。它提问并写出规格 —— 不写应用源码。",
-    "help.plan.composer":"对话 / 规划 / 代码 —— 切换模式；这里高亮的是规划。\n模型下拉 —— 负责规划的模型。\n短 / 普通 / 详细 —— 回复要多长。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n🔍 联网搜索 —— 打开或关闭联网搜索。\n🗑 垃圾桶 —— 删除最后一轮。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。\n长按空的发送键 —— 为代码模式定稿规格（见小技巧）。",
-    "help.plan.tips":"长按空的发送键，为代码模式定稿规格。\n这份总结用的是代码模式的模型，不是规划模式的。\n它会复制进一个新的代码会话，你可以先改再发。\n等到出现 “Planning complete, ready for handoff” 再交接。\n规划写的是目标、步骤和待确认的问题 —— 不是 HTML。\n它的提问尽量简短回答；规格含糊，做出来的东西也含糊。",
+    "help.plan.composer":"对话 / 规划 / 代码 —— 切换模式；这里高亮的是规划。\n模型下拉 —— 负责规划的模型。\n短 / 普通 / 详细 —— 回复要多长。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n🔍 联网搜索 —— 打开或关闭联网搜索。\n🗑 垃圾桶 —— 删除最后一轮。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
+    "help.plan.tips":"长按空的发送键，会把规格作为一条提示词交接到新的代码会话。发送前可以在那里先看或先改。\n等到出现 “Planning complete, ready for handoff” 再交接。\n规划写的是目标、步骤和待确认的问题 —— 不是 HTML。\n它的提问尽量简短回答；规格含糊，做出来的东西也含糊。",
 
     "help.code.lead":"代码模式会做出一个 index.html 小应用，并在外壳里运行它。源码放在项目台面上，和聊天记录分开。",
-    "help.code.composer":"对话 / 规划 / 代码 —— 切换模式；这里高亮的是代码。\n模型下拉 —— 负责写代码的模型。\n轻 / 重 —— 输出预算（16k 或 64k token），不是语气。\n💡 或 ⚙ —— 代码线束开关，不是联网搜索。\n💡 自动：亮起表示线束已开；点一下切到手动。\n⚙ 手动：点一下开或关线束。\n🕘 台面文件的版本历史与回滚。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
-    "help.code.tips":"代码模式里 🗑 删除最后一轮是隐藏的 —— 请改用 🕘 版本。\n第一次构建输出完整文档；之后的轮次是改台面文件。\n消息里含 “Would you kindly” 会强制整体重建。\n一次只改一件事；小改动比整篇重写安全。\n保存的应用在设备上，不在对话列表里。\n点 ← 代码 可从运行中的应用返回这里。",
+    "help.code.composer":"对话 / 规划 / 代码 —— 切换模式；这里高亮的是代码。\n模型下拉 —— 负责写代码的模型。\n轻 / 重 —— 输出预算（16k 或 64k token），不是语气。\n接地 —— 模型是用文件工具改台面文件，还是只在对话里回答。它跟着对话自动切换；🔍 按钮会显示状态，也可以手动改。\n🕘 台面文件的版本历史与回滚。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
+    "help.code.tips":"代码模式里 🗑 删除最后一轮是隐藏的 —— 请改用 🕘 版本。\n第一次构建输出完整文档；之后的轮次是改台面文件。\n消息里含 “Would you kindly” 会写入台面文件。\n一次只改一件事；小改动比整篇重写安全。\n保存的应用在设备上，不在对话列表里。\n点 ← 代码 可从运行中的应用返回这里。",
 
-    "help.settings.body":"点侧栏底部的 ⚙ 设置。\n第一个要配的是模型供应商 —— Base URL、API Key、模型列表。\n通用里放主题、语言、模型和提示词。\n数据用来查找和删除旧对话，并显示占用空间。\n费用里是费率卡；说明里是版本信息。\n保存才会生效；取消会丢弃改动。\n导出和导入不在这里 —— 它们在侧栏，见「侧栏」页。",
+    "help.settings.body":"点侧栏底部的 ⚙ 设置。\n第一个要配的是模型供应商 —— Base URL、API Key、模型列表。\n通用里放主题、语言、模型和提示词。\n数据用来查找和删除旧对话，并显示占用空间。\n保存才会生效；取消会丢弃改动。\n\n费用：聊天选择器里每个模型一张价目卡，单位是美元 / 百万 token。\n这些数字是按 token 数估算的，不是供应商的账单。\nUpdate 会用计价模型（需要联网搜索）查当前价格；Edit 打开该卡片的 JSON。\nDeepSeek 的卡片会按你设置的账户时区区分峰时与谷时。",
     "notepad.msg.save":"存入记事本",
     "notepad.msg.save.title":"把这条消息存为记事本中的一条笔记",
     "notepad.md.bold":"加粗（**文字**）",
@@ -3770,29 +3783,29 @@ const I18N = {
     "modal.save":"保存",
     "modal.ok":"确定",
     "firstLaunch.title":"欢迎使用 OmniConduit",
-    "firstLaunch.choose.text":"对话 / 规划 / 代码，同一个外壳，全部使用你自己的 Key。本应用不经手任何计费，Key 只留在这台设备上。",
-    "firstLaunch.choose.help":"以后点左上角的 <b>☰</b> 打开侧栏，再点 <b class=\"fl-help-mark\">❓</b> 帮助。",
-    "firstLaunch.choose.recommended":"使用推荐配置 → DeepSeek + Tavily",
-    "firstLaunch.choose.settings":"我自己去设置里填 Key",
+    "firstLaunch.choose.text":"聊天、计划、代码都在同一个界面。本应用不代收模型费用。密钥只存在本机。",
+    "firstLaunch.choose.help":"打开左上角侧栏，点红色 ? 查看帮助。",
+    "firstLaunch.choose.recommended":"使用推荐设置 → DeepSeek + Tavily",
+    "firstLaunch.choose.settings":"我稍后在设置里填写密钥",
     "firstLaunch.back":"返回",
     "firstLaunch.continue":"继续",
     "firstLaunch.finish":"完成",
-    "firstLaunch.ds.title":"第 1 步 · DeepSeek Key",
-    "firstLaunch.ds.text":"对话、规划、代码都靠这个 Key 运行。",
-    "firstLaunch.ds.tutorial":"用手机浏览器打开 <b>https://platform.deepseek.com</b>（不是聊天站点）<br>注册 / 登录<br>API keys → Create → 复制一次性的 <b>sk-</b> Key<br>如果之后测试对话失败，多半是账户没有余额 —— 去那里充值",
+    "firstLaunch.ds.title":"第 1 步 · DeepSeek 密钥",
+    "firstLaunch.ds.text":"聊天、计划、代码都用这把密钥。",
+    "firstLaunch.ds.tutorial":"在手机浏览器打开 <b>https://platform.deepseek.com</b>（不是对话网站）→ 注册/登录 → API keys → 创建 → 复制 <b>sk-</b> 密钥。若测试对话失败，多半是账户没余额。",
     "firstLaunch.ds.label":"DeepSeek API Key",
-    "firstLaunch.tv.title":"第 2 步 · 联网搜索（可选）",
-    "firstLaunch.tv.text":"不填也能聊天 —— 只是搜索和网页抓取保持关闭。",
-    "firstLaunch.tv.tutorial":"浏览器打开：<b>https://app.tavily.com</b><br>注册（不需要信用卡）<br>复制 <b>tvly-</b> Key<br>每月 1000 免费额度；只想先聊天就跳过",
+    "firstLaunch.tv.title":"第 2 步 · 网络搜索（可选）",
+    "firstLaunch.tv.text":"不填也能聊天，只是搜索和网页抓取不可用。",
+    "firstLaunch.tv.tutorial":"浏览器打开 <b>https://app.tavily.com</b> → 注册 → 复制 <b>tvly-</b> 密钥。",
     "firstLaunch.tv.label":"Tavily API Key",
     "firstLaunch.tv.skip":"暂时跳过 Tavily",
-    "firstLaunch.settings.title":"在设置里填入 Key",
-    "firstLaunch.settings.text":"目前还没有任何配置。具体步骤如下：",
-    "firstLaunch.settings.tutorial":"点 OK 之后，点侧边栏左下角的 <b>⚙ 设置</b><br>第一个标签页是 <b>供应商</b>，第一块是 <b>🟢 DeepSeek</b>，把 Key 粘贴到 <b>API Key</b>（<b>sk-...</b>）<br>Tavily 不在这个标签页 —— 打开 <b>通用</b> 标签页，需要搜索就粘贴 <b>tvly-...</b><br>点 <b>保存</b>",
+    "firstLaunch.settings.title":"在设置中添加密钥",
+    "firstLaunch.settings.text":"打开设置，把 DeepSeek / 其他密钥贴进去。没有密钥也可以先看界面。",
+    "firstLaunch.settings.tutorial":"点 OK 之后，点侧边栏左下角的 <b>⚙ 设置</b><br>第一个标签页是 <b>供应商</b>，第一块是 <b>🟢 DeepSeek</b>，把密钥粘贴到 <b>API Key</b>（<b>sk-...</b>）<br>Tavily 不在这个标签页 —— 打开 <b>通用</b> 标签页，需要搜索就粘贴 <b>tvly-...</b><br>点 <b>保存</b>",
     "firstLaunch.settings.ok":"确定",
-    "firstLaunch.perm.title":"权限",
-    "firstLaunch.perm.text":"聊天只需要联网。",
-    "firstLaunch.perm.tutorial":"相机 / 麦克风 / 定位用于拍照、语音、地图，或需要它们的微应用。<br>应用文件和 Android 10+ 的下载保存不需要存储权限。<br>系统设置里可能会列出这些权限，因为应用之后可能用到。你可以拒绝，照样能聊天。",
+    "firstLaunch.perm.title":"权限说明",
+    "firstLaunch.perm.text":"聊天只需要网络，不需要相机、麦克风或存储权限。",
+    "firstLaunch.perm.tutorial":"应用自己保存的文件不需要存储权限。Android 10 以上，按现在的方式保存到下载目录走 MediaStore，不会弹出存储权限。<br>相机、麦克风、定位只在用到拍照/录音/地图，或微应用需要时才用。<br>接下来系统会询问权限。可以拒绝，之后仍能聊天。",
     "firstLaunch.perm.continue":"继续",
     "resetFirstLaunch.title":"重置首次启动？",
     "resetFirstLaunch.text":"这只会让欢迎页在下次打开时再次出现。你的对话、API Key、主题和设置都不会被改动。",
@@ -3972,6 +3985,158 @@ function setLang(lang){
 /* ------------------------- Welcome chat ------------------------- */
 const WELCOME_SUGGESTIONS = ["welcome.q1","welcome.q2","welcome.q3","welcome.q4"];
 const WELCOME_TIP_KEYS = ["welcome.tip.1","welcome.tip.2","welcome.tip.3","welcome.tip.4","welcome.tip.5"];
+
+/* ------------------- Empty-landing one-liner tips -------------------
+   Chrome, not canon: an emptyTipKey is display-only and never enters
+   chat.messages, the system prompt, or the Continuity CANON.
+   SOURCE OF TRUTH IS HELP + COMPOSER TEXT. There is no parallel tip catalog:
+   a tip id is either a bare i18n key (composer.input.placeholder.<mode>) or
+   "<helpKey>#<hash-of-line>" pointing at one line of an existing multi-line
+   Help blob. Pools are built at call time from those blobs, so editing Help
+   automatically edits the tips.
+   Stored id is the KEY, never the English sentence, so switching language
+   re-renders the same tip in ZH.
+   TWO pools. "general" (plain chat) teaches chat; "build" is the shared
+   Plan + Code pool, so an empty Plan landing already shows Code facts. A
+   shared pool does NOT mean a shared key: emptyTipKey lives on the chat, and
+   every mode has its own chat, so Chat and Plan never overwrite each other.
+   Picked once per chat and re-used on every re-render; re-rolled only when the
+   stored id is missing or has dropped out of this mode's pool (Help text is
+   treated as data that will grow and shrink — a stale id re-rolls). */
+/* Which Help blob feeds which mode, and which lines are skipped.
+   `skip` holds help KEYS whose lines are excluded wholesale, plus line ids.
+   Matching is on ids/keys, never on English text, so it survives copy edits
+   and language switches.
+   Skipped by design, and why:
+     help.overview.lead  — Overview; hero copy already says this.
+     help.sidebar.body   — sidebar mechanics; the tips are about the mode.
+     help.settings.body  — Settings; not a landing-tip topic.
+     help.plan.composer / help.code.composer — per-control lists, not tips.
+     empty.subtitle.*    — that IS the hero directly above the tip line. */
+const EMPTY_TIP_SOURCES = {
+  general: {
+    helpKeys: ["help.chat.tips"],
+    composerKey: "composer.input.placeholder.general",
+    skipKeys: ["help.overview.lead", "help.sidebar.body", "help.settings.body",
+               "help.plan.composer", "help.code.composer"],
+    skip: []
+  },
+  build: {
+    helpKeys: ["help.plan.tips", "help.code.tips"],
+    /* Plan and Code composer lines are omitted: both are run-ons after the
+       Help edit, so they would read badly as one-liners. */
+    composerKeys: [],
+    skipKeys: ["help.overview.lead", "help.sidebar.body", "help.settings.body",
+               "help.plan.composer", "help.code.composer"],
+    skip: []
+  }
+};
+/* Stable, language-independent id for one line of a Help blob.
+   The id encodes the line INDEX, not a hash of the text: the ZH twin must keep
+   the same line breaks (same contract as split("\n") in the Help renderer), so
+   index N is the same sentence in every language. A hash of the English text is
+   mixed in so that a REWORDED line gets a new id and thereby re-rolls, instead
+   of silently showing different text under an old id. */
+function emptyTipLineHash(text){
+  const s = String(text == null ? "" : text);
+  let h = 5381;
+  for(let i=0;i<s.length;i++) h = ((h<<5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+/* Split a Help blob the same way the Help renderer does, and return
+   [{id, idx, text}] for the lines worth showing as a tip.
+   Blank lines are dropped (help.overview.lead uses them as paragraph breaks).
+   The id is "<key>#<englishLineNo>.<hash>"; the line number is what resolution
+   uses for the active language, the hash only guards against a rewrite. */
+function emptyTipLinesForKey(key){
+  const raw = I18N.en[key];
+  if(typeof raw !== "string" || !raw) return [];
+  const out = [];
+  const seen = Object.create(null);
+  raw.split("\n").forEach((line, idx)=>{
+    const text = String(line).trim();
+    if(!text) return;              /* blank line: paragraph break, not a tip */
+    const id = key + "#" + idx + "." + emptyTipLineHash(text);
+    if(seen[id]) return;           /* duplicate line in one blob: keep one */
+    seen[id] = true;
+    out.push({ id: id, idx: idx, text: text });
+  });
+  return out;
+}
+/* Build the pool for a mode. Composer keys go in first (they are the most
+   direct "what do I type here" line); Help lines follow. */
+function emptyTipPoolForMode(mode){
+  const src = (mode === "plan" || mode === "code") ? EMPTY_TIP_SOURCES.build
+                                                   : EMPTY_TIP_SOURCES.general;
+  const pool = [];
+  const skipIds = src.skip || [];
+  const keys = [];
+  if(src.composerKey) keys.push(src.composerKey);
+  if(src.composerKeys) src.composerKeys.forEach(k=>keys.push(k));
+  for(const k of keys){
+    if(skipIds.indexOf(k) !== -1) continue;
+    const v = I18N.en[k];
+    if(typeof v === "string" && v.trim()) pool.push(k);
+  }
+  for(const hk of src.helpKeys){
+    /* A whole blob is excluded by leaving it out of helpKeys; `skip` here
+       removes individual lines by id. */
+    if((src.skipKeys || []).indexOf(hk) !== -1) continue;
+    for(const line of emptyTipLinesForKey(hk)){
+      if(skipIds.indexOf(line.id) !== -1) continue;
+      pool.push(line.id);
+    }
+  }
+  return pool;
+}
+/* Resolve a stored tip id to display text for the ACTIVE language.
+   Returns "" when the id no longer resolves (the line was edited away), so the
+   caller re-rolls instead of showing a raw key name.
+   The line is located by INDEX in the active language's blob — the hash only
+   confirms the English line is still the one this id was minted for. */
+function emptyTipText(tipId){
+  if(!tipId) return "";
+  const hashAt = tipId.indexOf("#");
+  if(hashAt < 0){
+    /* Bare i18n key (a composer line). */
+    const v = t(tipId);
+    return (v && v !== tipId) ? v : "";
+  }
+  const key = tipId.slice(0, hashAt);
+  const spec = tipId.slice(hashAt + 1);
+  const dot = spec.indexOf(".");
+  const idx = Number(dot < 0 ? spec : spec.slice(0, dot));
+  if(!isFinite(idx) || idx < 0) return "";
+  /* Guard: the English line at this index must still hash to the stored value,
+     otherwise the blob was reordered/reworded and this id is stale. */
+  const enRaw = I18N.en[key];
+  if(typeof enRaw !== "string" || !enRaw) return "";
+  const enLines = enRaw.split("\n");
+  const enLine = enLines[idx] == null ? "" : String(enLines[idx]).trim();
+  if(!enLine) return "";
+  if(dot >= 0 && emptyTipLineHash(enLine) !== spec.slice(dot+1)) return "";
+  /* Show the same index in the active language. Falls back to English when the
+     ZH twin is missing or shorter, so a tip can never render empty. */
+  const active = t(key);
+  if(typeof active === "string" && active !== key){
+    const alias = active.split("\n");
+    const hit = alias[idx] == null ? "" : String(alias[idx]).trim();
+    if(hit) return hit;
+  }
+  return enLine;
+}
+/* Returns the stable id for this chat, or "" when the pool is empty.
+   Mutates chat.emptyTipKey only when it must re-roll. */
+function pickEmptyTipKey(chat){
+  const pool = emptyTipPoolForMode(normalizeChatMode(chat && chat.mode));
+  if(!pool || !pool.length) return "";
+  const cur = chat.emptyTipKey;
+  /* A stored id stays only if it is still in the pool AND still resolves. */
+  if(cur && pool.indexOf(cur) !== -1 && emptyTipText(cur)) return cur;
+  const next = pool[Math.floor(Math.random()*pool.length)];
+  chat.emptyTipKey = next;
+  return next;
+}
 function hasConfiguredLLM(){
   const cfg = state && state.config; if(!cfg) return false;
   const names = ["openai","kimi","claude","gemini","ollama"].concat(compatProviderIds());
@@ -9198,10 +9363,23 @@ function renderMessages(){
     const subKey = "empty.subtitle."+mode;
     const title = t(titleKey) !== titleKey ? t(titleKey) : t("empty.title");
     const sub = t(subKey) !== subKey ? t(subKey) : t("empty.subtitle");
+    /* One stable tip line under the hero. Re-used across re-renders (mode
+       switch, save/repaint); re-rolled only when missing or out of the pool.
+       Display-only: never pushes a message, never touches the system prompt
+       or the Continuity CANON. */
+    let tipKey = "";
+    if(chat){
+      tipKey = pickEmptyTipKey(chat);
+    }else{
+      const pool = emptyTipPoolForMode(mode);
+      if(pool && pool.length) tipKey = pool[Math.floor(Math.random()*pool.length)];
+    }
+    const tip = tipKey ? emptyTipText(tipKey) : "";
     box.innerHTML = `
       <div class="empty-state">
         <h2>${escapeHtml(title)}</h2>
         <p>${escapeHtml(sub)}</p>
+        ${tip && tip !== tipKey ? `<p class="empty-tip">${escapeHtml(tip)}</p>` : ""}
       </div>`;
     return;
   }
@@ -13060,8 +13238,11 @@ function validateCostCard(obj){
   if(unit !== COST_CARD_UNIT) return fail("unit must be " + COST_CARD_UNIT);
   const source = String(obj.usd_source || "");
   if(COST_CARD_SOURCES.indexOf(source) < 0) return fail("usd_source must be official_usd or fx");
+  /* provider_host is a display/attribution label only — no pricing path reads it.
+     An OpenAI-compatible row (compatN) whose base is a bare gateway used to fail
+     the whole card here over a cosmetic field, so an empty host is now allowed and
+     simply stays "". */
   const host = String(obj.provider_host || "").trim();
-  if(!host) return fail("provider_host required");
   const modelId = String(obj.model_id || "").trim();
   if(!modelId) return fail("model_id required");
   /* Peak is best-effort. The rates are what price a call, so a missing or
@@ -13069,18 +13250,48 @@ function validateCostCard(obj){
      normalizer already tried to repair the shape before we got here. */
   const peakN = costNormalizePeak(obj, obj.notes);
   const peak = peakN.peak;
+  /* Threshold bands are best-effort like peak: a band whose min_input_tokens the
+     extract model omitted, nulled, or blanked must COERCE to 0, not fail the whole
+     card. A real two-column price table ("<200k / >=200k long context") is the
+     common case and the model routinely drops the first band's floor, because 0 is
+     implied by "standard". Failing the card there threw away a good price sheet and
+     wrote a failed stub, which costCardIsStaleForQueue() then never retries.
+     Order of the loop matters: only the FIRST band may default to 0. Later bands
+     must state a real finite >= 0 number, so a genuine hole in the tiering still
+     fails loudly instead of silently collapsing two bands onto the same floor. */
   const thresholds = [];
   const rawTh = Array.isArray(obj.thresholds) ? obj.thresholds : [];
   for(const t of rawTh){
     if(!t || typeof t !== "object") continue;
-    const min = Number(t.min_input_tokens);
-    if(!Number.isFinite(min) || min < 0) return fail("threshold min_input_tokens must be >= 0");
+    const rawMin = t.min_input_tokens;
+    const blank = (rawMin === null || rawMin === undefined || String(rawMin).trim() === "");
+    let min;
+    if(blank && thresholds.length === 0){
+      min = 0;                                   /* first band: implied floor */
+    }else{
+      min = Number(rawMin);
+      if(!Number.isFinite(min) || min < 0){
+        return fail(blank
+          ? "threshold " + (thresholds.length + 1) + " min_input_tokens missing (only the first band may omit it)"
+          : "threshold min_input_tokens must be a finite number >= 0");
+      }
+    }
     const trio = cardRateTrio(t.rates);
     if(!trio) return fail("threshold rates invalid");
     const tPeak = costNormalizePeak(t, obj.notes).peak;
     thresholds.push({ min_input_tokens: min, rates: trio, peak: tPeak });
   }
   thresholds.sort((a,b) => a.min_input_tokens - b.min_input_tokens);
+  /* After sorting, every band but the first must sit strictly above the one before
+     it. Equal floors are an overlap (two bands claiming the same token count) and a
+     bad sort order is an inversion; both are real schema errors, so they fail with
+     a string that names the offending pair. */
+  for(let i=1; i<thresholds.length; i++){
+    const prev = thresholds[i-1].min_input_tokens;
+    const cur = thresholds[i].min_input_tokens;
+    if(cur === prev) return fail("threshold bands overlap at min_input_tokens " + cur);
+    if(cur < prev) return fail("threshold bands inverted at min_input_tokens " + cur + " < " + prev);
+  }
   const retrieved = String(obj.retrieved_at || "").trim();
   if(!retrieved) return fail("retrieved_at required");
   const ttlIn = Number(obj.ttl_days);
@@ -15928,7 +16139,7 @@ function costCardBadge(card){
 /* Writes the failure stub for a row so its badge reads "failed". Deliberately NOT
    routed through validateCostCard: a stub has no rates and would be rejected.
    It is a marker, never a price source. */
-function costCardSetFailed(providerId, modelId, error){
+function costCardSetFailed(providerId, modelId, error, lastRaw){
   try{
     if(!state.costs || typeof state.costs !== "object") state.costs = {};
     if(!state.costs.cards || typeof state.costs.cards !== "object") state.costs.cards = {};
@@ -15937,13 +16148,38 @@ function costCardSetFailed(providerId, modelId, error){
       error: String(error || "update_failed"),
       retrieved_at: new Date().toISOString(),
       model_id: modelId,
-      provider_host: hostOf(costCardBaseFor(providerId)) || ""
+      provider_host: hostOf(costCardBaseFor(providerId)) || "",
+      /* Evidence for the next debugging round: the exact pass-2 object that failed
+         validation (or a truncated string of whatever came back). Capped so a huge
+         or self-referential blob cannot bloat localStorage. Never read by the
+         calculator — costCardIsFailed() keys off ok:false alone. */
+      last_raw: costCardEvidenceValue(lastRaw)
     };
     state.costs.cards[costCardKey(providerId, modelId)] = stub;
     try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
     return stub;
   }catch(e){
     try{ console.warn("[costCard]", "failed stub write failed " + String((e && e.message) || e)); }catch(_){}
+    return null;
+  }
+}
+/* Shape-safe, size-capped evidence for a failed stub. Objects are kept as-is when
+   small enough to be useful; anything else becomes a truncated string. Never throws,
+   never returns undefined (JSON.stringify drops undefined keys, which would silently
+   reproduce the evidence-free stub this exists to prevent). */
+function costCardEvidenceValue(raw){
+  try{
+    if(raw === null || raw === undefined) return null;
+    let text;
+    if(typeof raw === "string") text = raw;
+    else { try{ text = JSON.stringify(raw); }catch(e){ text = String(raw); } }
+    if(typeof text !== "string") return null;
+    const CAP = 20000;
+    if(text.length > CAP) return { truncated:true, chars:text.length, head:text.slice(0, CAP) };
+    /* Keep a small parsed object structured (nicer in the Edit JSON box). */
+    if(raw && typeof raw === "object") return raw;
+    return text;
+  }catch(e){
     return null;
   }
 }
@@ -16076,6 +16312,14 @@ function costCardExtractSystemPrompt(){
     + "If notes already give official USD, usd_source=\"official_usd\", do not reconvert.\n"
     + "If notes have peak/off-peak, fill peak {input_miss,input_hit,output,timezone,days,ranges}.\n"
     + "If no peak in notes, peak:null.\n"
+    + "TWO-COLUMN / LONG-CONTEXT TABLES: if notes give a price tier at a token count\n"
+    + "(e.g. \"<200k input\" vs \">=200k\", or \"long context >= 200000 tokens\"), emit one\n"
+    + "threshold per column: thresholds[{min_input_tokens:0,rates:{...}},\n"
+    + "{min_input_tokens:<N>,rates:{...}}]. The FIRST band is always min_input_tokens:0.\n"
+    + "NEVER omit min_input_tokens on any band — write 0 explicitly. Bands are sorted\n"
+    + "ascending and must not share a floor. If notes give one flat price, thresholds:[] .\n"
+    + "Only token prices go in rates. Tool-call, search, image, or per-request fees are\n"
+    + "NOT token rates — leave them out (mention in notes if useful).\n"
     + "If no cache in notes, input_hit = input_miss and note that.\n"
     + "Schema: ok, estimate, provider_host, model_id, unit=usd_per_1m_tokens, usd_source,\n"
     + "rates{input_miss,input_hit,output}, peak, thresholds[], source_url, retrieved_at,\n"
@@ -16453,7 +16697,11 @@ async function costCardUpdateOnce(providerId, modelId, btnEl){
       costCardLog("validate: fail " + v.error);
       costCardStatus("Update: " + v.error);
       trace("return:validate");
-      return { ok:false, error:v.error };
+      /* Carry the offending pass-2 object back so the failed stub can store it.
+         Without this the stub recorded only an error string, which left the user
+         with a "failed" row, no card, and no way to see what the model actually
+         emitted — Edit JSON opened an empty template. */
+      return { ok:false, error:v.error, lastRaw:parsed };
     }
     costCardLog("validate: " + (v.peakDropped ? "ok (peak dropped)" : v.peakChanged ? "ok (peak normalized)" : "ok"));
     costCardLog("--- parsed card ---");
@@ -16512,7 +16760,10 @@ async function costCardUpdateRow(providerId, modelId, btnEl){
   const second = await costCardUpdateOnce(providerId, modelId, btnEl);
   if(second && second.ok) return second;
   const why = String((second && second.error) || reason);
-  try{ costCardSetFailed(providerId, modelId, why); }catch(e){}
+  /* Prefer the SECOND attempt's evidence; fall back to the first's. Either may be
+     absent (transport/parse failures carry none). */
+  const evidence = (second && second.lastRaw) || (first && first.lastRaw) || null;
+  try{ costCardSetFailed(providerId, modelId, why, evidence); }catch(e){}
   try{ if(typeof costCardLog === "function") costCardLog("FAILED twice (" + why + "): row marked failed"); }catch(e){}
   try{ renderCostCards(); }catch(e){}
   if(typeof costCardStatus === "function") costCardStatus("Update failed — needs Edit or Update");
@@ -17357,9 +17608,9 @@ function setNotepadTab(tab){
 function openFirstLaunch(){
   const el = document.getElementById("firstLaunchOverlay");
   if(!el) return;
-  /* Always reopen on step 0 with only that step visible, whatever step was last
-     active (Back/OK leave the last step's .hide state behind otherwise). */
-  setFirstLaunchStep("choose");
+  /* Always reopen on step 0 (language) with only that step visible, whatever step
+     was last active (Back/OK leave the last step's .hide state behind otherwise). */
+  setFirstLaunchStep("language");
   el.classList.remove("hide");
 }
 function closeFirstLaunch(){
@@ -17370,9 +17621,10 @@ function isFirstLaunchOpen(){
   const el = document.getElementById("firstLaunchOverlay");
   return !!(el && !el.classList.contains("hide"));
 }
-/* Step 0 = choose path. In-memory only: a reload restarts at step 0 and the boot
-   gate decides whether the overlay shows at all, so no LS field is needed. */
-let firstLaunchStep = "choose";
+/* Step 0 = language, then choose path. In-memory only: a reload restarts at step 0
+   and the boot gate decides whether the overlay shows at all, so no LS field here
+   (the chosen language DOES persist, via the shared state.lang key). */
+let firstLaunchStep = "language";
 /* Which step sent the user to the permissions page, so Back returns there.
    In-memory only, same as firstLaunchStep. */
 let firstLaunchPermReturn = "choose";
@@ -17380,6 +17632,15 @@ let firstLaunchPermReturn = "choose";
 function goFirstLaunchPermissions(from){
   firstLaunchPermReturn = from;
   setFirstLaunchStep("permissions");
+}
+/* Language step: writes the SAME key Settings uses (state.lang via setLang), so the
+   choice is not wizard-local. setLang() re-runs applyI18n(), which rewrites every
+   data-i18n / data-i18n-html node in the page — including all later first-launch
+   steps — so they are already translated before they are shown. No firstLaunchDone
+   here: picking a language is not finishing onboarding. */
+function firstLaunchPickLang(lang){
+  setLang(lang === "en" ? "en" : "zh");
+  setFirstLaunchStep("choose");
 }
 /* Branch B: the Settings tutorial is done. This no longer finishes onboarding —
    every route now lands on the permissions page, which owns firstLaunchDone. */
@@ -17389,8 +17650,8 @@ function firstLaunchOk(){
 /* Show exactly one step: every known step gets .hide except the active one.
    Runs for the overlay itself too, so opening always lands on a single step. */
 function setFirstLaunchStep(step){
-  const known = { choose:"flStepChoose", deepseek:"flStepDeepseek", tavily:"flStepTavily", settings:"flStepSettings", permissions:"flStepPermissions" };
-  firstLaunchStep = known[step] ? step : "choose";
+  const known = { language:"flStepLanguage", choose:"flStepChoose", deepseek:"flStepDeepseek", tavily:"flStepTavily", settings:"flStepSettings", permissions:"flStepPermissions" };
+  firstLaunchStep = known[step] ? step : "language";
   for(const key in known){
     const el = document.getElementById(known[key]);
     if(!el) continue;
@@ -18543,12 +18804,16 @@ function init(){
   /* Sidebar "?" opens Help. Theme now lives in Settings > General (see bindThemeSelect). */
   document.getElementById("helpBtn").onclick = ()=>{ closeMobileSidebar(); openHelp(); };
   document.getElementById("helpBack").onclick = closeHelp;
-  /* First-launch wizard: step 0 picks a path, branch A pastes keys in-overlay
-     (never opens Settings), branch B is a Settings tutorial with no key fields.
+  /* First-launch wizard: step 0 picks the language (writes the shared state.lang key),
+     then a path — branch A pastes keys in-overlay (never opens Settings), branch B is
+     a Settings tutorial with no key fields.
      setFirstLaunchStep is safe on a hidden overlay: it only toggles .hide. */
-  setFirstLaunchStep("choose");
+  setFirstLaunchStep("language");
+  document.getElementById("flLangEn").onclick = ()=>firstLaunchPickLang("en");
+  document.getElementById("flLangZh").onclick = ()=>firstLaunchPickLang("zh");
   document.getElementById("flChooseRecommended").onclick = ()=>setFirstLaunchStep("deepseek");
   document.getElementById("flChooseSettings").onclick = ()=>setFirstLaunchStep("settings");
+  document.getElementById("flChooseBack").onclick = ()=>setFirstLaunchStep("language");
   document.getElementById("flDeepseekContinue").onclick = ()=>setFirstLaunchStep("tavily");
   document.getElementById("flDeepseekBack").onclick = ()=>setFirstLaunchStep("choose");
   const flDsInput = document.getElementById("fl_deepseek_key");
