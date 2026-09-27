@@ -733,6 +733,9 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
    fixed inset:0, z-index 150, own body scroll. Blocks the shell beneath it. */
 .firstlaunch-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px;padding-top:max(24px,env(safe-area-inset-top));padding-bottom:max(24px,env(safe-area-inset-bottom));animation:reloadOvIn .18s ease}
 .firstlaunch-overlay.hide{display:none}
+/* Generic hide: the wizard toggles this class on every inactive step, so it must
+   win over the step's own display rules regardless of source order. */
+.hide{display:none !important}
 /* max-height + own scroll: the card grows to two inputs on small screens and must
    never push the buttons off-screen. Step switch swaps .hide between children. */
 .firstlaunch-card{width:min(92vw,460px);max-height:calc(100vh - 48px);overflow-y:auto;-webkit-overflow-scrolling:touch;text-align:center;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:26px 22px}
@@ -17326,7 +17329,11 @@ function setNotepadTab(tab){
    (state.firstLaunchDone); missing === false === show the page. */
 function openFirstLaunch(){
   const el = document.getElementById("firstLaunchOverlay");
-  if(el) el.classList.remove("hide");
+  if(!el) return;
+  /* Always reopen on step 0 with only that step visible, whatever step was last
+     active (Back/OK leave the last step's .hide state behind otherwise). */
+  setFirstLaunchStep("choose");
+  el.classList.remove("hide");
 }
 function closeFirstLaunch(){
   const el = document.getElementById("firstLaunchOverlay");
@@ -17345,13 +17352,17 @@ function firstLaunchOk(){
   saveState();
   closeFirstLaunch();
 }
-/* Show exactly one step. null / unknown id resets to step 0 while still open. */
+/* Show exactly one step: every known step gets .hide except the active one.
+   Runs for the overlay itself too, so opening always lands on a single step. */
 function setFirstLaunchStep(step){
   const known = { choose:"flStepChoose", deepseek:"flStepDeepseek", tavily:"flStepTavily", settings:"flStepSettings" };
   firstLaunchStep = known[step] ? step : "choose";
   for(const key in known){
     const el = document.getElementById(known[key]);
-    if(el) el.classList.toggle("hide", key !== firstLaunchStep);
+    if(!el) continue;
+    /* Only the active step is visible; all others get .hide (display:none !important). */
+    if(key === firstLaunchStep) el.classList.remove("hide");
+    else el.classList.add("hide");
   }
   if(firstLaunchStep === "deepseek"){
     /* Do not restore a cancelled paste, and do not re-enable Continue off stale text. */
