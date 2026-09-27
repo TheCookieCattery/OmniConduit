@@ -6638,13 +6638,33 @@ function renameChat(id){
 }
 /* Star / unstar a chat. A starred ("fav") chat is immortal: deleteChat refuses it
    and the persistence caps in cloneStateForStorage never trim it. updatedAt is
-   stamped here so chat recency has a real write path (the field was read-only). */
+   stamped here so chat recency has a real write path (the field was read-only).
+
+   fav MUST reach chats/<slug>.json, not just LS: with C5-evict armed
+   cloneStateForStorage() sets chats = [], so the LS save below cannot carry the
+   flag, and a cold start rebuilds every slot from the per-chat file (the C5c
+   merge / C5b hydrate path). Without the disk write the star was RAM-only and
+   reverted on relaunch. saveState() is still called, and still writes the
+   evicted (chats-less) payload — chats[] are deliberately NOT put back in LS.
+
+   Uses the existing per-chat writer: flushChatToDisk() -> chatPersistNow() +
+   chatIndexPersist(). That is a DELIBERATE one-chat immediate write, not
+   chatPersistDebounced(): a star is a single discrete tap with no stream to
+   coalesce against, and the host has no pagehide/beforeunload/onPause JS hook
+   (MainActivity.kt only evaluates JS for back and blob-download), so a 1.5 s
+   debounce can simply never fire when the app is force-closed right after the
+   tap. flushChatToDisk() also clears any timer this chat already had, so a
+   pending stream-write for the same chat is not lost or duplicated.
+   chatPersistNow() refuses a chat with no message text
+   (chatHasWritableContent) — correct and left alone: an empty chat has no file
+   worth updating. Never awaited here; the caller paints immediately. */
 function toggleChatFav(id){
   const c = state.chats.find(x=>x.id===id);
   if(!c) return;
   c.fav = !c.fav;
   c.updatedAt = Date.now();
   saveState(); renderChatList(); updateTopBar();
+  try{ if(typeof flushChatToDisk === "function") flushChatToDisk(c.id); }catch(e){ console.warn(e); }
   queueDiagnosticSave("toggleChatFav");
 }
 function switchChat(id){
