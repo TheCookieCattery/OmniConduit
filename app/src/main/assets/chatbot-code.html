@@ -1462,13 +1462,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <div class="form-row"><label data-i18n="continuity.initial.label">First merge after (user turns)</label><input id="cfg_continuity_initial" type="number" min="1" max="50" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.initial.hint">Range 1–50. The first canon merge runs after this many of your messages.</span></div>
           <div class="form-row"><label data-i18n="continuity.interval.label">Then every (user turns)</label><input id="cfg_continuity_interval" type="number" min="1" max="50" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.interval.hint">Range 1–50. After the first merge, how many of your messages between merges.</span></div>
         </div>
-        <div class="row-2">
+        <div class="row-2 oc-power-user">
           <div class="form-row"><label data-i18n="continuity.initialWords.label">Canon initial word budget</label><input id="cfg_continuity_initial_words" type="number" min="100" max="20000" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.initialWords.hint">Budget at 0 user turns. Range 100–20000.</span></div>
           <div class="form-row"><label data-i18n="continuity.turnWords.label">Extra words per user turn</label><input id="cfg_continuity_turn_words" type="number" min="0" max="500" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.turnWords.hint">Range 0–500. 0 freezes the budget at the initial value.</span></div>
         </div>
         <div class="form-row"><span class="hint" data-i18n="continuity.wordBudget.hint">Canon budget = initial + per-turn × current user turns. Applied at merge and rebuild only; an existing canon is never remeasured. Also substituted for {N} in both prompts below.</span></div>
-        <div class="form-row"><label data-i18n="continuity.mergePrompt.label">Continuity · merge prompt</label><textarea id="cfg_continuity_merge" rows="4" placeholder="You maintain CANON, a compact record of an ongoing conversation…"></textarea><span class="hint" data-i18n="continuity.mergePrompt.hint">{N} is replaced by the canon word cap. Output only the canon.</span></div>
-        <div class="form-row"><label data-i18n="continuity.rebuildPrompt.label">Continuity · rebuild prompt</label><textarea id="cfg_continuity_rebuild" rows="4" placeholder="From this TRANSCRIPT SLICE only, write CANON at the end of the slice…"></textarea><span class="hint" data-i18n="continuity.rebuildPrompt.hint">{N} is replaced by the canon word cap. Output only the canon.</span></div>
+        <div class="form-row"><label data-i18n="continuity.mergePrompt.label">Continuity · merge prompt</label><textarea id="cfg_continuity_merge" rows="4" placeholder="You maintain CANON, a compact record of an ongoing conversation…"></textarea><span class="hint" data-i18n="continuity.mergePrompt.hint">{N} is replaced by the live canon budget, in non-whitespace characters. Output only the canon.</span></div>
+        <div class="form-row"><label data-i18n="continuity.rebuildPrompt.label">Continuity · rebuild prompt</label><textarea id="cfg_continuity_rebuild" rows="4" placeholder="From this TRANSCRIPT SLICE only, write CANON at the end of the slice…"></textarea><span class="hint" data-i18n="continuity.rebuildPrompt.hint">{N} is replaced by the live canon budget, in non-whitespace characters. Output only the canon.</span></div>
         <div class="form-row"><label data-i18n="general.planSystem.label">Plan mode · system prompt</label><textarea id="cfg_plan_system" rows="4" placeholder="Planning assistant…"></textarea><span class="hint" data-i18n="general.planSystem.hint">Used for every message in Plan mode (requirements, clarifying questions). Scenario chats still use their own scenario instructions.</span></div>
         <div class="form-row"><label data-i18n="general.codeSystem.label">Code mode · system prompt</label><textarea id="cfg_code_system" rows="4" placeholder="HTML micro-app coder…"></textarea><span class="hint" data-i18n="general.codeSystem.hint">Used for every message in Code mode. Full HTML only when the user says "Would you kindly".</span></div>
         <div class="form-row"><label data-i18n="general.summarize.label">Plan → Code · summarize prompt</label><textarea id="cfg_summarize" rows="5" placeholder="Summarize into code-ready specs…"></textarea><span class="hint" data-i18n="general.summarize.hint">Sent as the user message when you long-press empty Send in Plan mode. Uses the Code-mode model (not Plan). The model reply is copied into a new Code session for you to edit and send.</span></div>
@@ -2110,7 +2110,10 @@ const DEFAULT_CONTINUITY_MERGE_PROMPT = [
   "4. DROP superseded facts and drop TBD / undecided wording from CURRENT STATE once a later turn decided.",
   "5. FAITHFUL: a CURRENT STATE line must be supported as something that occurred or was explicitly decided in CURRENT CANON or RECENT TRANSCRIPT. Do not invent dialogue, meetings, places, or constraints. If two parties never meet in the transcript, do not write that they spoke.",
   "6. When unsure whether something happened, put it in OPEN THREADS or omit it.",
-  "7. Stay under {N} words. Short factual lines, not narrative.",
+  "7. Stay under {N} characters (non-whitespace characters: letters, digits, CJK, punctuation each count 1; spaces and line breaks count 0). Short factual lines, not narrative.",
+  "8. OPEN THREADS = still undecided or still in flight only. Once a fact has moved into CURRENT STATE, CONSTRAINTS, or ENTITIES, do not repeat it in OPEN THREADS.",
+  "9. Every section: short factual lines only. No per-chapter chronicle of events, no scene dialogue, no theme or analysis essays.",
+  "10. Do not tidy the thread into a cleaner story than it is. A contradiction that the transcript has not resolved stays visible as unresolved wording under OPEN THREADS; rule 3 still governs a slot the transcript itself has decided.",
   "",
   "Headings, in this order, omit empty:",
   "ENTITIES",
@@ -2123,7 +2126,7 @@ const DEFAULT_CONTINUITY_REBUILD_PROMPT = [
   "From this TRANSCRIPT SLICE only, write CANON at the end of the slice.",
   "Same rules and headings as merge. Do not use or mention any previous canon.",
   "Do not invent. CURRENT STATE only for what the slice shows as decided or already done.",
-  "Under {N} words. Output only the canon."
+  "Under {N} characters (non-whitespace characters, same unit as above). Output only the canon."
 ].join("\n");
 /* One place for the clamp: a junk/hand-typed value must never reach the loop that
    will later decide when to fire the merge call. */
@@ -3082,9 +3085,9 @@ const I18N = {
     "continuity.turnWords.hint":"Range 0–500. 0 freezes the budget at the initial value.",
     "continuity.wordBudget.hint":"Canon budget = initial + per-turn × current user turns. Applied at merge and rebuild only; an existing canon is never remeasured. Also substituted for {N} in both prompts below.",
     "continuity.mergePrompt.label":"Continuity · merge prompt",
-    "continuity.mergePrompt.hint":"{N} is replaced by the canon word cap. Output only the canon.",
+    "continuity.mergePrompt.hint":"{N} is replaced by the live canon budget, in non-whitespace characters. Output only the canon.",
     "continuity.rebuildPrompt.label":"Continuity · rebuild prompt",
-    "continuity.rebuildPrompt.hint":"{N} is replaced by the canon word cap. Output only the canon.",
+    "continuity.rebuildPrompt.hint":"{N} is replaced by the live canon budget, in non-whitespace characters. Output only the canon.",
     "general.titleModel.label":"Title model (session names)",
     "general.titleModel.hint":"Used only to name chats after the first message. Prefer a cheap fast model; leave as Same as chat to reuse the send model.",
     "general.titleModel.same":"Same as chat model",
@@ -3721,9 +3724,9 @@ const I18N = {
     "continuity.turnWords.hint":"范围 0–500。填 0 表示预算固定在初始值。",
     "continuity.wordBudget.hint":"Canon 预算 = 初始值 + 每回合增量 × 当前用户回合数。仅在合并与重建时生效；已存在的 Canon 不会被重新计量。同时会替换下方两个提示词中的 {N}。",
     "continuity.mergePrompt.label":"连续性 · 合并提示词",
-    "continuity.mergePrompt.hint":"{N} 会被替换为 Canon 字数上限。只输出 Canon。",
+    "continuity.mergePrompt.hint":"{N} 会被替换为实时 Canon 预算，单位为非空白字符数。只输出 Canon。",
     "continuity.rebuildPrompt.label":"连续性 · 重建提示词",
-    "continuity.rebuildPrompt.hint":"{N} 会被替换为 Canon 字数上限。只输出 Canon。",
+    "continuity.rebuildPrompt.hint":"{N} 会被替换为实时 Canon 预算，单位为非空白字符数。只输出 Canon。",
     "general.titleModel.label":"标题模型（会话命名）",
     "general.titleModel.hint":"仅用于首条消息后自动命名会话。建议选便宜快速的模型；留空/「与对话相同」则用本次发送的模型。",
     "general.titleModel.same":"与对话模型相同",
@@ -18538,15 +18541,15 @@ function chatDebugContinuityRows(cc){
     rows.push(["continuityEnabled", "true"]);
     rows.push(["canonAfterUserTurns", String(Number(cc.canonAfterUserTurns) || 0)]);
     rows.push(["canon", cc.canon ? String(cc.canon) : "—"]);
-    // Canon budget (slice 2) — DISPLAY ONLY. UNIT: non-whitespace CHARACTERS, not the
-    // words {N} is written in, so the label reads 字 rather than "words". The cap is an
-    // instruction handed to the merge prompt, never an enforcer: if the stored canon is
-    // over budget we report the real used number and truncate nothing.
+    // Canon budget (slice 2) — DISPLAY ONLY. UNIT: non-whitespace CHARACTERS, matching
+    // the unit the merge prompt's {N} is now written in. The cap is an instruction handed
+    // to the merge prompt, never an enforcer: if the stored canon is over budget we
+    // truncate nothing. These three rows are no longer shown (the budget is decorative
+    // chrome, not a live control), but the values stay computed so the gauge can be
+    // restored by re-adding the pushes below.
     const _cap = continuityCanonMaxWords(cc);
     const _used = continuityWordCount(cc.canon);
-    rows.push(["canon 字", _used + " / " + _cap]);
-    rows.push(["canonInitialWords", String(continuityInitialWordCapValue())]);
-    rows.push(["canonTurnWords", String(continuityTurnWordCapValue())]);
+    void _cap; void _used;
     rows.push(["continuityUserTurns", String(continuityUserTurns(cc))]);
   }catch(_){}
   return rows;
