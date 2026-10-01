@@ -2114,12 +2114,17 @@ const DEFAULT_CONTINUITY_MERGE_PROMPT = [
   "8. OPEN THREADS = still undecided or still in flight only. Once a fact has moved into CURRENT STATE, CONSTRAINTS, or ENTITIES, do not repeat it in OPEN THREADS.",
   "9. Every section: short factual lines only. No per-chapter chronicle of events, no scene dialogue, no theme or analysis essays.",
   "10. Do not tidy the thread into a cleaner story than it is. A contradiction that the transcript has not resolved stays visible as unresolved wording under OPEN THREADS; rule 3 still governs a slot the transcript itself has decided.",
+  "11. PROMISED = a committed future, not yet happened, from the user only. Do not invent payoffs.",
+  "12. A later user turn that revises or drops a promise wins. Delete or rewrite that PROMISED line. Do not restore it from older canon.",
+  "13. A new how-it-works rule that makes a PROMISED line unreachable does not enter CURRENT STATE. Keep the PROMISED line. Add one PROMISED note: the clash, what it blocks, and whether a scoped exception exists. Do not veto the user.",
+  "14. Model-invented color stays out of PROMISED. Undecided plans stay OPEN THREADS.",
   "",
   "Headings, in this order, omit empty:",
   "ENTITIES",
   "CURRENT STATE",
   "RELATIONSHIPS",
   "CONSTRAINTS",
+  "PROMISED",
   "OPEN THREADS"
 ].join("\n");
 const DEFAULT_CONTINUITY_REBUILD_PROMPT = [
@@ -2253,7 +2258,10 @@ const CONTINUITY_PLAY_POLICY = [
   "OPEN THREADS are drafts, plans, and undecided items. They must not veto a later user decision or newer CURRENT STATE.",
   "Do not treat a CANON line as an event that happened unless CURRENT STATE says it happened.",
   "If CANON and the recent transcript disagree on something already done, follow the recent transcript until the next merge.",
-  "An item that already exists as done in the recent transcript is done. Do not produce it again because an older OPEN THREADS line said it was unfinished."
+  "An item that already exists as done in the recent transcript is done. Do not produce it again because an older OPEN THREADS line said it was unfinished.",
+  "PROMISED is on the wire and binding as intent, not as something that already happened.",
+  "A later user turn may revise a PROMISED line. Do not silently break it. Do not veto the user.",
+  "Before a new statement of how something operates, why a phenomenon occurs, or how a mechanism takes effect: scan PROMISED. If it clashes, say the item and the clash before the passage, and prefer a scoped exception over a new global rule. Emotion, dialogue, and single events do not trigger."
 ].join("\n");
 /* The Continuity system tail: POLICY ONLY, forever. The canon text is deliberately
    NOT concatenated here — it rides the wire as its own system node injected just
@@ -2264,11 +2272,12 @@ const CONTINUITY_PLAY_POLICY = [
 function continuitySystemTail(chat){
   return CONTINUITY_PLAY_POLICY;
 }
-/* The five top-level CANON headings the merge prompt asks for, in its order.
-   ENTITIES / CURRENT STATE / RELATIONSHIPS / CONSTRAINTS are LOCKED (what is settled),
-   OPEN THREADS is COLD (drafts and undecided items). Matched case-sensitively as the
-   merge prompt writes them; nothing here is domain- or language-specific. */
-const CONTINUITY_HOT_HEADINGS = ["ENTITIES", "CURRENT STATE", "RELATIONSHIPS", "CONSTRAINTS"];
+/* The top-level CANON headings the merge prompt asks for, in its order.
+   ENTITIES / CURRENT STATE / RELATIONSHIPS / CONSTRAINTS / PROMISED are LOCKED (what is
+   settled or committed ahead), OPEN THREADS is COLD (drafts and undecided items). Matched
+   case-sensitively as the merge prompt writes them; nothing here is domain- or
+   language-specific. */
+const CONTINUITY_HOT_HEADINGS = ["ENTITIES", "CURRENT STATE", "RELATIONSHIPS", "CONSTRAINTS", "PROMISED"];
 const CONTINUITY_COLD_HEADINGS = ["OPEN THREADS"];
 /* Split raw canon text into locked (HOT) and cold (OPEN THREADS) halves.
    chat.canon is raw merge output with no schema validation, so this parses defensively
