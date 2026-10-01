@@ -10516,7 +10516,7 @@ async function streamResponse(chat, aiMsg, modelId){
       (typeof isDeepSeekEndpoint === "function" && isDeepSeekEndpoint(cfg.base)) &&
       !state.general.webSearch &&
       !(typeof harnessOnForChat === "function" && harnessOnForChat(chat)) &&
-      !(typeof pickSearchTools === "function" && pickSearchTools(cfg));
+      !(typeof pickSearchTools === "function" && pickSearchTools(cfg, model));
     if(dsNative && typeof callDeepSeekResponses === "function"){
       runOnce = (signal)=>callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated});
     }else{
@@ -12382,7 +12382,16 @@ async function postChatCompletions(url, headers, core, optional, signal){
   if(r.status === 400 && Object.keys(optional).length){
     const e = await httpError(r);
     if(!UNKNOWN_ARG_RE.test(e.message)) throw e;
-    r = await send(url, core, "400");
+    /* The retry drops every optional field to shake an unrecognized argument.
+       A native vendor tool (Xiaomi type:"web_search") is not an optional extra:
+       re-sending without it would silently answer with no search at all and hide
+       the 400. Keep tools + tool_choice on the retry so a rejected native tool
+       surfaces as a visible failure instead of a quiet tool-less reply. */
+    const retryBody = { ...core };
+    for(const k of Object.keys(optional)){
+      if(k === "tools" || k === "tool_choice") retryBody[k] = optional[k];
+    }
+    r = await send(url, retryBody, "400");
     if(r.ok) return r;
   }
   if(r.status === 404 && !/\/v\d+\/chat\/completions$/.test(url)){
@@ -12560,12 +12569,33 @@ const DEEPSEEK_FETCH_TOOL = {
     }, required:["url"] }
   }
 };
-function pickSearchTools(cfg){
+/* Xiaomi MiMo native search tool. NOT a function schema: there is no host-side
+   executor and no role:"tool" follow-up. Xiaomi runs the search itself and returns
+   normal content plus message.annotations (url, title, …). resolveToolResult must
+   never be asked to dispatch this — resolveToolResult is only reached from
+   function-shaped tool_calls, which this object cannot produce. */
+const MIMO_NATIVE_SEARCH_TOOL = {
+  type:"web_search",
+  max_keyword:3,
+  force_search:false,
+  limit:5
+};
+function pickSearchTools(cfg, model){
   const on = !!state.general.webSearch;
   const hasKey = !!(state.general.tavilyKey || "").trim();
   // 1) ON + Tavily key → Tavily search+fetch for BOTH DeepSeek and Kimi.
+  //    MiMo ON also uses these function tools and must NOT also be handed the
+  //    Xiaomi native object — an OpenAI-style function pack and a vendor-native
+  //    tool are mutually exclusive shapes in one request.
   if(on && hasKey){
     return { kind:"tavily", tools:[TAVILY_TOOL, TAVILY_FETCH_TOOL] };
+  }
+  // 1b) OFF + MiMo → Xiaomi native search ONLY. No Tavily function tools: on this
+  //     path Xiaomi executes search server-side, so a function web_search would be
+  //     a request to a host executor that is not part of this path (and would
+  //     silently swap in Tavily, which this hunk must not do).
+  if(!on && isMimoEndpoint(cfg.base, model)){
+    return { kind:"mimo-native", tools:[MIMO_NATIVE_SEARCH_TOOL], nativeOnly:true };
   }
   // 2) OFF + Moonshot/Kimi → Kimi Formula SEARCH + a Tavily-extract fetch sidecar.
   //    The Moonshot fetch formula is no longer used for live fetch. Without a Tavily
@@ -14224,7 +14254,7 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
      or Kimi host: pickSearchTools() treats !webSearch as "use the vendor-native
      engine", so clearing that flag switches engines instead of removing search.
      The two-pass cost-card job sets this for PASS 2 (extract only, no retrieval). */
-  const search = (harnessPack || chat._costNoSearch) ? null : pickSearchTools(cfg);
+  const search = (harnessPack || chat._costNoSearch) ? null : pickSearchTools(cfg, model);
   if(search){
     // Frozen date is appended at the END of system (rules first, date last).
     // Clock does not tick after the first search send (chat.liveStamp).
@@ -14300,6 +14330,12 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   }
   if(harnessPack) optional.tools = harnessPack.tools;
   else if(search) optional.tools = search.tools;
+  // Xiaomi native search is invoked by the server, not by a function choice, so the
+  // request needs tool_choice "auto". Only set it when the caller has not already
+  // chosen one, and never on the harness/editor pack (that path picks its own).
+  if(search && search.nativeOnly && optional.tool_choice === undefined){
+    optional.tool_choice = "auto";
+  }
   // llama.cpp's slot/prompt-cache reuse can get confused by multimodal chunks
   // whose token positions are not strictly one-token-per-position. Avoid the
   // LCP reuse path for local OpenAI-compatible image requests.
@@ -16882,7 +16918,7 @@ async function costCardUpdateOnce(providerId, modelId, btnEl){
   const userHadSearch = !!state.general.webSearch;
   const pass1Pack = (function(){
     state.general.webSearch = true;
-    try{ return pickSearchTools(jobCfg); }
+    try{ return pickSearchTools(jobCfg, jobModelName); }
     finally{ state.general.webSearch = userHadSearch; }
   })();
   costCardLog("pass1 search field: optional.tools (webSearch forced ON) -> " + (pass1Pack ? pass1Pack.kind : "NONE"));
