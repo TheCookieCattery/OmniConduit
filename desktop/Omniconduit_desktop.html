@@ -12582,13 +12582,16 @@ const DEEPSEEK_FETCH_TOOL = {
    executor and no role:"tool" follow-up. Xiaomi runs the search itself and returns
    normal content plus message.annotations (url, title, …). resolveToolResult must
    never be asked to dispatch this — resolveToolResult is only reached from
-   function-shaped tool_calls, which this object cannot produce. */
+   function-shaped tool_calls, which this object cannot produce.
+   The object and its branch are kept for a future turn; the feature is switched
+   off by MIMO_NATIVE_SEARCH below. */
 const MIMO_NATIVE_SEARCH_TOOL = {
   type:"web_search",
   max_keyword:3,
   force_search:false,
   limit:5
 };
+const MIMO_NATIVE_SEARCH = false; // Xiaomi plugin billed per search; inactive
 function pickSearchTools(cfg, model){
   const on = !!state.general.webSearch;
   const hasKey = !!(state.general.tavilyKey || "").trim();
@@ -12599,11 +12602,13 @@ function pickSearchTools(cfg, model){
   if(on && hasKey){
     return { kind:"tavily", tools:[TAVILY_TOOL, TAVILY_FETCH_TOOL] };
   }
-  // 1b) OFF + MiMo → Xiaomi native search ONLY. No Tavily function tools: on this
-  //     path Xiaomi executes search server-side, so a function web_search would be
-  //     a request to a host executor that is not part of this path (and would
-  //     silently swap in Tavily, which this hunk must not do).
-  if(!on && isMimoEndpoint(cfg.base, model)){
+  // 1b) OFF + MiMo → Xiaomi native search ONLY, while MIMO_NATIVE_SEARCH is true.
+  //     No Tavily function tools: on this path Xiaomi executes search server-side,
+  //     so a function web_search would be a request to a host executor that is not
+  //     part of this path (and would silently swap in Tavily).
+  //     MIMO_NATIVE_SEARCH false (current default) → fall through, so MiMo OFF
+  //     attaches NO search tools at all, exactly like any other model.
+  if(MIMO_NATIVE_SEARCH && !on && isMimoEndpoint(cfg.base, model)){
     return { kind:"mimo-native", tools:[MIMO_NATIVE_SEARCH_TOOL], nativeOnly:true };
   }
   // 2) OFF + Moonshot/Kimi → Kimi Formula SEARCH + a Tavily-extract fetch sidecar.
@@ -14032,6 +14037,30 @@ function oldestStoredUserMessage(chat){
   }
   return null;
 }
+/* MiMo (Xiaomi) with the Tavily lens OFF has NO search attached at all: native
+   search is inactive, so no web_search / web_fetch tool is on the wire. Without a
+   line saying so, the model invents an answer or claims it searched. This appends a
+   wire-only refusal rider to the system message for that request only — same
+   no-persist contract as stampLiveDateOnce: buildOpenAIMessages built a fresh array
+   from effectiveSystemPrompt(chat), so the saved system prompt is never touched.
+   Appended (not prepended) so identity/rules stay at token 0 for prefix caching.
+   Not for other providers, and not when the lens is ON (Tavily tools are attached). */
+const MIMO_NO_SEARCH_RIDER = "Web search is off. You have no web_search or web_fetch tool. If the user asks for news, today's events, prices, live facts, or anything after your cutoff, do not guess and do not claim you searched. Reply that you cannot search in this mode and they need to press the lens button to turn Tavily on, then ask again.";
+function applyMimoNoSearchRider(messages, cfg, model){
+  if(!Array.isArray(messages)) return;
+  if(MIMO_NATIVE_SEARCH) return;              // native search active → search IS available
+  if(state.general.webSearch) return;         // Tavily lens ON → function tools attached
+  if(!isMimoEndpoint(cfg && cfg.base, model)) return;
+  const rider = MIMO_NO_SEARCH_RIDER;
+  if(messages[0] && messages[0].role === "system"){
+    const cur = String(messages[0].content || "");
+    if(cur.indexOf(rider) < 0){
+      messages[0].content = cur ? (cur + "\n\n" + rider) : rider;
+    }
+  }else{
+    messages.unshift({ role:"system", content: rider });
+  }
+}
 function stampLiveDateOnce(chat, messages){
   if(!chat || !Array.isArray(messages)) return;
   if(!chat.liveStamp){
@@ -14268,6 +14297,11 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     // Frozen date is appended at the END of system (rules first, date last).
     // Clock does not tick after the first search send (chat.liveStamp).
     stampLiveDateOnce(chat, messages);
+  }else{
+    /* No search pack on a MiMo turn (native search inactive + Tavily lens off) means
+       the model has no search tool at all. Tell it so on the wire, this request only.
+       Gated on !search, so it can never fire when any tools are actually attached. */
+    applyMimoNoSearchRider(messages, cfg, model);
   }
   // 核心字段：任何 OpenAI 兼容端点都认。
   // Kimi K3: temperature MUST be 1. Send a near-vanilla body otherwise —
