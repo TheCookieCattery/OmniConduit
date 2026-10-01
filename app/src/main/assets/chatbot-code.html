@@ -12177,6 +12177,17 @@ function applyKimiThinkParams(core, model, think){
 function isDeepSeekEndpoint(base){
   return /deepseek\.com/i.test(hostOf(base) || base || "");
 }
+/* Xiaomi MiMo. Accepts the vendor hosts (api.xiaomimimo.com, token-plan-cn /
+   token-plan-sgp) and a model id carrying "mimo", since users also reach it
+   through a gateway whose host says nothing about the model.
+   MiMo rejects reasoning_effort: the thinking switch is the only knob, and it
+   is expressed as chat_template_kwargs.enable_thinking (same shape this file
+   already sends on the generic path), never as a thinking object. */
+function isMimoEndpoint(base, model){
+  const h = hostOf(base) || base || "";
+  if(/xiaomimimo\.com/i.test(h)) return true;
+  return /mimo/i.test(String(model || ""));
+}
 const TAVILY_TOOL = {
   type:"function",
   function:{
@@ -12298,7 +12309,7 @@ function pickSearchTools(cfg){
 }
 /* Provider-specific thinking params. Kept independent so DeepSeek's thinking
    object never hits Moonshot, and Kimi $web_search never hits DeepSeek. */
-function applyReasoningParams(optional, cfg, think, effort){
+function applyReasoningParams(optional, cfg, think, effort, model){
   const hasEffort = effort === "low" || effort === "high" || effort === "max";
   const ds = isDeepSeekEndpoint(cfg.base);
   const ks = isMoonshotEndpoint(cfg.base);
@@ -12327,6 +12338,12 @@ function applyReasoningParams(optional, cfg, think, effort){
     // Native Kimi body is applied in callOpenAICompat via applyKimiThinkParams.
     return;
   }
+
+  // Xiaomi MiMo: reasoning_effort is illegal and 400s the request. The thinking
+  // switch is carried by chat_template_kwargs.enable_thinking, which the caller
+  // already sets for this path — so this mapper must add NOTHING. Do not fall
+  // through to the effort line below.
+  if(isMimoEndpoint(cfg.base, model)) return;
 
   // Other OpenAI-compatible: send effort if set; 400 strip handles rejectors.
   if(hasEffort) optional.reasoning_effort = effort;
@@ -13986,9 +14003,9 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   if(onDeepSeek){
     // Official DeepSeek fields — keep on core so the 400-unknown-arg retry
     // cannot drop them and change the serialized prefix mid-session.
-    applyReasoningParams(core, cfg, think, pinnedEf);
+    applyReasoningParams(core, cfg, think, pinnedEf, model);
   }else if(!onKimi){
-    applyReasoningParams(optional, cfg, think, pinnedEf);
+    applyReasoningParams(optional, cfg, think, pinnedEf, model);
   }else {
     const fam = kimiFamily(model);
     applyKimiThinkParams(core, model, think);
