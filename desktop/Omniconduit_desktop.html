@@ -13284,6 +13284,20 @@ function numOrNull(v){
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
+function grokUsageFrom(u){
+  /* xAI / Grok only. Chat Completions shape, mapped onto the same
+     { prompt, completion, cached, miss } contract extractUsage returns.
+     miss stays null on purpose: usageMiss() already bills fresh input as
+     prompt - cached when miss is null, so hit/miss billing needs no help here.
+     reasoning_tokens and cost_in_usd_ticks are deliberately NOT read. */
+  if(!u || typeof u !== "object") return null;
+  const details = u.prompt_tokens_details || u.input_tokens_details || {};
+  const prompt = numOrNull(u.prompt_tokens ?? u.input_tokens);
+  const completion = numOrNull(u.completion_tokens ?? u.output_tokens);
+  const cached = numOrNull(details.cached_tokens);
+  if(prompt === null && completion === null && cached === null) return null;
+  return { prompt, completion, cached, miss: null };
+}
 function extractUsage(obj){
   if(!obj || typeof obj !== "object") return null;
   const u = obj.usage || obj;
@@ -14318,6 +14332,14 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   if(onDeepSeek || onKimi){
     core.stream_options = { include_usage: true };
   }
+  /* xAI / Grok rides the generic OpenAI-compatible path: it has no branch of its own.
+     No x-grok-conv-id and no prompt_cache_key here — out of scope for this hunk.
+     NOTE: the include_usage arm for Grok must run AFTER `const optional = {}` below —
+     it reads optional.stream_options, so sitting above that declaration threw
+     "Cannot access 'optional' before initialization" on every Grok send. */
+  const onGrok = (provider === "xai" || provider === "x") ||
+    (hostOf(cfg.base) === "api.x.ai") ||
+    /^grok/i.test(String(model || ""));
   if(!onKimi && !onDeepSeek){
     Object.assign(core, samplingParams());
   }
@@ -14329,6 +14351,12 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   // argument" 拒绝整个请求，所以单独存放，失败时剥掉重发一次（见 postChatCompletions）。
   const optional = {};
   if(onOpenRouter && !core.stream_options) optional.stream_options = { include_usage: true };
+  /* Grok opt-in lives here, not next to DeepSeek/Kimi, because it tests
+     optional.stream_options just set above. Goes on `optional`, which the
+     unknown-arg strip-and-retry in postChatCompletions can drop safely. */
+  if(onGrok && !core.stream_options && !optional.stream_options){
+    optional.stream_options = { include_usage: true };
+  }
   ensureCachePin(chat);
   const think = pinnedThink(chat);
   const pinnedEf = pinnedEffort(chat);
@@ -14409,8 +14437,8 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     const r = await postChatCompletions(url, headers, core, optional, signal);
     await readSSE(r, (json)=>{
       if(json.error){ streamErr = new Error(streamErrMessage(json.error)); return; }
-      if(json.usage){
-        const parsed = extractUsage(json);
+      if(json.usage && typeof json.usage === "object"){
+        const parsed = onGrok ? grokUsageFrom(json.usage) : extractUsage(json);
         if(parsed && typeof onUsage === "function") onUsage(parsed);
       }
       const choice = json.choices?.[0] || {};
@@ -14525,8 +14553,8 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
       const r2 = await postChatCompletions(url, headers, core, plainOptional, signal);
       await readSSE(r2, (json)=>{
         if(json.error){ plainErr = new Error(streamErrMessage(json.error)); return; }
-        if(json.usage){
-          const parsed = extractUsage(json);
+        if(json.usage && typeof json.usage === "object"){
+          const parsed = onGrok ? grokUsageFrom(json.usage) : extractUsage(json);
           if(parsed && typeof onUsage === "function") onUsage(parsed);
         }
         const choice = json.choices?.[0] || {};
@@ -14589,8 +14617,8 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
         const wrapParser = makeThinkTagParser(wrapR ? wrapR.feed : onReasoning, wrapC ? wrapC.feed : onContent, onOrphanThink);
         const r3 = await postChatCompletions(url, headers, core, optional, signal);
         await readSSE(r3, (json)=>{
-          if(json.usage){
-            const parsed = extractUsage(json);
+          if(json.usage && typeof json.usage === "object"){
+            const parsed = onGrok ? grokUsageFrom(json.usage) : extractUsage(json);
             if(parsed && typeof onUsage === "function") onUsage(parsed);
           }
           const choice = json.choices?.[0] || {};
