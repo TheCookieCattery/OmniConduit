@@ -12476,6 +12476,15 @@ function applyKimiThinkParams(core, model, think){
 function isDeepSeekEndpoint(base){
   return /deepseek\.com/i.test(hostOf(base) || base || "");
 }
+/* xAI / Grok. Host or model id decides, because Grok also arrives through a
+   compat slot whose provider string is "compatN" and says nothing — same
+   reason isMimoEndpoint takes the model. Grok ships thinking and effort as two
+   independent fields, so an empty effort must never be upgraded to "high":
+   with thinking off that pair is self-contradictory. */
+function isGrokEndpoint(base, model){
+  if(/(^|\.)x\.ai$/i.test(hostOf(base) || "")) return true;
+  return /^grok/i.test(String(model || "").split("/").pop() || "");
+}
 /* Xiaomi MiMo. Accepts the vendor hosts (api.xiaomimimo.com, token-plan-cn /
    token-plan-sgp) and a model id carrying "mimo", since users also reach it
    through a gateway whose host says nothing about the model.
@@ -12669,6 +12678,21 @@ function applyReasoningParams(optional, cfg, think, effort, model){
   // already sets for this path — so this mapper must add NOTHING. Do not fall
   // through to the effort line below.
   if(isMimoEndpoint(cfg.base, model)) return;
+
+  /* xAI / Grok. Effort is ALWAYS sent and is never allowed to reach the
+     DeepSeek "hasEffort ? effort : high" line above — that fallback is what put
+     reasoning_effort "high" next to chat_template_kwargs.enable_thinking false.
+     Grok is reached from a compat slot too, so `think` here is often "auto" and
+     carries no information: the resolved pin (pinnedEffort, which already folds
+     in the harness low) is the only source. off / unset → "low" (the weakest
+     real Grok level, reasoning to a minimum), low → "low", high → "high",
+     max → "xhigh". enable_thinking stays exactly as the caller wrote it. */
+  if(isGrokEndpoint(cfg.base, model)){
+    optional.reasoning_effort =
+      (effort === "high") ? "high" :
+      (effort === "max") ? "xhigh" : "low";
+    return;
+  }
 
   // Other OpenAI-compatible: send effort if set; 400 strip handles rejectors.
   if(hasEffort) optional.reasoning_effort = effort;
@@ -13264,7 +13288,15 @@ function ensureCachePin(chat){
   // Phase 6: record what will ACTUALLY be sent (harness-on edits force off/low).
   const think = (typeof pinnedThink === "function") ? pinnedThink(chat) : thinkMode();
   const effort = (typeof pinnedEffort === "function") ? pinnedEffort(chat) : reasoningEffortForMode(chat.mode);
-  const ef = (effort === "low" || effort === "high" || effort === "max") ? effort : "high";
+  /* Grok: an empty/off effort pins "low", not "high". Grok is not DeepSeek —
+     its reasoning_effort is an independent field, so the old "high" default
+     shipped effort high while thinkMode pinned enable_thinking false. Matched on
+     the composite chat.model (provider::model): a compat slot's provider string
+     is "compatN" and its base may be empty until request time, so the model id
+     is the only thing readable here. Every other provider keeps the "high" pin. */
+  const modelId = String((chat && chat.model) || "");
+  const ef = (effort === "low" || effort === "high" || effort === "max") ? effort
+    : isGrokEndpoint((modelId.split("::")[0] ? (getProviderCfg(modelId.split("::")[0]) || {}).base : ""), modelId.split("::").pop()) ? "low" : "high";
   chat.cachePin = {
     think,
     effort: ef,
@@ -19772,9 +19804,17 @@ async function handoffPlanToCode(){
   function applyEffortChoice(v){
     const liveChat = (typeof currentChat === "function") ? currentChat() : null;
     const pin = liveChat && liveChat.cachePin;
+    /* Grok: "off" must resolve to effort "low" before the pin is written. Grok
+       has no enable_thinking=false + effort pair that means "no thinking" — the
+       template follows enable_thinking and effort rides alongside it, so leaving
+       effort empty here is what the cache pin then upgraded to "high". The
+       displayed value stays "off"; only the pinned effort becomes "low". */
+    const _pm = String((liveChat && liveChat.model) || "");
+    const _grok = (typeof isGrokEndpoint === "function")
+      && isGrokEndpoint((_pm.split("::")[0] ? (getProviderCfg(_pm.split("::")[0]) || {}).base : ""), _pm.split("::").pop());
     if(v === "off"){
       state.general.showThinking = false;
-      setReasoningEffortForMode("off", currentModeKey());
+      setReasoningEffortForMode(_grok ? "low" : "off", currentModeKey());
     }else{
       state.general.showThinking = true;
       setReasoningEffortForMode(v, currentModeKey());
