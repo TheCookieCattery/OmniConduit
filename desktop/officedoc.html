@@ -174,11 +174,14 @@
     "\"chart\":{\"type\":\"pie|bar|line\",\"title\":\"short title\",\"labels\":[\"a\",\"b\"],\"values\":[1,2]}," +
     "\"table\":{\"title\":\"short title\",\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}," +
     "\"image\":{\"title\":\"short title\",\"url\":\"https://...\"}," +
-    "\"shapes\":[{\"type\":\"rect\",\"text\":\"Step\"}]}. " +
+    "\"shapes\":[{\"type\":\"rect\",\"text\":\"Step\"}]," +
+    "\"sheets\":[{\"name\":\"Tea\",\"rows\":[[\"a\",\"b\"],[\"1\",\"2\"]],\"formulas\":[{\"cell\":\"C2\",\"formula\":\"=A2+B2\"}]}]}. " +
     "Use slides for pptx, rows for xlsx, paragraphs for docx. " +
     "For a chart request, include chart plus one short slide. chart.type is pie, bar, or line. " +
     "A table request includes table. An image request includes image.url. Never return base64. " +
     "A diagram request includes shapes. Never return OOXML. " +
+    "An Excel request may include sheets and formulas. Formula text starts with =. " +
+    "A sheet may include title and widths. Formula may omit the leading =. " +
     "shape type is any PptxGenJS shape name, or box, circle, arrow, left arrow, star, diamond. " +
     "Use bullets for a list. " +
     "Bullets are strings, or {\"text\":\"...\",\"bold\":true}. " +
@@ -467,6 +470,73 @@
     };
   }
 
+  var MAX_SHEETS = 4;
+
+  /* Optional workbook sheets, cap 4. Names must be unique and under 31 chars;
+     a bad or duplicate name becomes Sheet1, Sheet2, ...
+     A formula is a string starting with "="; anything else is a plain cell. */
+  var MAX_SHEET_WIDTH = 40;
+
+  /* Optional workbook sheets, cap 4. Names must be unique and under 31 chars
+     after stripping the characters Excel forbids; a bad or duplicate name
+     becomes Sheet1, Sheet2, ...
+     A formula starts with "="; a missing "=" is added, never dropped. */
+  function parseSheets(raw){
+    if (raw == null) return { sheets: [], error: "" };
+    if (!Array.isArray(raw)) return { sheets: [], error: "sheets must be an array" };
+
+    var sheets = [];
+    var used = {};
+    raw.slice(0, MAX_SHEETS).forEach(function(s, i){
+      s = (s && typeof s === "object" && !Array.isArray(s)) ? s : {};
+
+      var name = asText(s.name).replace(/[:\\\/?*\[\]]/g, "").trim();
+      if (name === "" || name.length > 30 || used[name]) name = "Sheet" + (i + 1);
+      /* Still unique after the fallback: nudge until free. */
+      var bump = 1;
+      while (used[name]) { name = "Sheet" + (i + 1) + "_" + bump; bump++; }
+      used[name] = true;
+
+      var rows = [];
+      if (Array.isArray(s.rows)) {
+        rows = s.rows.slice(0, MAX_ROWS).map(function(r){
+          if (!Array.isArray(r)) return [asText(r)];
+          return r.map(asText);
+        });
+      }
+
+      var formulas = [];
+      if (Array.isArray(s.formulas)) {
+        s.formulas.forEach(function(f){
+          f = (f && typeof f === "object" && !Array.isArray(f)) ? f : {};
+          var cell = asText(f.cell).trim().toUpperCase();
+          var formula = asText(f.formula).trim();
+          /* Only a real cell reference is required; the "=" is optional. */
+          if (!/^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(cell)) return;
+          if (formula === "") return;
+          if (formula.charAt(0) === "=") formula = formula.slice(1);
+          formulas.push({ cell: cell, formula: formula });
+        });
+      }
+
+      var title = asText(s.title).trim();
+
+      var widths = [];
+      if (Array.isArray(s.widths)) {
+        widths = s.widths.slice(0, MAX_TABLE_COLS).map(function(w){
+          var n = Number(w);
+          if (!isFinite(n) || n <= 0) return null;
+          return Math.min(Math.round(n), MAX_SHEET_WIDTH);
+        });
+      }
+
+      sheets.push({ name: name, rows: rows, formulas: formulas, title: title, widths: widths });
+    });
+
+    if (sheets.length === 0) return { sheets: [], error: "" };
+    return { sheets: sheets, error: "" };
+  }
+
   /* Validate + clamp the model's JSON. Throws on anything unusable. */
   function parseSpec(raw){
     var obj;
@@ -522,8 +592,14 @@
       }).filter(function(p){ return p !== null; });
     }
 
+    /* Sheets are parsed before the content guard: sheets satisfy an xlsx reply. */
+    var parsedSheets = parseSheets(obj.sheets);
+    var sheets = parsedSheets.sheets;
+
     if (format === "pptx" && slides.length === 0) throw new Error("Reply has no slides for pptx");
-    if (format === "xlsx" && rows.length === 0) throw new Error("Reply has no rows for xlsx");
+    if (format === "xlsx" && rows.length === 0 && sheets.length === 0) {
+      throw new Error("Reply has no rows for xlsx");
+    }
     if (format === "docx" && paragraphs.length === 0) throw new Error("Reply has no paragraphs for docx");
 
     /* Chart is pptx-only. Anywhere else it is dropped, and we say so. */
@@ -567,6 +643,15 @@
       shapes = [];
     }
 
+    /* Sheets are xlsx-only. Anywhere else they are dropped, and we say so. */
+    if (parsedSheets.error) {
+      notice = (notice ? notice + " " : "") + "Sheets ignored: " + parsedSheets.error;
+      sheets = [];
+    } else if (sheets.length && format !== "xlsx") {
+      notice = (notice ? notice + " " : "") + "Sheets ignored: sheets are only written to xlsx.";
+      sheets = [];
+    }
+
     /* Items with no text are skipped, and the status says so. */
     if (skippedBullets > 0) {
       notice = (notice ? notice + " " : "") + "Skipped " + skippedBullets + " bullet(s) with no text.";
@@ -578,7 +663,7 @@
     return {
       format: format, title: title, slides: slides, rows: rows,
       paragraphs: paragraphs, chart: chart, table: table, image: image,
-      shapes: shapes, notice: notice
+      shapes: shapes, sheets: sheets, notice: notice
     };
   }
 
@@ -853,16 +938,77 @@
 
   function renderXlsx(spec){
     var wb = XLSX.utils.book_new();
-    /* A table, when present, is written as plain cells above whatever rows exist. */
-    var aoa = spec.rows;
-    if (spec.table) {
-      aoa = [spec.table.headers].concat(spec.table.rows, spec.rows);
+    var shape = { chartError: "", tableError: "", imageError: "", shapesError: "", sheetsError: "" };
+
+    /* Sheets present: one worksheet per entry, with real formula cells. */
+    if (spec.sheets && spec.sheets.length) {
+      try {
+        spec.sheets.forEach(function(sheet){
+          var dataRows = sheet.rows.length ? sheet.rows : [[]];
+          /* Title takes row 1 and the merged range follows it, but the data
+             still starts at row 2 — formulas are not shifted. */
+          var hasTitle = sheet.title !== "";
+          var cols = 1;
+          if (hasTitle) {
+            cols = Math.max(1, dataRows.reduce(function(m, r){ return Math.max(m, r.length); }, 0));
+          }
+          var aoa = hasTitle ? [[sheet.title]].concat(dataRows) : dataRows;
+
+          var ws = XLSX.utils.aoa_to_sheet(aoa);
+
+          sheet.formulas.forEach(function(f){
+            /* A formula needs an explicit f cell, and the cell must sit inside
+               the sheet range or SheetJS drops it on write. Titles never move it. */
+            ws[f.cell] = { t: "n", f: f.formula };
+            if (ws["!ref"]) {
+              var cur = XLSX.utils.decode_range(ws["!ref"]);
+              var at = XLSX.utils.decode_cell(f.cell);
+              if (at.r > cur.e.r) cur.e.r = at.r;
+              if (at.c > cur.e.c) cur.e.c = at.c;
+              ws["!ref"] = XLSX.utils.encode_range(cur);
+            } else {
+              ws["!ref"] = f.cell + ":" + f.cell;
+            }
+          });
+
+          if (hasTitle) {
+            ws["!merges"] = [ XLSX.utils.decode_range("A1:" + XLSX.utils.encode_col(cols - 1) + "1") ];
+            /* aoa_to_sheet puts the title in A1; keep it there and pad the
+               merged span so the block reads as one cell. */
+            if (!ws["!ref"]) ws["!ref"] = "A1:" + XLSX.utils.encode_col(cols - 1) + "1";
+          }
+
+          if (sheet.widths.length) {
+            ws["!cols"] = sheet.widths.map(function(w){
+              return (w == null) ? {} : { wch: w };
+            });
+          }
+
+          XLSX.utils.book_append_sheet(wb, ws, sheet.name);
+        });
+      } catch (e) {
+        shape.sheetsError = (e && e.message) ? e.message : String(e);
+      }
     }
-    /* xlsx ignores heading and bold: text only, no font styling. */
-    var ws = XLSX.utils.aoa_to_sheet(aoa);
-    XLSX.utils.book_append_sheet(wb, ws, "Hello");
-    var out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
-    return Promise.resolve({ blob: new Blob([out], { type: XLSX_MIME }), chartError: "", tableError: "", imageError: "", shapesError: "" });
+
+    /* No sheets: the original single-sheet path, unchanged. */
+    if (!spec.sheets || spec.sheets.length === 0 || shape.sheetsError) {
+      if (shape.sheetsError) {
+        wb = XLSX.utils.book_new();
+      }
+      /* A table, when present, is written as plain cells above whatever rows exist. */
+      var aoa = spec.rows;
+      if (spec.table) {
+        aoa = [spec.table.headers].concat(spec.table.rows, spec.rows);
+      }
+      /* xlsx ignores heading and bold: text only, no font styling. */
+      var ws1 = XLSX.utils.aoa_to_sheet(aoa);
+      XLSX.utils.book_append_sheet(wb, ws1, "Hello");
+    }
+
+    var out = XLSX.write(wb, { type: "array", bookType: "xlsx", cellFormula: true });
+    shape.blob = new Blob([out], { type: XLSX_MIME });
+    return Promise.resolve(shape);
   }
 
   function renderDocx(spec){
@@ -922,7 +1068,7 @@
 
     var doc = new docx.Document({ sections: [{ children: children }] });
     return docx.Packer.toBlob(doc).then(function(blob){
-      return { blob: blob, chartError: "", tableError: tableError, imageError: "", shapesError: "" };
+      return { blob: blob, chartError: "", tableError: tableError, imageError: "", shapesError: "", sheetsError: "" };
     });
   }
 
@@ -985,6 +1131,7 @@
           if (out.tableError) note.push("Table failed: " + out.tableError);
           if (out.imageError) note.push("Image failed: " + out.imageError);
           if (out.shapesError) note.push("Shapes failed: " + out.shapesError);
+          if (out.sheetsError) note.push("Sheets failed: " + out.sheetsError);
           if (typeof out.boldRuns === "number") {
             note.push("bold runs: " + out.boldRuns +
               " italic runs: " + out.italicRuns +
