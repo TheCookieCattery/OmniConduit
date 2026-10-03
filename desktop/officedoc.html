@@ -45,6 +45,23 @@
     color: #e8eaed;
   }
   .panel textarea { min-height: 80px; resize: vertical; }
+  .hide { display: none !important; }
+  .compose-actions { display: flex; gap: 8px; }
+  .compose-actions button.ghost {
+    background: #2a2e35;
+    color: #e8eaed;
+  }
+  .compose-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    margin-top: 12px;
+    font-size: 13px;
+    color: #9aa0a6;
+  }
+  #composeCount { white-space: nowrap; }
+  #composeStatus { text-align: right; white-space: pre-wrap; }
 </style>
 </head>
 <body>
@@ -88,6 +105,28 @@
 <button id="goXlsx">Download hello.xlsx</button>
 <button id="goDocx">Download hello.docx</button>
 <div id="status"></div>
+
+<!-- Compose view (?compose=1). Separate from the proof page above: the proof
+     controls are hidden by the compose bootstrap, never removed. -->
+<div class="panel hide" id="composePanel">
+  <div class="field">
+    <label for="composeFmt">Format</label>
+    <select id="composeFmt">
+      <option value="pptx">pptx</option>
+      <option value="xlsx">xlsx</option>
+      <option value="docx">docx</option>
+    </select>
+  </div>
+  <div class="field">
+    <label for="composeInstruction">Instruction</label>
+    <textarea id="composeInstruction" placeholder="Leave blank to use the whole handed chat."></textarea>
+  </div>
+  <div class="field compose-actions">
+    <button id="composeGenerate" type="button">Generate</button>
+    <button id="composeCancel" type="button" class="ghost">Cancel</button>
+  </div>
+  <div class="compose-foot"><span id="composeCount"></span><span id="composeStatus"></span></div>
+</div>
 
 <script src="pptxgen.bundle.js"></script>
 <script src="xlsx.full.min.js"></script>
@@ -1322,6 +1361,233 @@
   btnDocx.addEventListener("click", function(){
     run(btnDocx, buildDoc, "hello.docx", DOCX_MIME);
   });
+
+  /* ---- Compose view (?compose=1) --------------------------------------------------
+     A job handed off by the chat shell in sessionStorage, not localStorage and not
+     the URL. Read and removed once on load. The proof page stays behind; nothing
+     here calls takeHandoffJob() or runMake(). Two model calls, no auto-run. */
+  var COMPOSE_KEY = "officedoc.compose";
+
+  var PROOF_HIDE = ["go", "goXlsx", "goDocx", "goMake", "imgFile"];
+
+  function composeEl(id){ return document.getElementById(id); }
+
+  function composeJob(){
+    var raw = "";
+    try { raw = window.sessionStorage.getItem(COMPOSE_KEY) || ""; } catch (e) { return null; }
+    if (!raw) return null;
+    /* Removed on load: a reload cannot re-run it. Cancel clears it too, if present. */
+    try { window.sessionStorage.removeItem(COMPOSE_KEY); } catch (e) {}
+    var job;
+    try { job = JSON.parse(raw); } catch (e) { return null; }
+    if (!job || typeof job !== "object" || !Array.isArray(job.messages)) return null;
+    return job;
+  }
+
+  function composeShapedJob(job){
+    var fmt = asText(job.format).trim().toLowerCase();
+    if (fmt !== "pptx" && fmt !== "xlsx" && fmt !== "docx") fmt = "pptx";
+    return {
+      format: fmt,
+      title: asText(job.title),
+      messages: job.messages.filter(function(m){
+        return m && typeof m === "object" && asText(m.content).trim() !== "";
+      }).map(function(m){
+        return { role: asText(m.role) || "user", content: asText(m.content) };
+      })
+    };
+  }
+
+  function composeTranscriptText(messages){
+    return messages.map(function(m){
+      return (m.role === "assistant" ? "Assistant: " : "User: ") + m.content;
+    }).join("\n\n");
+  }
+
+  /* Call ONE: transcript + instruction + format -> the clean shape, no writer fields. */
+  function composeSystemOne(format){
+    var shape;
+    if (format === "pptx") {
+      shape = "{\"title\":\"short title\",\"slides\":[{\"title\":\"\",\"bullets\":[\"line\"]}]}";
+    } else if (format === "xlsx") {
+      shape = "{\"title\":\"short title\",\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}";
+    } else {
+      shape = "{\"title\":\"short title\",\"sections\":[{\"heading\":\"\",\"paragraphs\":[\"text\"]}]}";
+    }
+    return "Reply with one JSON object only. No markdown, no code fences, no commentary. " +
+      "Required shape: " + shape + ". " +
+      "This is a " + format + " file. Use only the fields shown for that shape. " +
+      "Do not return writer fields, OOXML, or base64. Body text may be any Unicode.";
+  }
+
+  function composeUserOne(transcript, instruction, format){
+    var ask = asText(instruction).trim();
+    if (ask === "") {
+      ask = "No instruction was given. Use the whole conversation above and shape it as a " +
+        format + " file.";
+    }
+    return "CONVERSATION:\n" + transcript + "\n\nINSTRUCTION:\n" + ask +
+      "\n\nFormat: " + format + "\nReturn only the JSON object.";
+  }
+
+  /* Call TWO: the call-one object only -> the existing writer spec. */
+  function composeUserTwo(shaped, format){
+    return "Content to write:\n" + JSON.stringify(shaped) +
+      "\n\nFormat: " + format +
+      "\nReturn only the JSON object. Populate the array for " + format +
+      " and leave the others empty.";
+  }
+
+  function composeRun(){
+    var job = composeState.job;
+    if (!job) return;
+    var btnG = composeEl("composeGenerate");
+    if (btnG.disabled) return;
+    btnG.disabled = true;
+
+    var endpoint = elEp.value.trim();
+    var model = elModel.value.trim();
+    var key = elKey.value;
+    var format = composeEl("composeFmt").value;
+    var instruction = composeEl("composeInstruction").value;
+
+    if (!endpoint) { composeSetStatus("Error: endpoint URL is required"); btnG.disabled = false; return; }
+    if (!model) { composeSetStatus("Error: model is required"); btnG.disabled = false; return; }
+    if (!key) { composeSetStatus("Error: API key is required"); btnG.disabled = false; return; }
+    if (!job.messages.length) { composeSetStatus("Error: the handed chat had no messages"); btnG.disabled = false; return; }
+
+    var transcript = composeTranscriptText(job.messages);
+    var shaped = null;
+
+    composeSetStatus("Asking the model...");
+    callModelRaw(endpoint, model, key, composeSystemOne(format),
+                 composeUserOne(transcript, instruction, format))
+      .then(function(content){
+        shaped = JSON.parse(stripFence(content));
+        if (!shaped || typeof shaped !== "object" || Array.isArray(shaped)) {
+          throw new Error("Call one did not return a JSON object");
+        }
+        composeSetStatus("Shaping the " + format + "...");
+        return callModelRaw(endpoint, model, key, SYSTEM_TEXT, composeUserTwo(shaped, format));
+      })
+      .then(function(content){
+        var spec = parseSpec(content);
+        spec.localImage = "";
+        composeSetStatus("Building " + spec.format + "...");
+        return Promise.resolve(render(spec)).then(function(out){
+          return save(out.blob, filenameFor(spec), MIME_FOR[spec.format]);
+        });
+      })
+      .catch(function(err){
+        /* Stay on the page. Nothing is written on a failed or malformed call. */
+        composeSetStatus("Error: " + ((err && err.message) ? err.message : String(err)));
+      })
+      .then(function(){ btnG.disabled = false; });
+  }
+
+  /* A raw one-shot call: system + user, no format suffix, no spec parsing. */
+  function callModelRaw(endpoint, model, key, system, user){
+    return fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + key
+      },
+      body: JSON.stringify({
+        model: model,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user }
+        ]
+      })
+    }).then(function(res){
+      return res.text().then(function(text){
+        if (!res.ok) {
+          throw new Error("HTTP " + res.status + (text ? ": " + text.slice(0, 300) : ""));
+        }
+        var data;
+        try { data = JSON.parse(text); } catch (e) { throw new Error("Bad response JSON: " + e.message); }
+        var msg = data && data.choices && data.choices[0] && data.choices[0].message;
+        var content = msg && msg.content;
+        if (!content) throw new Error("Response had no message content");
+        return content;
+      });
+    });
+  }
+
+  function composeSetStatus(msg){
+    var el = composeEl("composeStatus");
+    if (el) el.textContent = msg || "";
+  }
+
+  function composeSetCount(job){
+    var el = composeEl("composeCount");
+    if (!el) return;
+    var text = composeTranscriptText(job.messages);
+    el.textContent = text.length + " characters · " + job.messages.length + " messages";
+  }
+
+  var composeState = { job: null };
+
+  (function composeBoot(){
+    if (!/[?&]compose=1(?:&|$)/.test(window.location.search)) return;
+
+    /* Hide the proof controls: key, endpoint, model, proof buttons, image picker.
+       The proof panel itself is hidden; its own listeners are left registered. */
+    document.querySelector(".panel").classList.add("hide");
+    PROOF_HIDE.forEach(function(id){
+      var el = composeEl(id);
+      if (el) el.classList.add("hide");
+    });
+    /* The proof status line and the hello buttons are proof-page furniture. */
+    var proofStatus = composeEl("status");
+    if (proofStatus) proofStatus.classList.add("hide");
+    ["go", "goXlsx", "goDocx"].forEach(function(id){
+      var el = composeEl(id);
+      if (el) el.classList.add("hide");
+    });
+    /* Drop the restored draft prompt: the compose box starts blank. */
+    try { window.localStorage.removeItem("officedoc.prompt"); } catch (e) {}
+
+    var sub = document.querySelector("p.sub");
+    if (sub) sub.textContent = "Compose an Office file from a handed-off chat.";
+
+    var panel = composeEl("composePanel");
+    if (panel) panel.classList.remove("hide");
+
+    var btnG = composeEl("composeGenerate");
+    var btnC = composeEl("composeCancel");
+    var fmtEl = composeEl("composeFmt");
+
+    var job = composeJob();
+    if (!job) {
+      /* Missing key: say so, leave Generate disabled. No takeHandoffJob, no runMake. */
+      composeSetStatus("No chat handed off.");
+      if (fmtEl) fmtEl.disabled = true;
+      if (composeEl("composeInstruction")) composeEl("composeInstruction").disabled = true;
+      if (btnG) btnG.disabled = true;
+      if (btnC) {
+        btnC.addEventListener("click", function(){
+          try { window.sessionStorage.removeItem(COMPOSE_KEY); } catch (e) {}
+          window.history.back();
+        });
+      }
+      return;
+    }
+
+    composeState.job = composeShapedJob(job);
+    if (fmtEl) fmtEl.value = composeState.job.format;
+    composeSetCount(composeState.job);
+
+    if (btnG) btnG.addEventListener("click", composeRun);
+    if (btnC) {
+      btnC.addEventListener("click", function(){
+        /* Write nothing; drop the key if it somehow survived, then go back. */
+        try { window.sessionStorage.removeItem(COMPOSE_KEY); } catch (e) {}
+        window.history.back();
+      });
+    }
+  })();
 })();
 </script>
 

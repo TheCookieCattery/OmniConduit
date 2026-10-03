@@ -1224,6 +1224,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <span class="composer-sep" aria-hidden="true"></span>
             <button class="icon-btn" id="clearCtxBtn" data-i18n-title="context.clear.title" title="Delete last turn (Ctrl/⌘+K)">🗑</button>
+            <button class="icon-btn" id="officeComposeBtn" title="Office">Office</button>
             <button class="icon-btn" id="codeVersionsBtn" data-i18n-title="run.versions.btn" title="Version history & rollback">🕘</button>
             <span class="spacer"></span>
             <span class="hint" id="statusHint"></span>
@@ -19513,6 +19514,23 @@ async function handoffPlanToCode(){
     setReplyLength(e.target.value);
   });
   document.getElementById("clearCtxBtn").onclick = ()=>clearContext();
+  /* Office: hand the VISIBLE transcript to the sibling page as a compose job.
+     sessionStorage (not localStorage), messages only, never chat.canon. The page
+     clears the key on load; Cancel clears it and goes back. */
+  document.getElementById("officeComposeBtn").onclick = ()=>{
+    const chat = currentChat();
+    const visible = ((chat && chat.messages) || []).filter(m =>
+      m && m.role !== "divider" && m.role !== "system-note" && String(m.content || "").trim() !== ""
+    ).map(m => ({ role: m.role, content: String(m.content || "") }));
+    try{
+      sessionStorage.setItem("officedoc.compose", JSON.stringify({
+        format: "pptx",
+        messages: visible,
+        title: (chat && chat.title) || ""
+      }));
+    }catch(e){}
+    location.href = "officedoc.html?compose=1";
+  };
   document.getElementById("menuBtn").onclick = openMobileSidebar;
   document.getElementById("mobileMask").onclick = closeMobileSidebar;
   updateThinkingToggle();
