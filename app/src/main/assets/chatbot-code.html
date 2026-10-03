@@ -1161,6 +1161,14 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <span data-i18n="sidebar.import">Import</span>
       </button>
       <a class="new-chat" href="officedoc.html">Officedoc</a>
+      <div class="new-chat office-handoff">
+        <select id="officeFmt" title="Format">
+          <option value="pptx">pptx</option>
+          <option value="xlsx">xlsx</option>
+          <option value="docx">docx</option>
+        </select>
+        <button id="officeMake" type="button">Make Office file</button>
+      </div>
     </div>
   </aside>
 
@@ -19078,7 +19086,26 @@ function init(){
     if(e.key === "Escape"){ e.preventDefault(); closeSearch(); }
   });
   document.getElementById("searchIntentGo")?.addEventListener("click", runIntentSearch);
-  document.getElementById("searchIntent")?.addEventListener("keydown", (e)=>{
+  /* Office handoff: stash the chat input + format, then hand off to officedoc.html. */
+  document.getElementById("officeMake")?.addEventListener("click", ()=>{
+    const ta = document.getElementById("input");
+    const text = ta ? String(ta.value || "").trim() : "";
+    if(!text){
+      try{ if(typeof flashStatus === "function") flashStatus("Type a request first"); }catch{}
+      if(ta) ta.focus();
+      return;
+    }
+    const fmtSel = document.getElementById("officeFmt");
+    const fmt = fmtSel && fmtSel.value ? fmtSel.value : "pptx";
+    try{
+      localStorage.setItem("officedoc.job", JSON.stringify({
+        prompt: text,
+        format: fmt,
+        at: Date.now()
+      }));
+    }catch{}
+    location.href = "officedoc.html";
+  });  document.getElementById("searchIntent")?.addEventListener("keydown", (e)=>{
     if(e.key === "Enter"){ e.preventDefault(); runIntentSearch(); }
     if(e.key === "Escape"){ e.preventDefault(); closeSearch(); }
   });

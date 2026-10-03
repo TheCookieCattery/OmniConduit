@@ -157,6 +157,49 @@
   elModel.value = lsGet(LS_MODEL, elModel.value || "deepseek-chat");
   elKey.value = lsGet(LS_KEY, "");
 
+  /* The chat app keeps its provider settings in one blob under chatbox_lite_v1,
+     at .config.openai.{base,key,models} — DeepSeek is the "openai" slot there.
+     Read only; nothing is copied into the officedoc.* keys. */
+  var SHELL_LS_KEY = "chatbox_lite_v1";
+
+  function readShellProvider(){
+    var cfg = null;
+    try {
+      var raw = window.localStorage.getItem(SHELL_LS_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      cfg = parsed && parsed.config && parsed.config.openai;
+    } catch (e) { return null; }
+    if (!cfg || typeof cfg !== "object") return null;
+
+    var key = asText(cfg.key).trim();
+    if (key === "") return null;
+
+    var base = asText(cfg.base).trim();
+    /* The shell stores a base (".../v1"); the page needs the full endpoint. */
+    var endpoint = base;
+    if (endpoint && !/\/chat\/completions$/.test(endpoint)) {
+      endpoint = endpoint.replace(/\/+$/, "") + "/chat/completions";
+    }
+
+    /* First model in the shell's list is the one the app would use by default. */
+    var model = "";
+    String(cfg.models || "").split("\n").forEach(function(line){
+      var m = line.split("#")[0].trim();
+      if (model === "" && m !== "") model = m;
+    });
+
+    return { key: key, endpoint: endpoint, model: model };
+  }
+
+  /* Only used when the page has no key of its own; never persisted back. */
+  var shellProvider = (elKey.value.trim() === "") ? readShellProvider() : null;
+  if (shellProvider) {
+    if (shellProvider.endpoint) elEp.value = shellProvider.endpoint;
+    if (shellProvider.model) elModel.value = shellProvider.model;
+    elKey.value = shellProvider.key;
+  }
+
   elEp.addEventListener("change", function(){ lsSet(LS_ENDPOINT, elEp.value.trim()); });
   elModel.addEventListener("change", function(){ lsSet(LS_MODEL, elModel.value.trim()); });
   elKey.addEventListener("change", function(){ lsSet(LS_KEY, elKey.value); });
@@ -1094,7 +1137,7 @@
     return renderDocx(spec);
   }
 
-  btnMake.addEventListener("click", function(){
+  function runMake(){
     if (btnMake.disabled) return;
     var endpoint = elEp.value.trim();
     var model = elModel.value.trim();
@@ -1149,7 +1192,33 @@
         setStatus("Error: " + ((err && err.message) ? err.message : String(err)));
       })
       .then(function(){ btnMake.disabled = false; });
-  });
+  }
+
+  btnMake.addEventListener("click", runMake);
+
+  /* ---- shell handoff: officedoc.job set by the chat app ---- */
+  (function takeHandoffJob(){
+    var raw = "";
+    try { raw = window.localStorage.getItem("officedoc.job") || ""; } catch (e) { return; }
+    if (!raw) return;
+    /* Clear first so a reload never re-runs the same job. */
+    try { window.localStorage.removeItem("officedoc.job"); } catch (e) {}
+    var job;
+    try { job = JSON.parse(raw); } catch (e) {
+      setStatus("Error: officedoc.job was not valid JSON");
+      return;
+    }
+    if (!job || typeof job !== "object") { setStatus("Error: officedoc.job was empty"); return; }
+
+    var jobPrompt = asText(job.prompt).trim();
+    var jobFormat = asText(job.format).trim().toLowerCase();
+    if (jobPrompt === "") { setStatus("Error: the handoff had no prompt"); return; }
+    if (jobFormat !== "pptx" && jobFormat !== "xlsx" && jobFormat !== "docx") jobFormat = "pptx";
+
+    elPrompt.value = jobPrompt;
+    elFmt.value = jobFormat;
+    runMake();
+  })();
 
   /* Save ladder: HtmlShell bridge first, then object URL + <a download>. */
   function blobToBase64(blob){
