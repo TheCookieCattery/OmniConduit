@@ -25,12 +25,60 @@
   }
   button:disabled { opacity: .6; cursor: default; }
   #status { margin-top: 16px; font-size: 14px; white-space: pre-wrap; }
+  .panel {
+    max-width: 560px;
+    margin: 0 0 24px;
+    padding: 16px;
+    border: 1px solid #2a2e35;
+    border-radius: 10px;
+  }
+  .panel label { display: block; font-size: 13px; color: #9aa0a6; margin: 0 0 4px; }
+  .panel .field { margin: 0 0 12px; }
+  .panel input, .panel select, .panel textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 8px 10px;
+    border: 1px solid #2a2e35;
+    border-radius: 6px;
+    background: #1c1f24;
+    color: #e8eaed;
+  }
+  .panel textarea { min-height: 80px; resize: vertical; }
 </style>
 </head>
 <body>
 
 <h1>Officedoc</h1>
 <p class="sub">Generates an Office file in the browser.</p>
+
+<div class="panel">
+  <div class="field">
+    <label for="ep">Endpoint URL</label>
+    <input id="ep" type="text" value="https://api.deepseek.com/chat/completions">
+  </div>
+  <div class="field">
+    <label for="model">Model</label>
+    <input id="model" type="text" value="deepseek-chat">
+  </div>
+  <div class="field">
+    <label for="key">API key</label>
+    <input id="key" type="password">
+  </div>
+  <div class="field">
+    <label for="fmt">Format</label>
+    <select id="fmt">
+      <option value="pptx">pptx</option>
+      <option value="xlsx">xlsx</option>
+      <option value="docx">docx</option>
+    </select>
+  </div>
+  <div class="field">
+    <label for="prompt">Prompt</label>
+    <textarea id="prompt"></textarea>
+  </div>
+  <button id="goMake">Make file</button>
+</div>
 
 <button id="go">Download hello.pptx</button>
 <button id="goXlsx">Download hello.xlsx</button>
@@ -51,11 +99,234 @@
   var btn = document.getElementById("go");
   var btnXlsx = document.getElementById("goXlsx");
   var btnDocx = document.getElementById("goDocx");
+  var btnMake = document.getElementById("goMake");
+  var elEp = document.getElementById("ep");
+  var elModel = document.getElementById("model");
+  var elKey = document.getElementById("key");
+  var elFmt = document.getElementById("fmt");
+  var elPrompt = document.getElementById("prompt");
   var status = document.getElementById("status");
 
   function setStatus(msg){ status.textContent = msg; }
 
-  /* Blob -> base64 (no data: prefix), for the HtmlShell.saveFileToDownloads call. */
+  /* ---- settings: endpoint / model / key in localStorage ---- */
+  var LS_ENDPOINT = "officedoc.endpoint";
+  var LS_MODEL = "officedoc.model";
+  var LS_KEY = "officedoc.key";
+
+  function lsGet(k, fallback){
+    try {
+      var v = window.localStorage.getItem(k);
+      return (v === null || v === "") ? fallback : v;
+    } catch (e) { return fallback; }
+  }
+  function lsSet(k, v){
+    try { window.localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ }
+  }
+
+  elEp.value = lsGet(LS_ENDPOINT, elEp.value || "https://api.deepseek.com/chat/completions");
+  elModel.value = lsGet(LS_MODEL, elModel.value || "deepseek-chat");
+  elKey.value = lsGet(LS_KEY, "");
+
+  elEp.addEventListener("change", function(){ lsSet(LS_ENDPOINT, elEp.value.trim()); });
+  elModel.addEventListener("change", function(){ lsSet(LS_MODEL, elModel.value.trim()); });
+  elKey.addEventListener("change", function(){ lsSet(LS_KEY, elKey.value); });
+  elPrompt.addEventListener("change", function(){ lsSet("officedoc.prompt", elPrompt.value); });
+  elPrompt.value = lsGet("officedoc.prompt", "");
+
+  /* ---- LLM: strict JSON, no markdown, no base64 ---- */
+  var SYSTEM_TEXT =
+    "Reply with one JSON object only. No markdown, no code fences, no commentary. " +
+    "Required shape: " +
+    "{\"format\":\"pptx|xlsx|docx\",\"title\":\"short title\"," +
+    "\"slides\":[{\"title\":\"\",\"body\":\"\"}],\"rows\":[[\"cell\"]]," +
+    "\"paragraphs\":[\"text\"]}. " +
+    "Use slides for pptx, rows for xlsx, paragraphs for docx. " +
+    "Ignore the other arrays. Never return base64 or OOXML.";
+
+  function buildUserText(prompt, format){
+    return prompt + "\n\nFormat: " + format +
+      "\nReturn only the JSON object. Populate the array for " + format + " and leave the others empty.";
+  }
+
+  /* Strip a ```json fence if the model added one anyway. */
+  function stripFence(text){
+    var t = String(text == null ? "" : text).trim();
+    var m = t.match(/^```[a-zA-Z]*\s*\n([\s\S]*?)\n?```$/);
+    if (m) return m[1].trim();
+    return t;
+  }
+
+  var MAX_SLIDES = 8;
+  var MAX_ROWS = 20;
+  var MAX_PARAS = 12;
+
+  function asText(v){ return (v == null) ? "" : String(v); }
+
+  /* Validate + clamp the model's JSON. Throws on anything unusable. */
+  function parseSpec(raw){
+    var obj;
+    try {
+      obj = JSON.parse(stripFence(raw));
+    } catch (e) {
+      throw new Error("Model did not return valid JSON: " + e.message);
+    }
+    if (!obj || typeof obj !== "object") throw new Error("Model returned no JSON object");
+
+    var format = asText(obj.format).trim().toLowerCase();
+    if (format !== "pptx" && format !== "xlsx" && format !== "docx") {
+      throw new Error("Missing or unsupported format in reply");
+    }
+
+    var title = asText(obj.title).trim();
+    var slides = [];
+    var rows = [];
+    var paragraphs = [];
+
+    if (Array.isArray(obj.slides)) {
+      slides = obj.slides.slice(0, MAX_SLIDES).map(function(s){
+        s = (s && typeof s === "object") ? s : {};
+        return { title: asText(s.title), body: asText(s.body) };
+      }).filter(function(s){ return s.title.trim() !== "" || s.body.trim() !== ""; });
+    }
+    if (Array.isArray(obj.rows)) {
+      rows = obj.rows.slice(0, MAX_ROWS).map(function(r){
+        if (!Array.isArray(r)) return [asText(r)];
+        return r.map(asText);
+      }).filter(function(r){
+        return r.some(function(c){ return c.trim() !== ""; });
+      });
+    }
+    if (Array.isArray(obj.paragraphs)) {
+      paragraphs = obj.paragraphs.slice(0, MAX_PARAS).map(asText)
+        .filter(function(p){ return p.trim() !== ""; });
+    }
+
+    if (format === "pptx" && slides.length === 0) throw new Error("Reply has no slides for pptx");
+    if (format === "xlsx" && rows.length === 0) throw new Error("Reply has no rows for xlsx");
+    if (format === "docx" && paragraphs.length === 0) throw new Error("Reply has no paragraphs for docx");
+
+    return { format: format, title: title, slides: slides, rows: rows, paragraphs: paragraphs };
+  }
+
+  function callModel(endpoint, model, key, prompt, format){
+    var body = {
+      model: model,
+      messages: [
+        { role: "system", content: SYSTEM_TEXT },
+        { role: "user", content: buildUserText(prompt, format) }
+      ]
+    };
+    return fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + key
+      },
+      body: JSON.stringify(body)
+    }).then(function(res){
+      return res.text().then(function(text){
+        if (!res.ok) {
+          throw new Error("HTTP " + res.status + (text ? ": " + text.slice(0, 300) : ""));
+        }
+        var data;
+        try { data = JSON.parse(text); } catch (e) { throw new Error("Bad response JSON: " + e.message); }
+        var msg = data && data.choices && data.choices[0] && data.choices[0].message;
+        var content = msg && msg.content;
+        if (!content) throw new Error("Response had no message content");
+        return content;
+      });
+    });
+  }
+
+  /* ---- render the spec with the libraries already on the page ---- */
+  function renderPptx(spec){
+    var pptx = new PptxGenJS();
+    spec.slides.forEach(function(s){
+      var slide = pptx.addSlide();
+      var y = 0.5;
+      if (s.title) {
+        slide.addText(s.title, { x: 0.5, y: y, w: 9, h: 0.9, fontSize: 32, bold: true });
+        y += 1.0;
+      }
+      if (s.body) {
+        slide.addText(s.body, { x: 0.5, y: y, w: 9, h: 1.2, fontSize: 18 });
+      }
+    });
+    return pptx.write({ outputType: "blob" });
+  }
+
+  function renderXlsx(spec){
+    var wb = XLSX.utils.book_new();
+    var ws = XLSX.utils.aoa_to_sheet(spec.rows);
+    XLSX.utils.book_append_sheet(wb, ws, "Hello");
+    var out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+    return Promise.resolve(new Blob([out], { type: XLSX_MIME }));
+  }
+
+  function renderDocx(spec){
+    var items = [];
+    if (spec.title) items.push(spec.title);
+    items = items.concat(spec.paragraphs);
+    var children = items.map(function(text){
+      return new docx.Paragraph({ children: [new docx.TextRun(text)] });
+    });
+    var doc = new docx.Document({ sections: [{ children: children }] });
+    return docx.Packer.toBlob(doc);
+  }
+
+  var MIME_FOR = { pptx: PPTX_MIME, xlsx: XLSX_MIME, docx: DOCX_MIME };
+
+  /* Title -> safe filename with the right extension. */
+  function filenameFor(spec){
+    var base = asText(spec.title).trim()
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/^\.+/, "")
+      .trim()
+      .slice(0, 80)
+      .trim()
+      .replace(/\.+$/, "");
+    if (!base) base = "officedoc";
+    return base + "." + spec.format;
+  }
+
+  function render(spec){
+    if (spec.format === "pptx") return renderPptx(spec);
+    if (spec.format === "xlsx") return renderXlsx(spec);
+    return renderDocx(spec);
+  }
+
+  btnMake.addEventListener("click", function(){
+    if (btnMake.disabled) return;
+    var endpoint = elEp.value.trim();
+    var model = elModel.value.trim();
+    var key = elKey.value;
+    var format = elFmt.value;
+    var prompt = elPrompt.value.trim();
+
+    if (!endpoint) { setStatus("Error: endpoint URL is required"); return; }
+    if (!model) { setStatus("Error: model is required"); return; }
+    if (!key) { setStatus("Error: API key is required"); return; }
+    if (!prompt) { setStatus("Error: prompt is required"); return; }
+
+    btnMake.disabled = true;
+    setStatus("Asking the model...");
+    callModel(endpoint, model, key, prompt, format)
+      .then(function(content){
+        var spec = parseSpec(content);
+        setStatus("Building " + spec.format + "...");
+        return Promise.resolve(render(spec)).then(function(blob){
+          return save(blob, filenameFor(spec), MIME_FOR[spec.format]);
+        });
+      })
+      .catch(function(err){
+        setStatus("Error: " + ((err && err.message) ? err.message : String(err)));
+      })
+      .then(function(){ btnMake.disabled = false; });
+  });
+
+  /* Save ladder: HtmlShell bridge first, then object URL + <a download>. */
   function blobToBase64(blob){
     return new Promise(function(resolve, reject){
       var r = new FileReader();
