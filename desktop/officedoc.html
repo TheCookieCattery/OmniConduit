@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Officedoc</title>
+<style>
+  body {
+    margin: 0;
+    padding: 24px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #14161a;
+    color: #e8eaed;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 20px; color: #9aa0a6; font-size: 14px; }
+  button {
+    font: inherit;
+    padding: 12px 18px;
+    border: 0;
+    border-radius: 8px;
+    background: #3b82f6;
+    color: #fff;
+    cursor: pointer;
+  }
+  button:disabled { opacity: .6; cursor: default; }
+  #status { margin-top: 16px; font-size: 14px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<h1>Officedoc</h1>
+<p class="sub">Generates an Office file in the browser.</p>
+
+<button id="go">Download hello.pptx</button>
+<button id="goXlsx">Download hello.xlsx</button>
+<button id="goDocx">Download hello.docx</button>
+<div id="status"></div>
+
+<script src="pptxgen.bundle.js"></script>
+<script src="xlsx.full.min.js"></script>
+<script src="index.umd.js"></script>
+<script>
+(function(){
+  "use strict";
+
+  var PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+  var XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  var DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+  var btn = document.getElementById("go");
+  var btnXlsx = document.getElementById("goXlsx");
+  var btnDocx = document.getElementById("goDocx");
+  var status = document.getElementById("status");
+
+  function setStatus(msg){ status.textContent = msg; }
+
+  /* Blob -> base64 (no data: prefix), for the HtmlShell.saveFileToDownloads call. */
+  function blobToBase64(blob){
+    return new Promise(function(resolve, reject){
+      var r = new FileReader();
+      r.onload = function(){
+        var s = String(r.result || "");
+        var i = s.indexOf(",");
+        if (i < 0) { reject(new Error("Unexpected FileReader result")); return; }
+        resolve(s.slice(i + 1));
+      };
+      r.onerror = function(){ reject(r.error || new Error("FileReader failed")); };
+      r.readAsDataURL(blob);
+    });
+  }
+
+  /* One-slide deck. */
+  function buildDeck(){
+    var pptx = new PptxGenJS();
+    var slide = pptx.addSlide();
+    slide.addText("Hello from officedoc", { x: 0.5, y: 1.5, w: 9, h: 1, fontSize: 36, bold: true });
+    slide.addText("One stupid slide.", { x: 0.5, y: 2.7, w: 9, h: 0.8, fontSize: 20 });
+    return pptx.write({ outputType: "blob" });
+  }
+
+  /* One-sheet workbook. */
+  function buildSheet(){
+    var wb = XLSX.utils.book_new();
+    var ws = XLSX.utils.aoa_to_sheet([["Hello from officedoc"], ["One stupid row."]]);
+    XLSX.utils.book_append_sheet(wb, ws, "Hello");
+    var out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+    return new Blob([out], { type: XLSX_MIME });
+  }
+
+  /* One-section document, two paragraphs. */
+  function buildDoc(){
+    var Document = docx.Document;
+    var Paragraph = docx.Paragraph;
+    var TextRun = docx.TextRun;
+    var doc = new Document({
+      sections: [{
+        children: [
+          new Paragraph({ children: [new TextRun("Hello from officedoc")] }),
+          new Paragraph({ children: [new TextRun("One stupid paragraph.")] })
+        ]
+      }]
+    });
+    return docx.Packer.toBlob(doc);
+  }
+
+  /* Save ladder: HtmlShell bridge first, then object URL + <a download>. */
+  function save(blob, filename, mime){
+    var hs = window.HtmlShell;
+    if (hs && typeof hs.saveFileToDownloads === "function") {
+      return blobToBase64(blob).then(function(b64){
+        var raw = hs.saveFileToDownloads(filename, b64, mime);
+        var res = (typeof raw === "string") ? JSON.parse(raw) : raw;
+        if (!res || res.ok !== true) {
+          throw new Error((res && res.error) ? res.error : "saveFileToDownloads failed");
+        }
+        setStatus("Status: saved to Download/");
+      });
+    }
+
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.rel = "noopener";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setStatus("Status: downloaded");
+    return Promise.resolve();
+  }
+
+  /* Shared click driver: build, then save. */
+  function run(button, build, filename, mime){
+    if (button.disabled) return;
+    button.disabled = true;
+    setStatus("Building...");
+    Promise.resolve()
+      .then(build)
+      .then(function(blob){ return save(blob, filename, mime); })
+      .catch(function(err){
+        setStatus("Error: " + ((err && err.message) ? err.message : String(err)));
+      })
+      .then(function(){ button.disabled = false; });
+  }
+
+  btn.addEventListener("click", function(){
+    run(btn, buildDeck, "hello.pptx", PPTX_MIME);
+  });
+
+  btnXlsx.addEventListener("click", function(){
+    run(btnXlsx, buildSheet, "hello.xlsx", XLSX_MIME);
+  });
+
+  btnDocx.addEventListener("click", function(){
+    run(btnDocx, buildDoc, "hello.docx", DOCX_MIME);
+  });
+})();
+</script>
+
+</body>
+</html>
