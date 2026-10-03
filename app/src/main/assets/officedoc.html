@@ -77,6 +77,10 @@
     <label for="prompt">Prompt</label>
     <textarea id="prompt"></textarea>
   </div>
+  <div class="field">
+    <label for="imgFile">Image file</label>
+    <input id="imgFile" type="file" accept="image/jpeg,image/png">
+  </div>
   <button id="goMake">Make file</button>
 </div>
 
@@ -105,9 +109,34 @@
   var elKey = document.getElementById("key");
   var elFmt = document.getElementById("fmt");
   var elPrompt = document.getElementById("prompt");
+  var elImgFile = document.getElementById("imgFile");
   var status = document.getElementById("status");
 
   function setStatus(msg){ status.textContent = msg; }
+
+  /* ---- local image: read once on choose, remembered for the next Make file ---- */
+  var localImageDataUrl = "";
+  var localImageError = "";
+
+  elImgFile.addEventListener("change", function(){
+    var f = elImgFile.files && elImgFile.files[0];
+    localImageDataUrl = "";
+    localImageError = "";
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function(){
+      localImageDataUrl = String(reader.result || "");
+      if (localImageDataUrl.slice(0, 5).toLowerCase() !== "data:") {
+        localImageError = "Image file read did not return a data URL";
+        localImageDataUrl = "";
+      }
+    };
+    reader.onerror = function(){
+      localImageError = "Could not read " + (f.name || "the image file");
+      localImageDataUrl = "";
+    };
+    reader.readAsDataURL(f);
+  });
 
   /* ---- settings: endpoint / model / key in localStorage ---- */
   var LS_ENDPOINT = "officedoc.endpoint";
@@ -139,16 +168,23 @@
     "Reply with one JSON object only. No markdown, no code fences, no commentary. " +
     "Required shape: " +
     "{\"format\":\"pptx|xlsx|docx\",\"title\":\"short title\"," +
-    "\"slides\":[{\"title\":\"\",\"body\":\"\",\"bullets\":[\"line\" or {\"text\":\"line\",\"bold\":true}]}]," +
+    "\"slides\":[{\"title\":\"\",\"body\":\"\",\"bullets\":[\"line\" or {\"text\":\"line\",\"bold\":true,\"italic\":true,\"underline\":true}]}]," +
     "\"rows\":[[\"cell\"]]," +
-    "\"paragraphs\":[\"text\" or {\"text\":\"\",\"heading\":true,\"bold\":true}]," +
+    "\"paragraphs\":[\"text\" or {\"text\":\"\",\"heading\":true,\"bold\":true,\"italic\":true,\"underline\":true}]," +
     "\"chart\":{\"type\":\"pie|bar|line\",\"title\":\"short title\",\"labels\":[\"a\",\"b\"],\"values\":[1,2]}," +
-    "\"table\":{\"title\":\"short title\",\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}}. " +
+    "\"table\":{\"title\":\"short title\",\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}," +
+    "\"image\":{\"title\":\"short title\",\"url\":\"https://...\"}," +
+    "\"shapes\":[{\"type\":\"rect\",\"text\":\"Step\"}]}. " +
     "Use slides for pptx, rows for xlsx, paragraphs for docx. " +
     "For a chart request, include chart plus one short slide. chart.type is pie, bar, or line. " +
-    "A table request includes table. Use bullets for a list. " +
+    "A table request includes table. An image request includes image.url. Never return base64. " +
+    "A diagram request includes shapes. Never return OOXML. " +
+    "shape type is any PptxGenJS shape name, or box, circle, arrow, left arrow, star, diamond. " +
+    "Use bullets for a list. " +
     "Bullets are strings, or {\"text\":\"...\",\"bold\":true}. " +
     "Never nest a JSON object as visible text. " +
+    "Formatting is flags on the item, never words in the text. " +
+    "strike is sngStrike or dblStrike. color is hex without #. " +
     "If the user asks for bold, set \"bold\": true on that item. " +
     "Never write the word Bold, or 粗體, as visible text. " +
     "Use heading and bold only when asked. " +
@@ -187,28 +223,77 @@
     return { text: text.slice(m[0].length), bold: true };
   }
 
-  /* A paragraph is a plain string, or {text, heading, bold}. */
+  var HEX6 = /^[0-9a-fA-F]{6}$/;
+
+  /* Text-run options copied straight onto the library options when present.
+     The page owns placement, so x/y/w/h/breakLine are never taken from the model. */
+  function applyRunOptions(out, raw){
+    if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return out;
+
+    /* Boolean flags. */
+    ["bold", "italic", "underline"].forEach(function(k){
+      if (raw[k] === true) out[k] = true;
+    });
+
+    /* superscript wins when both are set. */
+    if (raw.superscript === true) out.superscript = true;
+    else if (raw.subscript === true) out.subscript = true;
+
+    /* strike: true/words -> sngStrike; only the two library tokens pass. */
+    var st = raw.strike;
+    if (st === true || st === "strikethrough") out.strike = "sngStrike";
+    else if (st === "sngStrike" || st === "dblStrike") out.strike = st;
+
+    /* 6-digit hex without the hash; a bad value is dropped, not fatal. */
+    [["color", "color"], ["highlight", "highlight"]].forEach(function(pair){
+      var v = asText(raw[pair[0]]).trim().replace(/^#/, "");
+      if (HEX6.test(v)) out[pair[1]] = v.toUpperCase();
+    });
+
+    var ff = asText(raw.fontFace).trim();
+    if (ff) out.fontFace = ff;
+    if (typeof raw.fontSize === "number" && isFinite(raw.fontSize) && raw.fontSize > 0) out.fontSize = raw.fontSize;
+    if (typeof raw.charSpacing === "number" && isFinite(raw.charSpacing)) out.charSpacing = raw.charSpacing;
+    var al = asText(raw.align).trim();
+    if (al) out.align = al;
+
+    /* hyperlink only when it is an https URL. */
+    var link = asText(raw.hyperlink).trim();
+    if (/^https:\/\//i.test(link)) out.hyperlink = { url: link };
+
+    /* Effect blocks pass through only as objects. */
+    ["glow", "shadow", "outline"].forEach(function(k){
+      if (raw[k] && typeof raw[k] === "object" && !Array.isArray(raw[k])) out[k] = raw[k];
+    });
+
+    return out;
+  }
+
+  /* A paragraph is a plain string, or {text, heading, ...run options}. */
   function parseParagraph(raw){
     var out;
     if (raw != null && typeof raw === "object" && !Array.isArray(raw)) {
-      out = { text: asText(raw.text), heading: raw.heading === true, bold: raw.bold === true };
+      out = { text: asText(raw.text), heading: raw.heading === true };
+      applyRunOptions(out, raw);
     } else {
-      out = { text: asText(raw), heading: false, bold: false };
+      out = { text: asText(raw), heading: false };
     }
     var stripped = stripBoldPrefix(out.text);
     if (stripped.bold) { out.text = stripped.text; out.bold = true; }
     return out;
   }
 
-  /* A bullet is a plain string, or {text, bold}. Missing text is skipped, never stringified. */
+  /* A bullet is a plain string, or {text, ...run options}.
+     Missing text is skipped, never stringified. */
   function parseBullet(raw){
     var out;
     if (raw != null && typeof raw === "object" && !Array.isArray(raw)) {
-      out = { text: asText(raw.text), bold: raw.bold === true };
+      out = { text: asText(raw.text) };
+      applyRunOptions(out, raw);
     } else if (raw != null && typeof raw === "object") {
-      out = { text: "", bold: false };
+      out = { text: "" };
     } else {
-      out = { text: asText(raw), bold: false };
+      out = { text: asText(raw) };
     }
     var stripped = stripBoldPrefix(out.text);
     if (stripped.bold) { out.text = stripped.text; out.bold = true; }
@@ -268,6 +353,81 @@
 
   var MAX_TABLE_COLS = 6;
   var MAX_TABLE_ROWS = 12;
+  var MAX_SHAPES = 6;
+
+  /* The allow-set comes from the loaded library, not a hardcoded list:
+     values of pptx.shapes and pptx.ShapeType, whichever exist. custGeom is dropped. */
+  var SHAPE_SET = (function(){
+    var set = {};
+    try {
+      var inst = new PptxGenJS();
+      [inst.shapes, inst.ShapeType, PptxGenJS.ShapeType].forEach(function(src){
+        if (!src || typeof src !== "object") return;
+        Object.keys(src).forEach(function(k){
+          var v = src[k];
+          if (typeof v === "string" && v !== "" && v !== "custGeom") set[v] = true;
+        });
+      });
+    } catch (e) { /* fall through to the small fallback below */ }
+    /* Minimum needed so a missing catalog still renders something. */
+    ["rect", "roundRect", "ellipse", "rightArrow", "leftArrow", "upArrow", "downArrow", "star5", "diamond"]
+      .forEach(function(t){ set[t] = true; });
+    return set;
+  })();
+
+  /* Friendly names -> PptxGenJS names. Applied before the allow check. */
+  var SHAPE_ALIASES = {
+    "arrow": "rightArrow", "right arrow": "rightArrow",
+    "left arrow": "leftArrow", "up arrow": "upArrow", "down arrow": "downArrow",
+    "box": "rect", "circle": "ellipse", "oval": "ellipse",
+    "star": "star5", "diamond": "diamond"
+  };
+
+  function resolveShapeName(raw){
+    var t = asText(raw).trim();
+    if (SHAPE_ALIASES[t]) t = SHAPE_ALIASES[t];
+    if (SHAPE_SET[t]) return t;
+    return "rect";
+  }
+
+  /* Arrows and lines are drawn small; every other shape is a labeled box. */
+  function isSmallShape(type){
+    return type === "rightArrow" || type === "leftArrow" || type === "upArrow" ||
+      type === "downArrow" || type === "line";
+  }
+
+  function parseShapes(raw){
+    if (raw == null) return { shapes: [], error: "" };
+    if (!Array.isArray(raw)) return { shapes: [], error: "shapes must be an array" };
+
+    var shapes = [];
+    raw.slice(0, MAX_SHAPES).forEach(function(s){
+      s = (s && typeof s === "object" && !Array.isArray(s)) ? s : {};
+      var type = resolveShapeName(s.type);
+      var text = asText(s.text);
+      /* An arrow or line never carries text; a box with no text is still drawn. */
+      if (isSmallShape(type)) text = "";
+      shapes.push({ type: type, text: text });
+    });
+
+    if (shapes.length === 0) return { shapes: [], error: "" };
+    return { shapes: shapes, error: "" };
+  }
+
+  /* Optional image: one image, https URL only.
+     Returns { image } or { error }. image is null when no image was sent. */
+  function parseImage(raw){
+    if (raw == null) return { image: null, error: "" };
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+      return { image: null, error: "image must be an object" };
+    }
+    var url = asText(raw.url).trim();
+    if (url === "") return { image: null, error: "image.url is required" };
+    if (url.slice(0, 8).toLowerCase() !== "https://") {
+      return { image: null, error: "image.url must start with https://" };
+    }
+    return { image: { title: asText(raw.title).trim(), url: url }, error: "" };
+  }
 
   /* Optional table: headers required, up to 6 columns and 12 data rows.
      Returns { table } or { error }. table is null when no table was sent. */
@@ -385,6 +545,28 @@
       table = null;
     }
 
+    /* Image is pptx-only. Anywhere else it is dropped, and we say so. */
+    var parsedImage = parseImage(obj.image);
+    var image = parsedImage.image;
+    if (parsedImage.error) {
+      notice = (notice ? notice + " " : "") + "Image ignored: " + parsedImage.error;
+      image = null;
+    } else if (image && format !== "pptx") {
+      notice = (notice ? notice + " " : "") + "Image ignored: images are only added to pptx.";
+      image = null;
+    }
+
+    /* Shapes are pptx-only. Anywhere else they are dropped, and we say so. */
+    var parsedShapes = parseShapes(obj.shapes);
+    var shapes = parsedShapes.shapes;
+    if (parsedShapes.error) {
+      notice = (notice ? notice + " " : "") + "Shapes ignored: " + parsedShapes.error;
+      shapes = [];
+    } else if (shapes.length && format !== "pptx") {
+      notice = (notice ? notice + " " : "") + "Shapes ignored: shapes are only added to pptx.";
+      shapes = [];
+    }
+
     /* Items with no text are skipped, and the status says so. */
     if (skippedBullets > 0) {
       notice = (notice ? notice + " " : "") + "Skipped " + skippedBullets + " bullet(s) with no text.";
@@ -395,7 +577,8 @@
 
     return {
       format: format, title: title, slides: slides, rows: rows,
-      paragraphs: paragraphs, chart: chart, table: table, notice: notice
+      paragraphs: paragraphs, chart: chart, table: table, image: image,
+      shapes: shapes, notice: notice
     };
   }
 
@@ -432,7 +615,27 @@
   /* ---- render the spec with the libraries already on the page ---- */
   function renderPptx(spec){
     var pptx = new PptxGenJS();
-    var boldRuns = 0;
+    var counts = { bold: 0, italic: 0, underline: 0, superscript: 0, subscript: 0, strike: 0 };
+
+    /* Run options the page owns placement for; everything else on the item is passed. */
+    function runOpts(item, base){
+      var opt = base || {};
+      Object.keys(item).forEach(function(k){
+        if (k === "text" || k === "heading" || k === "bullets" || k === "title" || k === "body") return;
+        if (k === "x" || k === "y" || k === "w" || k === "h" || k === "breakLine") return;
+        opt[k] = item[k];
+      });
+      return opt;
+    }
+    function tally(item){
+      if (item.bold === true) counts.bold++;
+      if (item.italic === true) counts.italic++;
+      if (item.underline === true) counts.underline++;
+      if (item.superscript === true) counts.superscript++;
+      if (item.subscript === true) counts.subscript++;
+      if (item.strike) counts.strike++;
+    }
+
     spec.slides.forEach(function(s){
       var slide = pptx.addSlide();
       var y = 0.5;
@@ -447,8 +650,8 @@
       if (s.bullets && s.bullets.length) {
         /* One addText per bullet, stacked by y. */
         s.bullets.forEach(function(b){
-          slide.addText(b.text, { x: 0.5, y: y, w: 9, h: 0.4, fontSize: 18, bullet: true, bold: b.bold === true });
-          if (b.bold === true) boldRuns++;
+          slide.addText(b.text, runOpts(b, { x: 0.5, y: y, w: 9, h: 0.4, fontSize: 18, bullet: true }));
+          tally(b);
           y += 0.45;
         });
       }
@@ -500,8 +703,151 @@
       }
     }
 
-    return pptx.write({ outputType: "blob" }).then(function(blob){
-      return { blob: blob, chartError: chartError, tableError: tableError, boldRuns: boldRuns };
+    var shapesError = "";
+    if (spec.shapes && spec.shapes.length) {
+      /* One slide, shapes in a row. Arrows are small and carry no text. */
+      try {
+        var ss = pptx.addSlide();
+        ss.addText("Diagram", { x: 0.5, y: 0.3, w: 9, h: 0.8, fontSize: 28, bold: true });
+        var sx = 0.4;
+        spec.shapes.forEach(function(sh){
+          var isArrow = isSmallShape(sh.type);
+          /* Arrows and lines are small connectors, never sized like a text box. */
+          var w = isArrow ? 0.35 : 1.7;
+          var h = isArrow ? 0.3 : 1.0;
+          var sy = isArrow ? 1.45 : 1.1;
+          ss.addShape(sh.type, { x: sx, y: sy, w: w, h: h,
+            fill: { color: isArrow ? "2E75B6" : "DDEBF7" },
+            line: { color: "2E75B6", width: 1 } });
+          if (!isArrow && sh.text) {
+            /* Text goes on its own layer over the shape. */
+            ss.addText(sh.text, { x: sx, y: sy, w: w, h: h,
+              align: "center", valign: "middle", fontSize: 12, color: "1F3864" });
+          }
+          sx += w + 0.15;
+        });
+      } catch (e) {
+        shapesError = (e && e.message) ? e.message : String(e);
+      }
+    }
+
+    var imageError = localImageError;
+    var addedImage = false;
+    if (spec.localImage) {
+      /* Local file: already a data URL, so nothing is fetched. */
+      try {
+        var ls = pptx.addSlide();
+        ls.addText("Local image", { x: 0.5, y: 0.3, w: 9, h: 0.8, fontSize: 28, bold: true });
+        ls.addImage({ data: spec.localImage, x: 0.5, y: 1.2, w: 6, h: 4 });
+        addedImage = true;
+      } catch (e) {
+        imageError = (e && e.message) ? e.message : String(e);
+        addedImage = false;
+      }
+    } else if (spec.image) {
+      /* addImage stores the remote path; the fetch happens during write(). */
+      try {
+        var is = pptx.addSlide();
+        if (spec.image.title) {
+          is.addText(spec.image.title, { x: 0.5, y: 0.3, w: 9, h: 0.8, fontSize: 28, bold: true });
+        }
+        is.addImage({ path: spec.image.url, x: 0.5, y: 1.2, w: 6, h: 4 });
+        addedImage = true;
+      } catch (e) {
+        imageError = (e && e.message) ? e.message : String(e);
+        addedImage = false;
+      }
+    }
+
+    function finish(blob){
+      return { blob: blob, chartError: chartError, tableError: tableError, imageError: imageError,
+        shapesError: shapesError,
+        boldRuns: counts.bold, italicRuns: counts.italic, underlineRuns: counts.underline,
+        superscriptRuns: counts.superscript, subscriptRuns: counts.subscript, strikeRuns: counts.strike };
+    }
+
+    return pptx.write({ outputType: "blob" }).then(finish, function(err){
+      /* A bad image URL fails here, after the other slides are built. Drop the
+         image and write again so the rest of the deck still saves. */
+      if (!addedImage) throw err;
+      imageError = (err && err.message) ? err.message : String(err);
+      var clean = new PptxGenJS();
+      spec.slides.forEach(function(s){
+        var slide = clean.addSlide();
+        var y = 0.5;
+        if (s.title) {
+          slide.addText(s.title, { x: 0.5, y: y, w: 9, h: 0.9, fontSize: 32, bold: true });
+          y += 1.0;
+        }
+        if (s.body) {
+          slide.addText(s.body, { x: 0.5, y: y, w: 9, h: 1.2, fontSize: 18 });
+          y += 1.3;
+        }
+        if (s.bullets && s.bullets.length) {
+          s.bullets.forEach(function(b){
+            slide.addText(b.text, runOpts(b, { x: 0.5, y: y, w: 9, h: 0.4, fontSize: 18, bullet: true }));
+            y += 0.45;
+          });
+        }
+      });
+      if (spec.chart) {
+        try {
+          var cs2 = clean.addSlide();
+          if (spec.chart.title) {
+            cs2.addText(spec.chart.title, { x: 0.5, y: 0.3, w: 9, h: 0.8, fontSize: 28, bold: true });
+          }
+          cs2.addChart(
+            CHART_TYPES[spec.chart.type],
+            [{ name: spec.chart.title || "Chart", labels: spec.chart.labels, values: spec.chart.values }],
+            { x: 0.8, y: spec.chart.title ? 1.2 : 0.5, w: 8.4, h: 4.4,
+              showPercent: spec.chart.type === "pie",
+              showValue: spec.chart.type !== "pie",
+              showLegend: true, showTitle: false }
+          );
+        } catch (e) { /* already reported by the first pass */ }
+      }
+      if (spec.table) {
+        try {
+          var ts2 = clean.addSlide();
+          if (spec.table.title) {
+            ts2.addText(spec.table.title, { x: 0.5, y: 0.3, w: 9, h: 0.8, fontSize: 28, bold: true });
+          }
+          var headRow2 = spec.table.headers.map(function(h){
+            return { text: h, options: { bold: true } };
+          });
+          var bodyRows2 = spec.table.rows.map(function(r){
+            return r.map(function(c){ return { text: c }; });
+          });
+          var colW2 = 9 / Math.max(spec.table.headers.length, 1);
+          ts2.addTable([headRow2].concat(bodyRows2), {
+            x: 0.5, y: spec.table.title ? 1.2 : 0.5, w: 9,
+            colW: spec.table.headers.map(function(){ return colW2; }),
+            fontSize: 12, border: { pt: 1, color: "999999" }
+          });
+        } catch (e) { /* already reported by the first pass */ }
+      }
+      if (spec.shapes && spec.shapes.length) {
+        try {
+          var ss2 = clean.addSlide();
+          ss2.addText("Diagram", { x: 0.5, y: 0.3, w: 9, h: 0.8, fontSize: 28, bold: true });
+          var sx2 = 0.4;
+          spec.shapes.forEach(function(sh){
+            var isArrow2 = isSmallShape(sh.type);
+            var w2 = isArrow2 ? 0.35 : 1.7;
+            var h2 = isArrow2 ? 0.3 : 1.0;
+            var sy2 = isArrow2 ? 1.45 : 1.1;
+            ss2.addShape(sh.type, { x: sx2, y: sy2, w: w2, h: h2,
+              fill: { color: isArrow2 ? "2E75B6" : "DDEBF7" },
+              line: { color: "2E75B6", width: 1 } });
+            if (!isArrow2 && sh.text) {
+              ss2.addText(sh.text, { x: sx2, y: sy2, w: w2, h: h2,
+                align: "center", valign: "middle", fontSize: 12, color: "1F3864" });
+            }
+            sx2 += w2 + 0.15;
+          });
+        } catch (e) { /* already reported by the first pass */ }
+      }
+      return clean.write({ outputType: "blob" }).then(finish);
     });
   }
 
@@ -516,7 +862,7 @@
     var ws = XLSX.utils.aoa_to_sheet(aoa);
     XLSX.utils.book_append_sheet(wb, ws, "Hello");
     var out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
-    return Promise.resolve({ blob: new Blob([out], { type: XLSX_MIME }), chartError: "", tableError: "" });
+    return Promise.resolve({ blob: new Blob([out], { type: XLSX_MIME }), chartError: "", tableError: "", imageError: "", shapesError: "" });
   }
 
   function renderDocx(spec){
@@ -524,9 +870,19 @@
     if (spec.title) {
       children.push(new docx.Paragraph({ children: [new docx.TextRun(spec.title)] }));
     }
-    /* Paragraph objects carry heading and bold; strings stay plain. */
+    /* Paragraph objects carry heading plus text runs; strings stay plain. */
     spec.paragraphs.forEach(function(p){
-      var para = { children: [new docx.TextRun({ text: p.text, bold: !!p.bold })] };
+      var run = { text: p.text };
+      if (p.bold === true) run.bold = true;
+      if (p.italic === true) run.italics = true;
+      if (p.underline === true) run.underline = { type: "single" };
+      if (p.strike) run.strike = true;
+      if (p.superscript === true) run.superScript = true;
+      else if (p.subscript === true) run.subScript = true;
+      if (p.color) run.color = p.color;
+      if (p.fontFace) run.font = p.fontFace;
+      if (typeof p.fontSize === "number") run.size = p.fontSize * 2;
+      var para = { children: [new docx.TextRun(run)] };
       if (p.heading) para.heading = docx.HeadingLevel.HEADING_1;
       children.push(new docx.Paragraph(para));
     });
@@ -566,7 +922,7 @@
 
     var doc = new docx.Document({ sections: [{ children: children }] });
     return docx.Packer.toBlob(doc).then(function(blob){
-      return { blob: blob, chartError: "", tableError: tableError };
+      return { blob: blob, chartError: "", tableError: tableError, imageError: "", shapesError: "" };
     });
   }
 
@@ -610,6 +966,16 @@
     callModel(endpoint, model, key, prompt, format)
       .then(function(content){
         var spec = parseSpec(content);
+        /* A chosen local file wins for pptx; image.url is ignored for that run. */
+        spec.localImage = "";
+        if (localImageDataUrl) {
+          if (spec.format === "pptx") {
+            spec.localImage = localImageDataUrl;
+          } else {
+            spec.notice = (spec.notice ? spec.notice + " " : "") +
+              "Local image ignored: images are only added to pptx.";
+          }
+        }
         setStatus("Building " + spec.format + "...");
         return Promise.resolve(render(spec)).then(function(out){
           /* Chart trouble is reported after the save, but the text slides still save. */
@@ -617,7 +983,16 @@
           if (spec.notice) note.push(spec.notice);
           if (out.chartError) note.push("Chart failed: " + out.chartError);
           if (out.tableError) note.push("Table failed: " + out.tableError);
-          if (typeof out.boldRuns === "number") note.push("bold runs: " + out.boldRuns);
+          if (out.imageError) note.push("Image failed: " + out.imageError);
+          if (out.shapesError) note.push("Shapes failed: " + out.shapesError);
+          if (typeof out.boldRuns === "number") {
+            note.push("bold runs: " + out.boldRuns +
+              " italic runs: " + out.italicRuns +
+              " underline runs: " + out.underlineRuns +
+              " superscript runs: " + out.superscriptRuns +
+              " subscript runs: " + out.subscriptRuns +
+              " strike runs: " + out.strikeRuns);
+          }
           return save(out.blob, filenameFor(spec), MIME_FOR[spec.format]).then(function(){
             if (note.length) setStatus(note.join(" ") + " " + status.textContent);
           });
