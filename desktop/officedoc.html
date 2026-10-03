@@ -139,10 +139,21 @@
     "Reply with one JSON object only. No markdown, no code fences, no commentary. " +
     "Required shape: " +
     "{\"format\":\"pptx|xlsx|docx\",\"title\":\"short title\"," +
-    "\"slides\":[{\"title\":\"\",\"body\":\"\"}],\"rows\":[[\"cell\"]]," +
-    "\"paragraphs\":[\"text\"]}. " +
+    "\"slides\":[{\"title\":\"\",\"body\":\"\",\"bullets\":[\"line\" or {\"text\":\"line\",\"bold\":true}]}]," +
+    "\"rows\":[[\"cell\"]]," +
+    "\"paragraphs\":[\"text\" or {\"text\":\"\",\"heading\":true,\"bold\":true}]," +
+    "\"chart\":{\"type\":\"pie|bar|line\",\"title\":\"short title\",\"labels\":[\"a\",\"b\"],\"values\":[1,2]}," +
+    "\"table\":{\"title\":\"short title\",\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}}. " +
     "Use slides for pptx, rows for xlsx, paragraphs for docx. " +
-    "Ignore the other arrays. Never return base64 or OOXML.";
+    "For a chart request, include chart plus one short slide. chart.type is pie, bar, or line. " +
+    "A table request includes table. Use bullets for a list. " +
+    "Bullets are strings, or {\"text\":\"...\",\"bold\":true}. " +
+    "Never nest a JSON object as visible text. " +
+    "If the user asks for bold, set \"bold\": true on that item. " +
+    "Never write the word Bold, or 粗體, as visible text. " +
+    "Use heading and bold only when asked. " +
+    "Body text may be any Unicode. " +
+    "Ignore the arrays that do not match the format. Never return base64 or OOXML.";
 
   function buildUserText(prompt, format){
     return prompt + "\n\nFormat: " + format +
@@ -160,8 +171,141 @@
   var MAX_SLIDES = 8;
   var MAX_ROWS = 20;
   var MAX_PARAS = 12;
+  var MAX_SLICES = 8;
+  var MAX_BULLETS = 8;
+
+  /* Chart types PptxGenJS accepts here, keyed exactly as the library expects. */
+  var CHART_TYPES = { pie: "pie", bar: "bar", line: "line" };
 
   function asText(v){ return (v == null) ? "" : String(v); }
+
+  /* "Bold:" / "Bold：" is formatting, not content: strip the prefix and set bold.
+     Handles the word Bold (any case), the full-width colon, and an optional space. */
+  function stripBoldPrefix(text){
+    var m = String(text).match(/^\s*bold\s*[:：]\s*/i);
+    if (!m) return { text: text, bold: false };
+    return { text: text.slice(m[0].length), bold: true };
+  }
+
+  /* A paragraph is a plain string, or {text, heading, bold}. */
+  function parseParagraph(raw){
+    var out;
+    if (raw != null && typeof raw === "object" && !Array.isArray(raw)) {
+      out = { text: asText(raw.text), heading: raw.heading === true, bold: raw.bold === true };
+    } else {
+      out = { text: asText(raw), heading: false, bold: false };
+    }
+    var stripped = stripBoldPrefix(out.text);
+    if (stripped.bold) { out.text = stripped.text; out.bold = true; }
+    return out;
+  }
+
+  /* A bullet is a plain string, or {text, bold}. Missing text is skipped, never stringified. */
+  function parseBullet(raw){
+    var out;
+    if (raw != null && typeof raw === "object" && !Array.isArray(raw)) {
+      out = { text: asText(raw.text), bold: raw.bold === true };
+    } else if (raw != null && typeof raw === "object") {
+      out = { text: "", bold: false };
+    } else {
+      out = { text: asText(raw), bold: false };
+    }
+    var stripped = stripBoldPrefix(out.text);
+    if (stripped.bold) { out.text = stripped.text; out.bold = true; }
+    return out;
+  }
+
+  /* pie/bar/line only: labels/values equal length, values numeric.
+     Returns { chart } or { error }. chart is null when no chart was sent. */
+  function parseChart(raw){
+    if (raw == null) return { chart: null, error: "" };
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+      return { chart: null, error: "chart must be an object" };
+    }
+
+    var type = asText(raw.type).trim().toLowerCase();
+    if (!CHART_TYPES[type]) {
+      return { chart: null, error: "Unsupported chart type: " + (type || "(missing)") + " (use pie, bar, or line)" };
+    }
+
+    var labels = Array.isArray(raw.labels) ? raw.labels.map(asText) : [];
+    var values = Array.isArray(raw.values) ? raw.values : [];
+    /* Length is checked before the cap, so a ragged pair is an error, not a silent trim. */
+    if (labels.length !== values.length) {
+      return { chart: null, error: "chart labels and values differ in length" };
+    }
+    var n = Math.min(labels.length, MAX_SLICES);
+    labels = labels.slice(0, n);
+    values = values.slice(0, n);
+    if (n === 0) return { chart: null, error: "chart has no usable labels and values" };
+
+    var nums = [];
+    for (var i = 0; i < values.length; i++) {
+      var v = values[i];
+      if (typeof v === "string" && v.trim() === "") {
+        return { chart: null, error: "chart values must be numbers" };
+      }
+      var num = Number(v);
+      if (!isFinite(num)) return { chart: null, error: "chart values must be numbers" };
+      nums.push(num);
+    }
+    var kept = [];
+    for (var j = 0; j < labels.length; j++) {
+      if (labels[j].trim() !== "") kept.push({ label: labels[j], value: nums[j] });
+    }
+    if (kept.length === 0) return { chart: null, error: "chart has no usable labels and values" };
+
+    return {
+      chart: {
+        type: type,
+        title: asText(raw.title).trim(),
+        labels: kept.map(function(k){ return k.label; }),
+        values: kept.map(function(k){ return k.value; })
+      },
+      error: ""
+    };
+  }
+
+  var MAX_TABLE_COLS = 6;
+  var MAX_TABLE_ROWS = 12;
+
+  /* Optional table: headers required, up to 6 columns and 12 data rows.
+     Returns { table } or { error }. table is null when no table was sent. */
+  function parseTable(raw){
+    if (raw == null) return { table: null, error: "" };
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+      return { table: null, error: "table must be an object" };
+    }
+
+    if (!Array.isArray(raw.headers) || raw.headers.length === 0) {
+      return { table: null, error: "table headers are required" };
+    }
+    var headers = raw.headers.map(asText).slice(0, MAX_TABLE_COLS);
+    if (headers.every(function(h){ return h.trim() === ""; })) {
+      return { table: null, error: "table headers are required" };
+    }
+
+    var cols = headers.length;
+    var rows = [];
+    if (Array.isArray(raw.rows)) {
+      rows = raw.rows.slice(0, MAX_TABLE_ROWS).map(function(r){
+        var cells = Array.isArray(r) ? r.map(asText) : [asText(r)];
+        /* Pad or trim so every row matches the header width. */
+        cells = cells.slice(0, cols);
+        while (cells.length < cols) cells.push("");
+        return cells;
+      });
+    }
+
+    return {
+      table: {
+        title: asText(raw.title).trim(),
+        headers: headers,
+        rows: rows
+      },
+      error: ""
+    };
+  }
 
   /* Validate + clamp the model's JSON. Throws on anything unusable. */
   function parseSpec(raw){
@@ -182,12 +326,25 @@
     var slides = [];
     var rows = [];
     var paragraphs = [];
+    var skippedBullets = 0;
+    var skippedParagraphs = 0;
 
     if (Array.isArray(obj.slides)) {
       slides = obj.slides.slice(0, MAX_SLIDES).map(function(s){
         s = (s && typeof s === "object") ? s : {};
-        return { title: asText(s.title), body: asText(s.body) };
-      }).filter(function(s){ return s.title.trim() !== "" || s.body.trim() !== ""; });
+        var bullets = [];
+        if (Array.isArray(s.bullets)) {
+          var sliced = s.bullets.slice(0, MAX_BULLETS);
+          sliced.forEach(function(b){
+            var parsedBullet = parseBullet(b);
+            if (parsedBullet.text.trim() === "") { skippedBullets++; return; }
+            bullets.push(parsedBullet);
+          });
+        }
+        return { title: asText(s.title), body: asText(s.body), bullets: bullets };
+      }).filter(function(s){
+        return s.title.trim() !== "" || s.body.trim() !== "" || s.bullets.length > 0;
+      });
     }
     if (Array.isArray(obj.rows)) {
       rows = obj.rows.slice(0, MAX_ROWS).map(function(r){
@@ -198,15 +355,48 @@
       });
     }
     if (Array.isArray(obj.paragraphs)) {
-      paragraphs = obj.paragraphs.slice(0, MAX_PARAS).map(asText)
-        .filter(function(p){ return p.trim() !== ""; });
+      paragraphs = obj.paragraphs.slice(0, MAX_PARAS).map(function(p){
+        var parsedPara = parseParagraph(p);
+        if (parsedPara.text.trim() === "") { skippedParagraphs++; return null; }
+        return parsedPara;
+      }).filter(function(p){ return p !== null; });
     }
 
     if (format === "pptx" && slides.length === 0) throw new Error("Reply has no slides for pptx");
     if (format === "xlsx" && rows.length === 0) throw new Error("Reply has no rows for xlsx");
     if (format === "docx" && paragraphs.length === 0) throw new Error("Reply has no paragraphs for docx");
 
-    return { format: format, title: title, slides: slides, rows: rows, paragraphs: paragraphs };
+    /* Chart is pptx-only. Anywhere else it is dropped, and we say so. */
+    var parsed = parseChart(obj.chart);
+    var chart = parsed.chart;
+    var notice = "";
+    if (parsed.error) {
+      notice = "Chart ignored: " + parsed.error;
+    } else if (chart && format !== "pptx") {
+      notice = "Chart ignored: charts are only added to pptx.";
+      chart = null;
+    }
+
+    /* Table applies to pptx, docx, and xlsx; a bad one is reported, not fatal. */
+    var parsedTable = parseTable(obj.table);
+    var table = parsedTable.table;
+    if (parsedTable.error) {
+      notice = (notice ? notice + " " : "") + "Table ignored: " + parsedTable.error;
+      table = null;
+    }
+
+    /* Items with no text are skipped, and the status says so. */
+    if (skippedBullets > 0) {
+      notice = (notice ? notice + " " : "") + "Skipped " + skippedBullets + " bullet(s) with no text.";
+    }
+    if (skippedParagraphs > 0) {
+      notice = (notice ? notice + " " : "") + "Skipped " + skippedParagraphs + " paragraph(s) with no text.";
+    }
+
+    return {
+      format: format, title: title, slides: slides, rows: rows,
+      paragraphs: paragraphs, chart: chart, table: table, notice: notice
+    };
   }
 
   function callModel(endpoint, model, key, prompt, format){
@@ -242,6 +432,7 @@
   /* ---- render the spec with the libraries already on the page ---- */
   function renderPptx(spec){
     var pptx = new PptxGenJS();
+    var boldRuns = 0;
     spec.slides.forEach(function(s){
       var slide = pptx.addSlide();
       var y = 0.5;
@@ -251,28 +442,132 @@
       }
       if (s.body) {
         slide.addText(s.body, { x: 0.5, y: y, w: 9, h: 1.2, fontSize: 18 });
+        y += 1.3;
+      }
+      if (s.bullets && s.bullets.length) {
+        /* One addText per bullet, stacked by y. */
+        s.bullets.forEach(function(b){
+          slide.addText(b.text, { x: 0.5, y: y, w: 9, h: 0.4, fontSize: 18, bullet: true, bold: b.bold === true });
+          if (b.bold === true) boldRuns++;
+          y += 0.45;
+        });
       }
     });
-    return pptx.write({ outputType: "blob" });
+
+    var chartError = "";
+    if (spec.chart) {
+      /* A chart failure must not cost the text slides. */
+      try {
+        var cs = pptx.addSlide();
+        if (spec.chart.title) {
+          cs.addText(spec.chart.title, { x: 0.5, y: 0.3, w: 9, h: 0.8, fontSize: 28, bold: true });
+        }
+        cs.addChart(
+          CHART_TYPES[spec.chart.type],
+          [{ name: spec.chart.title || "Chart", labels: spec.chart.labels, values: spec.chart.values }],
+          { x: 0.8, y: spec.chart.title ? 1.2 : 0.5, w: 8.4, h: 4.4,
+            showPercent: spec.chart.type === "pie",
+            showValue: spec.chart.type !== "pie",
+            showLegend: true, showTitle: false }
+        );
+      } catch (e) {
+        chartError = (e && e.message) ? e.message : String(e);
+      }
+    }
+
+    var tableError = "";
+    if (spec.table) {
+      /* A table failure must not cost the rest of the deck either. */
+      try {
+        var ts = pptx.addSlide();
+        if (spec.table.title) {
+          ts.addText(spec.table.title, { x: 0.5, y: 0.3, w: 9, h: 0.8, fontSize: 28, bold: true });
+        }
+        var headRow = spec.table.headers.map(function(h){
+          return { text: h, options: { bold: true } };
+        });
+        var bodyRows = spec.table.rows.map(function(r){
+          return r.map(function(c){ return { text: c }; });
+        });
+        var colW = 9 / Math.max(spec.table.headers.length, 1);
+        ts.addTable([headRow].concat(bodyRows), {
+          x: 0.5, y: spec.table.title ? 1.2 : 0.5, w: 9,
+          colW: spec.table.headers.map(function(){ return colW; }),
+          fontSize: 12, border: { pt: 1, color: "999999" }
+        });
+      } catch (e) {
+        tableError = (e && e.message) ? e.message : String(e);
+      }
+    }
+
+    return pptx.write({ outputType: "blob" }).then(function(blob){
+      return { blob: blob, chartError: chartError, tableError: tableError, boldRuns: boldRuns };
+    });
   }
 
   function renderXlsx(spec){
     var wb = XLSX.utils.book_new();
-    var ws = XLSX.utils.aoa_to_sheet(spec.rows);
+    /* A table, when present, is written as plain cells above whatever rows exist. */
+    var aoa = spec.rows;
+    if (spec.table) {
+      aoa = [spec.table.headers].concat(spec.table.rows, spec.rows);
+    }
+    /* xlsx ignores heading and bold: text only, no font styling. */
+    var ws = XLSX.utils.aoa_to_sheet(aoa);
     XLSX.utils.book_append_sheet(wb, ws, "Hello");
     var out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
-    return Promise.resolve(new Blob([out], { type: XLSX_MIME }));
+    return Promise.resolve({ blob: new Blob([out], { type: XLSX_MIME }), chartError: "", tableError: "" });
   }
 
   function renderDocx(spec){
-    var items = [];
-    if (spec.title) items.push(spec.title);
-    items = items.concat(spec.paragraphs);
-    var children = items.map(function(text){
-      return new docx.Paragraph({ children: [new docx.TextRun(text)] });
+    var children = [];
+    if (spec.title) {
+      children.push(new docx.Paragraph({ children: [new docx.TextRun(spec.title)] }));
+    }
+    /* Paragraph objects carry heading and bold; strings stay plain. */
+    spec.paragraphs.forEach(function(p){
+      var para = { children: [new docx.TextRun({ text: p.text, bold: !!p.bold })] };
+      if (p.heading) para.heading = docx.HeadingLevel.HEADING_1;
+      children.push(new docx.Paragraph(para));
     });
+
+    var tableError = "";
+    if (spec.table) {
+      /* A table failure must not cost the paragraphs. */
+      try {
+        if (spec.table.title) {
+          children.push(new docx.Paragraph({
+            heading: docx.HeadingLevel.HEADING_1,
+            children: [new docx.TextRun(spec.table.title)]
+          }));
+        }
+        var rowFor = function(cells, isHeader){
+          return new docx.TableRow({
+            children: cells.map(function(c){
+              return new docx.TableCell({
+                children: [new docx.Paragraph({
+                  children: [new docx.TextRun({ text: c, bold: !!isHeader })]
+                })]
+              });
+            })
+          });
+        };
+        var tblRows = [rowFor(spec.table.headers, true)].concat(
+          spec.table.rows.map(function(r){ return rowFor(r, false); })
+        );
+        children.push(new docx.Table({
+          width: { size: 100, type: docx.WidthType.PERCENTAGE },
+          rows: tblRows
+        }));
+      } catch (e) {
+        tableError = (e && e.message) ? e.message : String(e);
+      }
+    }
+
     var doc = new docx.Document({ sections: [{ children: children }] });
-    return docx.Packer.toBlob(doc);
+    return docx.Packer.toBlob(doc).then(function(blob){
+      return { blob: blob, chartError: "", tableError: tableError };
+    });
   }
 
   var MIME_FOR = { pptx: PPTX_MIME, xlsx: XLSX_MIME, docx: DOCX_MIME };
@@ -316,8 +611,16 @@
       .then(function(content){
         var spec = parseSpec(content);
         setStatus("Building " + spec.format + "...");
-        return Promise.resolve(render(spec)).then(function(blob){
-          return save(blob, filenameFor(spec), MIME_FOR[spec.format]);
+        return Promise.resolve(render(spec)).then(function(out){
+          /* Chart trouble is reported after the save, but the text slides still save. */
+          var note = [];
+          if (spec.notice) note.push(spec.notice);
+          if (out.chartError) note.push("Chart failed: " + out.chartError);
+          if (out.tableError) note.push("Table failed: " + out.tableError);
+          if (typeof out.boldRuns === "number") note.push("bold runs: " + out.boldRuns);
+          return save(out.blob, filenameFor(spec), MIME_FOR[spec.format]).then(function(){
+            if (note.length) setStatus(note.join(" ") + " " + status.textContent);
+          });
         });
       })
       .catch(function(err){
