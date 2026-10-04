@@ -137,10 +137,18 @@ class MainActivity : ComponentActivity() {
                         "(window.onChatDebugBack && window.onChatDebugBack()) === true"
                     ) { dbg ->
                         if (dbg == "true") return@evaluateJavascript
-                        if (binding.webView.canGoBack()) {
-                            binding.webView.goBack()
-                        } else {
-                            finish()
+                        // Third page-owned layer: the Office stage. Its iframe holds
+                        // the sibling page in the same document, so back must close
+                        // the stage rather than reload the shell or mint a chat.
+                        binding.webView.evaluateJavascript(
+                            "(window.onOfficeStageBack && window.onOfficeStageBack()) === true"
+                        ) { office ->
+                            if (office == "true") return@evaluateJavascript
+                            if (binding.webView.canGoBack()) {
+                                binding.webView.goBack()
+                            } else {
+                                finish()
+                            }
                         }
                     }
                 }

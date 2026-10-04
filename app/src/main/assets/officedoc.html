@@ -232,19 +232,59 @@
   elModel.value = lsGet(LS_MODEL, elModel.value || "deepseek-chat");
   elKey.value = lsGet(LS_KEY, "");
 
-  /* The chat app keeps its provider settings in one blob under chatbox_lite_v1,
-     at .config.openai.{base,key,models} — DeepSeek is the "openai" slot there.
-     Read only; nothing is copied into the officedoc.* keys. */
+  /* The chat app keeps its provider settings in one blob under chatbox_lite_v1.
+     "openai" is the DeepSeek slot; a compat slot is .config.compat[N], which is how
+     the shell's "compat0::model" ids resolve. Read only; nothing is copied into the
+     officedoc.* keys. */
   var SHELL_LS_KEY = "chatbox_lite_v1";
 
-  function readShellProvider(){
-    var cfg = null;
+  /* The provider id an id like "compat0::mimo-v2.6-flash" names, or "" when the value
+     carries no "::" prefix. */
+  function modelProviderId(modelId){
+    var s = asText(modelId);
+    if (s.indexOf("::") < 0) return "";
+    return s.split("::")[0].trim();
+  }
+
+  /* The bare model name to put in the API model field. Never the "provider::" prefix —
+     the endpoint rejects "compat0::mimo-v2.6-flash" as an unknown model name. */
+  function modelBareName(modelId){
+    var s = asText(modelId).trim();
+    if (s.indexOf("::") < 0) return s;
+    var parts = s.split("::");
+    return parts.slice(1).join("::").trim();
+  }
+
+  /* The config slot for a provider id, or null. compatN indexes .config.compat[N];
+     anything else is a key on .config (openai, kimi, claude, ...). */
+  function shellProviderCfg(cfgRoot, providerId){
+    if (!cfgRoot || typeof cfgRoot !== "object") return null;
+    var pid = asText(providerId).trim();
+    if (pid === "") return null;
+    if (/^compat\d+$/.test(pid)) {
+      var list = cfgRoot.compat;
+      if (!Array.isArray(list)) return null;
+      var slot = list[Number(pid.slice(6))];
+      return (slot && typeof slot === "object") ? slot : null;
+    }
+    var named = cfgRoot[pid];
+    return (named && typeof named === "object") ? named : null;
+  }
+
+  /* providerId "" keeps today's behaviour: read the openai slot. A supplied prefix
+     selects that slot and never falls through to openai. */
+  function readShellProvider(providerId){
+    var cfgRoot = null;
     try {
       var raw = window.localStorage.getItem(SHELL_LS_KEY);
       if (!raw) return null;
       var parsed = JSON.parse(raw);
-      cfg = parsed && parsed.config && parsed.config.openai;
+      cfgRoot = parsed && parsed.config;
     } catch (e) { return null; }
+    if (!cfgRoot || typeof cfgRoot !== "object") return null;
+
+    var pid = asText(providerId).trim();
+    var cfg = (pid === "") ? cfgRoot.openai : shellProviderCfg(cfgRoot, pid);
     if (!cfg || typeof cfg !== "object") return null;
 
     var key = asText(cfg.key).trim();
@@ -257,7 +297,8 @@
       endpoint = endpoint.replace(/\/+$/, "") + "/chat/completions";
     }
 
-    /* First model in the shell's list is the one the app would use by default. */
+    /* First model in the shell's list is the one the app would use by default.
+       Only consulted when no explicit model was named by the caller. */
     var model = "";
     String(cfg.models || "").split("\n").forEach(function(line){
       var m = line.split("#")[0].trim();
@@ -2066,9 +2107,18 @@
   function composeShapedJob(job){
     var fmt = asText(job.format).trim().toLowerCase();
     if (fmt !== "pptx" && fmt !== "xlsx" && fmt !== "docx") fmt = "pptx";
+    /* The provider slot the sending chat's id names. Carried explicitly; when it is
+       absent the "::" prefix on model is used instead, and "" keeps today's openai
+       fallback. */
+    var prov = asText(job.provider).trim();
+    if (prov === "") prov = modelProviderId(job.model);
     return {
       format: fmt,
       title: asText(job.title),
+      /* Model named by the sending chat. Empty when the shell did not name one, in
+         which case the page keeps its own field (and the provider fallback). */
+      model: asText(job.model).trim(),
+      provider: prov,
       messages: job.messages.filter(function(m){
         return m && typeof m === "object" && asText(m.content).trim() !== "";
       }).map(function(m){
@@ -2651,6 +2701,78 @@
     if (el) el.textContent = msg || "";
   }
 
+  /* ODBG debug view. The compose footer line dies on navigation, so lines go into
+     localStorage["officedoc.debug"] — a JSON array, cap 20, shared with the shell,
+     which paints the box. Appended, never replaced, so the key survives a back
+     navigation and a fresh WebView. Print-only: odbug must never throw into
+     Cancel. */
+  var ODBUG_KEY = "officedoc.debug";
+  var ODBUG_CAP = 20;
+
+  function odbugRead(){
+    try {
+      var raw = window.localStorage.getItem(ODBUG_KEY);
+      if (!raw) return [];
+      var arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+
+  function odbug(msg){
+    var line = "ODBG " + String(msg);
+    try { console.log(line); } catch (e) {}
+    try {
+      var arr = odbugRead();
+      arr.push({ t: Date.now(), msg: line });
+      if (arr.length > ODBUG_CAP) arr = arr.slice(arr.length - ODBUG_CAP);
+      window.localStorage.setItem(ODBUG_KEY, JSON.stringify(arr));
+    } catch (e) {}
+  }
+
+  /* Cancel. Inside the shell's office stage (window.parent !== window) the parent owns
+     the restore, so post and do not navigate — a history.back() there would reload the
+     shell and mint a chat. A bare top-level open has no parent and still goes back. */
+  function composeCancelNav(){
+    var inFrame = false;
+    try { inFrame = (window.parent !== window); } catch (e) { inFrame = true; }
+    if (inFrame) {
+      try { window.parent.postMessage({ type: "officedoc-cancel" }, "*"); } catch (e) {}
+      return;
+    }
+    window.history.back();
+  }
+
+  /* Item: the shell posts a composite id ("compat0::mimo-v2.6-flash"). The API model
+     field must carry the bare name only, and the endpoint/key must come from THAT
+     provider's slot — the openai slot is DeepSeek and would reject the name. A value
+     with no "::" keeps the old path: store it as-is, touch nothing else. */
+  function composeApplyModelId(modelId, providerHint){
+    var raw = asText(modelId).trim();
+    if (raw === "") return;
+    /* The slot comes from the "::" prefix; the explicit provider is the fallback when
+       the id carries none. Both empty keeps today's behaviour, openai fallback included. */
+    var pid = modelProviderId(raw);
+    if (pid === "") pid = asText(providerHint).trim();
+    var bare = modelBareName(raw);
+    if (elModel && bare !== "") elModel.value = bare;
+    if (pid === "") return;
+    var prov = readShellProvider(pid);
+    if (!prov) return;
+    /* That slot's own base and key. Never the openai slot's. */
+    if (prov.endpoint && elEp) elEp.value = prov.endpoint;
+    if (prov.key && elKey) elKey.value = prov.key;
+  }
+
+  /* Item 2 follow-through: the stage's model field follows the shell's header dropdown.
+     Applied to this page's own field only — never written back to the chat's model. */
+  window.addEventListener("message", function(e){
+    var d = e && e.data;
+    if (!d || typeof d !== "object") return;
+    if (d.type === "officedoc-model" && typeof d.model === "string" && d.model !== "") {
+      composeApplyModelId(d.model);
+    }
+  });
+
   function composeSetCount(job){
     var el = composeEl("composeCount");
     if (!el) return;
@@ -2799,7 +2921,10 @@
       if (btnC) {
         btnC.addEventListener("click", function(){
           try { window.sessionStorage.removeItem(COMPOSE_KEY); } catch (e) {}
-          window.history.back();
+          odbug("cancel hist=" + window.history.length +
+                " referrer=" + document.referrer +
+                " compose=" + (/[?&]compose=1(?:&|$)/.test(window.location.search) ? "1" : "0"));
+          composeCancelNav();
         });
       }
       return;
@@ -2808,6 +2933,17 @@
     composeState.job = composeShapedJob(job);
     if (fmtEl) fmtEl.value = composeState.job.format;
     composeSetCount(composeState.job);
+
+    /* The sending chat named a model: it wins over this page's stored value AND over
+       the provider's first-listed model that readShellProvider() may have installed.
+       The id may be composite ("compat0::mimo-v2.6-flash"): the bare name goes in the
+       field and that provider's own base/key are used, never the openai slot's. The
+       provider may also arrive separately as job.provider. Written to this page's
+       field only; the chat's model is never touched here, and both calls read
+       elModel.value, so both use it. */
+    if (composeState.job.model) {
+      composeApplyModelId(composeState.job.model, composeState.job.provider);
+    }
 
     /* The dropdown lists only this format's directions. Changing the format
        repopulates it and picks that format's first direction. */
@@ -2859,7 +2995,10 @@
         /* Write nothing; drop the keys if they somehow survived, then go back. */
         try { window.sessionStorage.removeItem(COMPOSE_KEY); } catch (e) {}
         try { window.sessionStorage.removeItem(COMPOSE_IMG_KEY); } catch (e) {}
-        window.history.back();
+        odbug("cancel hist=" + window.history.length +
+              " referrer=" + document.referrer +
+              " compose=" + (/[?&]compose=1(?:&|$)/.test(window.location.search) ? "1" : "0"));
+        composeCancelNav();
       });
     }
   })();

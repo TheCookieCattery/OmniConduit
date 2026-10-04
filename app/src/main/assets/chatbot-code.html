@@ -319,6 +319,12 @@ html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"
 #codeModeBtn.active{background:#1a7a3c;color:#fff}
 .chat-view{flex:1;display:flex;flex-direction:column;min-height:0}
 .chat-view.hide{display:none}
+/* Office stage: the sibling page runs in an iframe in the transcript/composer hole.
+   Same document, no reload — so the WebView never re-boots and no chat is minted.
+   The header above stays visible. */
+.office-stage{flex:1;min-height:0;position:relative;background:#14161a}
+.office-stage.hide{display:none}
+.office-stage-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#14161a}
 .run-view{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--bg)}
 .run-view.hide{display:none}
 .run-toolbar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--bg-2);flex-shrink:0}
@@ -1223,6 +1229,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- Office stage. Occupies the transcript + composer hole while officedoc.html
+         is open in the iframe; the header above is untouched. Cancel, or system
+         back, hides it again — the chat underneath is never unloaded. -->
+    <section class="office-stage hide" id="officeStage">
+      <iframe class="office-stage-frame" id="officeStageFrame" title="Office" src="about:blank"></iframe>
     </section>
 
     <section class="run-view hide" id="runView">
@@ -6205,6 +6218,15 @@ window.onChatDebugBack = function(){
   }
   return false;
 };
+/* Office stage: same contract. Closing the stage must not reload the shell and must
+   not mint a chat, so back is consumed here rather than reaching canGoBack()/finish(). */
+window.onOfficeStageBack = function(){
+  if(typeof officeStageIsOpen === "function" && officeStageIsOpen()){
+    if(typeof officeStageClose === "function") officeStageClose();
+    return true;
+  }
+  return false;
+};
 
 // PNG long-side targets (px). Standard = good for docs/slides; HD = print/zoom.
 const MERMAID_PNG_STD = 1800;
@@ -7166,6 +7188,135 @@ function flashStatus(text, ms=1600){
   clearTimeout(flashStatus._t);
   flashStatus._t = setTimeout(()=>{ if(hint.textContent === text) hint.textContent = ""; }, ms);
 }
+
+/* ODBG debug view. #statusHint dies on navigation and sits offscreen in some modes,
+   so the log lives in localStorage["officedoc.debug"] (a JSON array, cap 20) and is
+   painted by a fixed box appended to <body> — never inside the transcript, so a new
+   landing page cannot scroll it away. Print-only: odbug must never throw into a
+   caller that is mid-navigation. */
+var ODBUG_KEY = "officedoc.debug";
+var ODBUG_CAP = 20;
+
+function odbugRead(){
+  try{
+    var raw = localStorage.getItem(ODBUG_KEY);
+    if(!raw) return [];
+    var arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  }catch(e){ return []; }
+}
+
+function odbug(msg){
+  var line = "ODBG " + String(msg);
+  try{ console.log(line); }catch(e){}
+  try{
+    var arr = odbugRead();
+    arr.push({ t: Date.now(), msg: line });
+    if(arr.length > ODBUG_CAP) arr = arr.slice(arr.length - ODBUG_CAP);
+    localStorage.setItem(ODBUG_KEY, JSON.stringify(arr));
+  }catch(e){}
+}
+
+/* The box. Created once, appended to <body>; Close hides it without clearing the log,
+   Clear drops the key and empties it. Shown whenever the array has at least one line. */
+function odbugPaint(){
+  try{
+    var arr = odbugRead();
+    var el = document.getElementById("odbugBox");
+    if(!arr.length){
+      if(el) el.remove();
+      return;
+    }
+    if(!el){
+      el = document.createElement("div");
+      el.id = "odbugBox";
+      el.style.cssText = "position:fixed;top:48px;left:8px;right:8px;z-index:10050;" +
+        "max-height:40vh;overflow:auto;background:rgba(0,0,0,.9);color:#fff;" +
+        "font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;" +
+        "padding:8px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);" +
+        "white-space:pre-wrap;word-break:break-word;pointer-events:auto";
+      var head = document.createElement("div");
+      head.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:6px";
+      var title = document.createElement("b");
+      title.textContent = "ODBG";
+      title.style.cssText = "flex:1;font:700 12px/1.4 ui-monospace,monospace";
+      var btnClose = document.createElement("button");
+      btnClose.type = "button";
+      btnClose.textContent = "Close";
+      btnClose.style.cssText = "font:12px/1 ui-monospace,monospace;padding:4px 8px;" +
+        "border:1px solid rgba(255,255,255,.35);border-radius:6px;" +
+        "background:transparent;color:#fff;cursor:pointer";
+      btnClose.addEventListener("click", ()=>{ el.style.display = "none"; });
+      var btnClear = document.createElement("button");
+      btnClear.type = "button";
+      btnClear.textContent = "Clear";
+      btnClear.style.cssText = btnClose.style.cssText;
+      btnClear.addEventListener("click", ()=>{
+        try{ localStorage.removeItem(ODBUG_KEY); }catch(e){}
+        var box = document.getElementById("odbugBox");
+        if(box) box.remove();
+      });
+      head.appendChild(title); head.appendChild(btnClose); head.appendChild(btnClear);
+      el.appendChild(head);
+      var body = document.createElement("div");
+      body.id = "odbugBody";
+      el.appendChild(body);
+      document.body.appendChild(el);
+    }
+    var bodyEl = document.getElementById("odbugBody");
+    if(bodyEl){
+      bodyEl.textContent = arr.map(function(r){
+        return (r && r.msg) ? String(r.msg) : "";
+      }).join("\n");
+    }
+  }catch(e){}
+}
+
+/* ------------------------- Office stage (in-page sibling host) -------------------------
+   #officeComposeBtn used to navigate to officedoc.html, which unloaded the shell; the
+   WebView then re-booted the shell on Cancel/back and minted a chat. The stage keeps
+   this document alive: the transcript column and composer are hidden, officedoc.html
+   runs in an iframe in that hole, and the header stays visible. No navigation, so
+   nothing re-boots and no chat is created. */
+function officeStageOpen(){
+  const stage = document.getElementById("officeStage");
+  const frame = document.getElementById("officeStageFrame");
+  const view = document.getElementById("chatView");
+  if(!stage || !frame) return false;
+  if(view) view.classList.add("hide");
+  stage.classList.remove("hide");
+  /* The sibling reads sessionStorage["officedoc.compose"] on its own boot; the key is
+     burned by the sibling, never here. */
+  frame.src = "officedoc.html?compose=1";
+  return true;
+}
+
+function officeStageIsOpen(){
+  const stage = document.getElementById("officeStage");
+  return !!(stage && !stage.classList.contains("hide"));
+}
+
+function officeStageClose(){
+  const stage = document.getElementById("officeStage");
+  const frame = document.getElementById("officeStageFrame");
+  const view = document.getElementById("chatView");
+  if(stage) stage.classList.add("hide");
+  /* Blank the frame so its document (and any pending call) goes away, and so a later
+     open starts from a clean boot rather than a bfcache'd compose view. */
+  if(frame) frame.src = "about:blank";
+  if(view) view.classList.remove("hide");
+  /* Same chat, same DOM: the transcript was never unloaded, so scroll is intact.
+     Deliberately no re-render here. */
+}
+
+/* The iframe's Cancel posts this. Restores the chat view; no history.back(). */
+window.addEventListener("message", (e)=>{
+  const d = e && e.data;
+  if(!d || typeof d !== "object") return;
+  if(d.type === "officedoc-cancel"){
+    if(officeStageIsOpen()) officeStageClose();
+  }
+});
 
 /* ------------------------- Scenario chats (context + memory) ------------------------- */
 /* A scenario chat carries a reusable context definition (persona / tone / target
@@ -18972,6 +19123,17 @@ function init(){
   setupServiceWorker();
   setupPullToRefresh();
   setupChatDebug();
+  /* ODBG: one pageshow listener, log only. persisted=true means a bfcache restore
+     (the document was NOT re-booted, so the boot line will not print again);
+     persisted=false means a real load. Read-only: it must not consume the key.
+     odbugPaint() is deliberately not called: the panel is no longer mounted. */
+  window.addEventListener("pageshow", (e)=>{
+    let ps = "missing";
+    try{ ps = sessionStorage.getItem("officedoc.return") ? "present" : "missing"; }catch(err){}
+    odbug("pageshow persisted=" + (e && e.persisted) +
+          " key=" + ps +
+          " active=" + state.activeChatId);
+  });
   if(state.chats.length===0){
     if(hasConfiguredLLM()) newChat();
     else createWelcomeChat();
@@ -19503,23 +19665,30 @@ async function handoffPlanToCode(){
     const visible = ((chat && chat.messages) || []).filter(m =>
       m && m.role !== "divider" && m.role !== "system-note" && String(m.content || "").trim() !== ""
     ).map(m => ({ role: m.role, content: String(m.content || "") }));
+    /* The provider half of a composite id ("compat0::mimo-v2.6-flash" -> "compat0"),
+       or "" when chat.model is a bare name. The sibling uses it to pick the config
+       slot, so it must never fall back to the openai (DeepSeek) slot. */
+    const modelId = (chat && chat.model) || "";
+    const providerId = (String(modelId).indexOf("::") >= 0) ? String(modelId).split("::")[0] : "";
     try{
       sessionStorage.setItem("officedoc.compose", JSON.stringify({
         format: "pptx",
         messages: visible,
-        title: (chat && chat.title) || ""
+        title: (chat && chat.title) || "",
+        /* Item 1/4: the sibling reads these; it must never fall back to the provider's
+           first model when the payload names one, and never writes back to chat.model. */
+        model: modelId,
+        provider: providerId,
+        chatId: (chat && chat.id) || state.activeChatId || null
       }));
     }catch(e){}
-    /* Bug 2: Cancel and Android back both return by history, so the shell is
-       re-entered as a fresh document and would land on a new chat. Stash the
-       active chat id here; the boot tail below selects it again on the way back. */
-    try{
-      sessionStorage.setItem("officedoc.return", JSON.stringify({
-        chatId: (chat && chat.id) || state.activeChatId || null,
-        at: Date.now()
-      }));
-    }catch(e){}
-    location.href = "officedoc.html?compose=1";
+    /* No location.href and no return-key write on this path: the stage keeps this
+       document alive, so there is nothing to restore on the way back. The return
+       key still exists for a bare open of officedoc.html. */
+    odbug("stage open chatId=" + ((chat && chat.id) || "none") +
+         " active=" + state.activeChatId +
+         " chats=" + state.chats.length);
+    officeStageOpen();
   };
   document.getElementById("menuBtn").onclick = openMobileSidebar;
   document.getElementById("mobileMask").onclick = closeMobileSidebar;
@@ -19945,6 +20114,15 @@ async function handoffPlanToCode(){
     }
     setLastModelForMode(e.target.value, currentModeKey());
     saveState();
+    /* Item 3: while the stage is open, the header dropdown also retargets document
+       production. The sibling applies it to its own model field only — it must never
+       write back to chat.model. Chat / Plan / Code do not touch the stage. */
+    try{
+      const frame = document.getElementById("officeStageFrame");
+      if(officeStageIsOpen() && frame && frame.contentWindow){
+        frame.contentWindow.postMessage({ type:"officedoc-model", model: e.target.value }, "*");
+      }
+    }catch(err){}
   });
 
   // 用户滚动 → 切换 stickToBottom；程序触发的滚动不算
@@ -20137,25 +20315,34 @@ async function handoffPlanToCode(){
       else openFirstLaunch();
     }
   }catch(e){ console.warn("[firstLaunch]", e); }
-  /* Bug 2: return from officedoc.html. Cancel and Android back both come back by
-     history, so this document is fresh and init() has already painted (usually a new
-     or welcome chat). "officedoc.return" was written by the handoff just before the
-     location.href. Select that chat again and repaint; the key is single-use.
-     Never creates a chat: a missing or unknown id just drops the key and leaves the
-     boot paint alone. switchChat() already re-renders the list, the transcript and
-     the title, so nothing else is needed here. */
+  /* Return from a bare (top-level) officedoc.html open. The office button no longer
+     navigates — it opens the in-page stage instead — so nothing writes
+     "officedoc.return" today and this block does not fire. Kept for a bare open, which
+     still returns by history. Never creates a chat: a missing or unknown id just drops
+     the key and leaves the boot paint alone. */
   try{
     const rawReturn = sessionStorage.getItem("officedoc.return");
+    let bootBack = null;
+    if(rawReturn){
+      try{ bootBack = JSON.parse(rawReturn); }catch(e){ bootBack = null; }
+    }
+    const bootId = bootBack && bootBack.chatId;
+    const bootHasId = !!(bootId && state.chats.some(c => c && c.id === bootId));
+    /* ODBG boot line, printed BEFORE the key is removed, then a second line marking
+       the burn. The burn itself is unchanged in this pass. */
+    odbug("boot key=" + (rawReturn ? "present" : "missing") +
+         " chatId=" + (bootId || "none") +
+         " active=" + state.activeChatId +
+         " chats=" + state.chats.length +
+         " hasId=" + (bootHasId ? "yes" : "no"));
     if(rawReturn){
       sessionStorage.removeItem("officedoc.return");
-      let back = null;
-      try{ back = JSON.parse(rawReturn); }catch(e){ back = null; }
-      const backId = back && back.chatId;
-      if(backId && state.chats.some(c => c && c.id === backId)){
-        if(state.activeChatId !== backId) switchChat(backId);
-      }
+      odbug("boot burned key");
+      if(bootHasId && state.activeChatId !== bootId) switchChat(bootId);
     }
   }catch(e){ console.warn("[officedoc.return]", e); }
+  /* The ODBG panel was mounted here on boot. It is off now — the hunt it served is
+     over. odbug() still logs to localStorage and console; nothing paints it. */
 }
 
 document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });
