@@ -130,10 +130,18 @@ class MainActivity : ComponentActivity() {
                     "(window.onImageLightboxBack && window.onImageLightboxBack()) === true"
                 ) { result ->
                     if (result == "true") return@evaluateJavascript
-                    if (binding.webView.canGoBack()) {
-                        binding.webView.goBack()
-                    } else {
-                        finish()
+                    // Second page-owned layer: the Chat Debug Mode overlay. It is a plain
+                    // DOM overlay with no history entry, so without this the press falls
+                    // through to canGoBack()/finish() and leaves the chat behind.
+                    binding.webView.evaluateJavascript(
+                        "(window.onChatDebugBack && window.onChatDebugBack()) === true"
+                    ) { dbg ->
+                        if (dbg == "true") return@evaluateJavascript
+                        if (binding.webView.canGoBack()) {
+                            binding.webView.goBack()
+                        } else {
+                            finish()
+                        }
                     }
                 }
             }

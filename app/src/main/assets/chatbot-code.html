@@ -1160,15 +1160,6 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <svg class="fi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/></svg>
         <span data-i18n="sidebar.import">Import</span>
       </button>
-      <a class="new-chat" href="officedoc.html">Officedoc</a>
-      <div class="new-chat office-handoff">
-        <select id="officeFmt" title="Format">
-          <option value="pptx">pptx</option>
-          <option value="xlsx">xlsx</option>
-          <option value="docx">docx</option>
-        </select>
-        <button id="officeMake" type="button">Make Office file</button>
-      </div>
     </div>
   </aside>
 
@@ -1224,7 +1215,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <span class="composer-sep" aria-hidden="true"></span>
             <button class="icon-btn" id="clearCtxBtn" data-i18n-title="context.clear.title" title="Delete last turn (Ctrl/⌘+K)">🗑</button>
-            <button class="icon-btn" id="officeComposeBtn" title="Office">Office</button>
+            <button class="icon-btn" id="officeComposeBtn" title="Office" aria-label="Office">📑</button>
             <button class="icon-btn" id="codeVersionsBtn" data-i18n-title="run.versions.btn" title="Version history & rollback">🕘</button>
             <span class="spacer"></span>
             <span class="hint" id="statusHint"></span>
@@ -6201,6 +6192,15 @@ window.onCostCardBack = function(){
 window.onHelpBack = function(){
   if(typeof isHelpOpen === "function" && isHelpOpen()){
     closeHelp();
+    return true;
+  }
+  return false;
+};
+/* Chat Debug Mode overlay: same contract again. Without this the host falls through
+   to canGoBack()/finish() and the user lands outside the chat instead of back in it. */
+window.onChatDebugBack = function(){
+  if(typeof chatDebugView !== "undefined" && chatDebugView.open){
+    if(typeof chatDebugClose === "function") chatDebugClose();
     return true;
   }
   return false;
@@ -19087,26 +19087,7 @@ function init(){
     if(e.key === "Escape"){ e.preventDefault(); closeSearch(); }
   });
   document.getElementById("searchIntentGo")?.addEventListener("click", runIntentSearch);
-  /* Office handoff: stash the chat input + format, then hand off to officedoc.html. */
-  document.getElementById("officeMake")?.addEventListener("click", ()=>{
-    const ta = document.getElementById("input");
-    const text = ta ? String(ta.value || "").trim() : "";
-    if(!text){
-      try{ if(typeof flashStatus === "function") flashStatus("Type a request first"); }catch{}
-      if(ta) ta.focus();
-      return;
-    }
-    const fmtSel = document.getElementById("officeFmt");
-    const fmt = fmtSel && fmtSel.value ? fmtSel.value : "pptx";
-    try{
-      localStorage.setItem("officedoc.job", JSON.stringify({
-        prompt: text,
-        format: fmt,
-        at: Date.now()
-      }));
-    }catch{}
-    location.href = "officedoc.html";
-  });  document.getElementById("searchIntent")?.addEventListener("keydown", (e)=>{
+  document.getElementById("searchIntent")?.addEventListener("keydown", (e)=>{
     if(e.key === "Enter"){ e.preventDefault(); runIntentSearch(); }
     if(e.key === "Escape"){ e.preventDefault(); closeSearch(); }
   });
@@ -19527,6 +19508,15 @@ async function handoffPlanToCode(){
         format: "pptx",
         messages: visible,
         title: (chat && chat.title) || ""
+      }));
+    }catch(e){}
+    /* Bug 2: Cancel and Android back both return by history, so the shell is
+       re-entered as a fresh document and would land on a new chat. Stash the
+       active chat id here; the boot tail below selects it again on the way back. */
+    try{
+      sessionStorage.setItem("officedoc.return", JSON.stringify({
+        chatId: (chat && chat.id) || state.activeChatId || null,
+        at: Date.now()
       }));
     }catch(e){}
     location.href = "officedoc.html?compose=1";
@@ -20147,6 +20137,25 @@ async function handoffPlanToCode(){
       else openFirstLaunch();
     }
   }catch(e){ console.warn("[firstLaunch]", e); }
+  /* Bug 2: return from officedoc.html. Cancel and Android back both come back by
+     history, so this document is fresh and init() has already painted (usually a new
+     or welcome chat). "officedoc.return" was written by the handoff just before the
+     location.href. Select that chat again and repaint; the key is single-use.
+     Never creates a chat: a missing or unknown id just drops the key and leaves the
+     boot paint alone. switchChat() already re-renders the list, the transcript and
+     the title, so nothing else is needed here. */
+  try{
+    const rawReturn = sessionStorage.getItem("officedoc.return");
+    if(rawReturn){
+      sessionStorage.removeItem("officedoc.return");
+      let back = null;
+      try{ back = JSON.parse(rawReturn); }catch(e){ back = null; }
+      const backId = back && back.chatId;
+      if(backId && state.chats.some(c => c && c.id === backId)){
+        if(state.activeChatId !== backId) switchChat(backId);
+      }
+    }
+  }catch(e){ console.warn("[officedoc.return]", e); }
 }
 
 document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });

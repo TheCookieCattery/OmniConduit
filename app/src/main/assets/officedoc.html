@@ -5,6 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Officedoc</title>
 <style>
+  /* Bug 1: composeBoot ran too late, so the proof panel painted for a frame before
+     the compose view replaced it. The head script below sets .compose-pending on
+     <html> before any body markup exists; composeBoot removes it once the compose
+     panel is on screen. A top-level open with no ?compose=1 never gets the class.
+     :not(#composePanel) is required — the compose panel also carries .panel, and
+     the proof panel is the first .panel (the one composeBoot hides). */
+  html.compose-pending .panel:not(#composePanel),
+  html.compose-pending #status,
+  html.compose-pending #go,
+  html.compose-pending #goXlsx,
+  html.compose-pending #goDocx,
+  html.compose-pending h1,
+  html.compose-pending p.sub { display: none !important; }
   body {
     margin: 0;
     padding: 24px;
@@ -63,6 +76,18 @@
   #composeCount { white-space: nowrap; }
   #composeStatus { text-align: right; white-space: pre-wrap; }
 </style>
+<script>
+/* Bug 1 — runs in <head>, before any body markup. Marks the document so the proof
+   panel (API key, Generate slides) never paints on the compose path; composeBoot
+   removes the class once the compose panel is shown. Same test composeBoot uses. */
+(function(){
+  try{
+    if(/[?&]compose=1(?:&|$)/.test(window.location.search)){
+      document.documentElement.classList.add("compose-pending");
+    }
+  }catch(e){}
+})();
+</script>
 </head>
 <body>
 
@@ -112,9 +137,9 @@
   <div class="field">
     <label for="composeFmt">Format</label>
     <select id="composeFmt">
-      <option value="pptx">pptx</option>
-      <option value="xlsx">xlsx</option>
-      <option value="docx">docx</option>
+      <option value="pptx">pptx — graphs and charts</option>
+      <option value="xlsx">xlsx — sheets and lists</option>
+      <option value="docx">docx — prose and tables</option>
     </select>
   </div>
   <div class="field">
@@ -2080,44 +2105,44 @@
      Each line says what the file is for. None says how a page is drawn. */
   var COMPOSE_DIRECTIONS = {
     "pptx": [
-      { id: "straight", label: "Straight",
+      { id: "straight", label: "Straight — plain points only",
         text: "Make a plain slide outline. State what was said, not what it means. " +
           "No arc, no lesson, no closer. Bullets are the points already made." },
-      { id: "teach", label: "Teach",
+      { id: "teach", label: "Teach — simple to less simple",
         text: "Make a teaching outline for someone new to the subject. Order from simple " +
           "to less simple. Define a term once, in the bullet where it first appears. " +
           "No pep talk and no story unless the chat used one to explain a point." },
-      { id: "choose", label: "Choose",
+      { id: "choose", label: "Choose — options, same criteria",
         text: "Make a decision outline. Put the options against the same criteria. " +
           "Name a winner only if the transcript picked one." },
-      { id: "make-the-case", label: "Make the case",
+      { id: "make-the-case", label: "Make the case — title is claim",
         text: "Make a case outline. The slide title is the claim. Bullets are only the " +
           "proof from the transcript. Do not argue the other side unless the instruction " +
           "asks for it. Do not add a call to action that was not said." },
-      { id: "update", label: "Update",
+      { id: "update", label: "Update — status for audience",
         text: "Make a status outline for the named audience. Prefer done, blocked, and " +
           "next only when the transcript splits that way. Those words are a guide, not " +
           "three required headings. One dated fact a bullet. Write it as a report line, " +
           "not a diary sentence. Do not drop a later entry to save a heading." },
-      { id: "short", label: "Short",
+      { id: "short", label: "Short — title carries point",
         text: "Make a short outline. Title carries the point. Keep it brief." }
     ],
     "xlsx": [
-      { id: "sheets", label: "Sheets",
+      { id: "sheets", label: "Sheets — one tab per table",
         text: "Make one tab per table already in the transcript. The tab name is the " +
           "subject of that table. Do not merge unrelated tables into one tab." },
-      { id: "one-list", label: "One list",
+      { id: "one-list", label: "One list — fields that repeat",
         text: "Make one list on one sheet. Columns are the fields that repeat across the " +
           "records. A one-off remark is not a column." }
     ],
     "docx": [
-      { id: "keep", label: "Keep",
+      { id: "keep", label: "Keep — discussion in order",
         text: "Keep the discussion in order, as sections. Cut only what the instruction " +
           "excludes." },
-      { id: "brief", label: "Brief",
+      { id: "brief", label: "Brief — result first, then support",
         text: "Put the decision or the result first, then the points that support it. " +
           "This is not a slide outline." },
-      { id: "record", label: "Record",
+      { id: "record", label: "Record — headings, bullets, table",
         text: "Write headings, then bullets, then a table where the transcript already " +
           "had rows." }
     ]
@@ -2755,6 +2780,10 @@
 
     var panel = composeEl("composePanel");
     if (panel) panel.classList.remove("hide");
+    /* Bug 1: the compose panel is on screen, so the proof panel may be allowed to
+       paint again if the user later clears the class by other means. Removed only
+       here — after the compose view is actually visible, never before. */
+    document.documentElement.classList.remove("compose-pending");
 
     var btnG = composeEl("composeGenerate");
     var btnC = composeEl("composeCancel");

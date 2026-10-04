@@ -1210,7 +1210,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
             <span class="composer-sep" aria-hidden="true"></span>
             <button class="icon-btn" id="clearCtxBtn" data-i18n-title="context.clear.title" title="Delete last turn (Ctrl/⌘+K)">🗑</button>
-            <button class="icon-btn" id="officeComposeBtn" title="Office">Office</button>
+            <button class="icon-btn" id="officeComposeBtn" title="Office" aria-label="Office">📑</button>
             <button class="icon-btn" id="codeVersionsBtn" data-i18n-title="run.versions.btn" title="Version history & rollback">🕘</button>
             <span class="spacer"></span>
             <span class="hint" id="statusHint"></span>
@@ -19778,6 +19778,15 @@ async function handoffPlanToCode(){
         title: (chat && chat.title) || ""
       }));
     }catch(e){}
+    /* Bug 2: Cancel and Android/browser back both return by history, so the shell
+       is re-entered as a fresh document and would land on a new chat. Stash the
+       active chat id here; the boot tail below selects it again on the way back. */
+    try{
+      sessionStorage.setItem("officedoc.return", JSON.stringify({
+        chatId: (chat && chat.id) || state.activeChatId || null,
+        at: Date.now()
+      }));
+    }catch(e){}
     location.href = "officedoc.html?compose=1";
   };
   document.getElementById("menuBtn").onclick = openMobileSidebar;
@@ -20421,6 +20430,25 @@ async function handoffPlanToCode(){
       else openFirstLaunch();
     }
   }catch(e){ console.warn("[firstLaunch]", e); }
+  /* Bug 2: return from officedoc.html. Cancel and browser back both come back by
+     history, so this document is fresh and init() has already painted (usually a new
+     or welcome chat). "officedoc.return" was written by the handoff just before the
+     location.href. Select that chat again and repaint; the key is single-use.
+     Never creates a chat: a missing or unknown id just drops the key and leaves the
+     boot paint alone. switchChat() already re-renders the list, the transcript and
+     the title, so nothing else is needed here. */
+  try{
+    const rawReturn = sessionStorage.getItem("officedoc.return");
+    if(rawReturn){
+      sessionStorage.removeItem("officedoc.return");
+      let back = null;
+      try{ back = JSON.parse(rawReturn); }catch(e){ back = null; }
+      const backId = back && back.chatId;
+      if(backId && state.chats.some(c => c && c.id === backId)){
+        if(state.activeChatId !== backId) switchChat(backId);
+      }
+    }
+  }catch(e){ console.warn("[officedoc.return]", e); }
 }
 
 document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });
