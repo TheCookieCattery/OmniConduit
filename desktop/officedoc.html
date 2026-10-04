@@ -118,14 +118,30 @@
     </select>
   </div>
   <div class="field">
+    <label for="composeDirection">Direction</label>
+    <select id="composeDirection">
+      <option value="straight" selected>Straight</option>
+      <option value="teach">Teach</option>
+      <option value="choose">Choose</option>
+      <option value="make-the-case">Make the case</option>
+      <option value="update">Update</option>
+      <option value="short">Short</option>
+    </select>
+  </div>
+  <div class="field">
     <label for="composeInstruction">Instruction</label>
     <textarea id="composeInstruction" placeholder="Leave blank to use the whole handed chat."></textarea>
+  </div>
+  <div class="field">
+    <label for="composeImages">Images</label>
+    <input id="composeImages" type="file" accept="image/jpeg,image/png,image/webp" multiple>
   </div>
   <div class="field compose-actions">
     <button id="composeGenerate" type="button">Generate</button>
     <button id="composeCancel" type="button" class="ghost">Cancel</button>
+    <button id="composeDebug" type="button" class="ghost" disabled>Debug</button>
   </div>
-  <div class="compose-foot"><span id="composeCount"></span><span id="composeStatus"></span></div>
+  <div class="compose-foot"><span id="composeCount"></span><span id="composeImageCount"></span><span id="composeStatus"></span></div>
 </div>
 
 <script src="pptxgen.bundle.js"></script>
@@ -289,14 +305,111 @@
     return t;
   }
 
-  var MAX_SLIDES = 8;
-  var MAX_ROWS = 20;
-  var MAX_PARAS = 12;
-  var MAX_SLICES = 8;
-  var MAX_BULLETS = 8;
-
   /* Chart types PptxGenJS accepts here, keyed exactly as the library expects. */
   var CHART_TYPES = { pie: "pie", bar: "bar", line: "line" };
+
+  /* Compose bands, in inches on the default 10 x 5.625 slide. One stacker walks
+     down the slide: title, then claim, then body. Body is bullets, or a chart, or
+     a table. A band starts below the band above it, including a wrapped title. */
+  var BAND_TOP = 0.4;
+  var BAND_BOTTOM = 5.3;
+  var BAND_GAP = 0.12;
+  var TITLE_SIZE = 28;
+  var TITLE_LINE_H = 0.45;
+  var CLAIM_SIZE = 18;
+  var CLAIM_LINE_H = 0.31;
+  var CLAIM_CHARS_PER_LINE = 78;
+
+  /* Text bands. A bullet that wraps takes a taller band and the next bullet starts
+     below it, so two bullets never touch. The type stays 18pt. */
+  var BULLET_SIZE = 18;
+  var BULLET_LINE_H = 0.31;
+  var BULLET_GAP = 0.08;
+  var TEXT_BODY_H = 0.9;
+  /* Roughly how many characters fit one 9in line, per size. */
+  var BULLET_CHARS_PER_LINE = 78;
+  var TITLE_CHARS_PER_LINE = 52;
+  /* A chart or table needs at least this much room to be worth placing. */
+  var DRAW_MIN_H = 1.6;
+
+  /* ---- The stacker ----------------------------------------------------------
+     One cursor, one rule. Each band is offered the current y and returns the y for
+     the band after it. Nothing uses a fixed y, so a wrapped title, a chart, and a
+     table all fall out of the same arithmetic. */
+  function stackNext(y, bandH, gap){
+    return y + bandH + (gap === undefined ? BAND_GAP : gap);
+  }
+
+  /* Does this band still fit above the bottom margin? */
+  function stackFits(y, bandH){
+    return (y + bandH) <= BAND_BOTTOM + 1e-9;
+  }
+
+  /* How many lines a run of text wraps to, at the given size. */
+  function lineCount(text, perLine){
+    var t = asText(text);
+    if (t === "") return 0;
+    return Math.max(1, Math.ceil(t.length / perLine));
+  }
+
+  function bulletLineCount(text){
+    return Math.max(1, lineCount(text, BULLET_CHARS_PER_LINE));
+  }
+
+  function bulletBandH(text){
+    return bulletLineCount(text) * BULLET_LINE_H;
+  }
+
+  function titleLineCount(text, size){
+    var t = asText(text);
+    if (t === "") return 0;
+    return Math.max(1, Math.ceil(t.length / ((size === TITLE_SIZE) ? TITLE_CHARS_PER_LINE : BULLET_CHARS_PER_LINE)));
+  }
+
+  /* A title that wraps takes a taller band. The one-line height is never assumed. */
+  function titleBandH(text, size){
+    var size_ = size || TITLE_SIZE;
+    var lineH = (size_ === TITLE_SIZE) ? TITLE_LINE_H : BULLET_LINE_H;
+    return titleLineCount(text, size_) * lineH;
+  }
+
+  function claimBandH(text){
+    return Math.max(1, lineCount(text, CLAIM_CHARS_PER_LINE)) * CLAIM_LINE_H;
+  }
+
+  /* The most bullets a text slide may carry. Seven and after move to the next
+     slide, titled the same with " continued". */
+  var MAX_TEXT_BULLETS = 6;
+
+  /* Pack bullets into slide-sized groups by walking the same stacker the render
+     path uses. A text slide carries at most six, and each bullet takes its own
+     band, so a wrapped bullet counts for more than a short one. Nothing is
+     dropped, and a bullet too tall for a slide still goes on its own slide. */
+  function packBulletParts(bullets, firstHasClaim, titleText){
+    var parts = [];
+    var current = [];
+    /* The first slide also carries the title and the claim, so the walk starts
+       below them; continuation slides start at the top. */
+    var startY = BAND_TOP;
+    if (titleText !== "") startY = stackNext(startY, titleBandH(titleText, TITLE_SIZE));
+    if (firstHasClaim) startY = stackNext(startY, TEXT_BODY_H);
+    var y = startY;
+    bullets.forEach(function(b){
+      var band = bulletBandH(b.text);
+      var overCount = current.length >= MAX_TEXT_BULLETS;
+      var overHeight = current.length > 0 && !stackFits(y, band);
+      if (overCount || overHeight) {
+        parts.push(current);
+        current = [];
+        /* A continuation slide repeats the title, so it starts below it too. */
+        y = (titleText !== "") ? stackNext(BAND_TOP, titleBandH(titleText, TITLE_SIZE)) : BAND_TOP;
+      }
+      current.push(b);
+      y = stackNext(y, band, BULLET_GAP);
+    });
+    if (current.length) parts.push(current);
+    return parts;
+  }
 
   function asText(v){ return (v == null) ? "" : String(v); }
 
@@ -400,14 +513,11 @@
 
     var labels = Array.isArray(raw.labels) ? raw.labels.map(asText) : [];
     var values = Array.isArray(raw.values) ? raw.values : [];
-    /* Length is checked before the cap, so a ragged pair is an error, not a silent trim. */
+    /* Ragged pairs are an error. The counts are not trimmed. */
     if (labels.length !== values.length) {
       return { chart: null, error: "chart labels and values differ in length" };
     }
-    var n = Math.min(labels.length, MAX_SLICES);
-    labels = labels.slice(0, n);
-    values = values.slice(0, n);
-    if (n === 0) return { chart: null, error: "chart has no usable labels and values" };
+    if (labels.length === 0) return { chart: null, error: "chart has no usable labels and values" };
 
     var nums = [];
     for (var i = 0; i < values.length; i++) {
@@ -435,10 +545,6 @@
       error: ""
     };
   }
-
-  var MAX_TABLE_COLS = 6;
-  var MAX_TABLE_ROWS = 12;
-  var MAX_SHAPES = 6;
 
   /* The allow-set comes from the loaded library, not a hardcoded list:
      values of pptx.shapes and pptx.ShapeType, whichever exist. custGeom is dropped. */
@@ -486,7 +592,7 @@
     if (!Array.isArray(raw)) return { shapes: [], error: "shapes must be an array" };
 
     var shapes = [];
-    raw.slice(0, MAX_SHAPES).forEach(function(s){
+    raw.forEach(function(s){
       s = (s && typeof s === "object" && !Array.isArray(s)) ? s : {};
       var type = resolveShapeName(s.type);
       var text = asText(s.text);
@@ -525,7 +631,7 @@
     if (!Array.isArray(raw.headers) || raw.headers.length === 0) {
       return { table: null, error: "table headers are required" };
     }
-    var headers = raw.headers.map(asText).slice(0, MAX_TABLE_COLS);
+    var headers = raw.headers.map(asText);
     if (headers.every(function(h){ return h.trim() === ""; })) {
       return { table: null, error: "table headers are required" };
     }
@@ -533,7 +639,7 @@
     var cols = headers.length;
     var rows = [];
     if (Array.isArray(raw.rows)) {
-      rows = raw.rows.slice(0, MAX_TABLE_ROWS).map(function(r){
+      rows = raw.rows.map(function(r){
         var cells = Array.isArray(r) ? r.map(asText) : [asText(r)];
         /* Pad or trim so every row matches the header width. */
         cells = cells.slice(0, cols);
@@ -552,24 +658,19 @@
     };
   }
 
-  var MAX_SHEETS = 4;
-
-  /* Optional workbook sheets, cap 4. Names must be unique and under 31 chars;
-     a bad or duplicate name becomes Sheet1, Sheet2, ...
-     A formula is a string starting with "="; anything else is a plain cell. */
-  var MAX_SHEET_WIDTH = 40;
-
-  /* Optional workbook sheets, cap 4. Names must be unique and under 31 chars
+  /* Optional workbook sheets. Names must be unique and under 31 chars
      after stripping the characters Excel forbids; a bad or duplicate name
      becomes Sheet1, Sheet2, ...
      A formula starts with "="; a missing "=" is added, never dropped. */
+  var MAX_SHEET_WIDTH = 40;
+
   function parseSheets(raw){
     if (raw == null) return { sheets: [], error: "" };
     if (!Array.isArray(raw)) return { sheets: [], error: "sheets must be an array" };
 
     var sheets = [];
     var used = {};
-    raw.slice(0, MAX_SHEETS).forEach(function(s, i){
+    raw.forEach(function(s, i){
       s = (s && typeof s === "object" && !Array.isArray(s)) ? s : {};
 
       var name = asText(s.name).replace(/[:\\\/?*\[\]]/g, "").trim();
@@ -581,7 +682,7 @@
 
       var rows = [];
       if (Array.isArray(s.rows)) {
-        rows = s.rows.slice(0, MAX_ROWS).map(function(r){
+        rows = s.rows.map(function(r){
           if (!Array.isArray(r)) return [asText(r)];
           return r.map(asText);
         });
@@ -605,7 +706,7 @@
 
       var widths = [];
       if (Array.isArray(s.widths)) {
-        widths = s.widths.slice(0, MAX_TABLE_COLS).map(function(w){
+        widths = s.widths.map(function(w){
           var n = Number(w);
           if (!isFinite(n) || n <= 0) return null;
           return Math.min(Math.round(n), MAX_SHEET_WIDTH);
@@ -640,26 +741,86 @@
     var paragraphs = [];
     var skippedBullets = 0;
     var skippedParagraphs = 0;
+    /* Anything a slide-level chart or table reported, surfaced with the rest. */
+    var slideNotices = [];
 
     if (Array.isArray(obj.slides)) {
-      slides = obj.slides.slice(0, MAX_SLIDES).map(function(s){
+      obj.slides.forEach(function(s){
         s = (s && typeof s === "object") ? s : {};
         var bullets = [];
         if (Array.isArray(s.bullets)) {
-          var sliced = s.bullets.slice(0, MAX_BULLETS);
-          sliced.forEach(function(b){
+          s.bullets.forEach(function(b){
             var parsedBullet = parseBullet(b);
             if (parsedBullet.text.trim() === "") { skippedBullets++; return; }
             bullets.push(parsedBullet);
           });
         }
-        return { title: asText(s.title), body: asText(s.body), bullets: bullets };
-      }).filter(function(s){
-        return s.title.trim() !== "" || s.body.trim() !== "" || s.bullets.length > 0;
+        var slideTitle = asText(s.title);
+        var slideBody = asText(s.body);
+        /* A slide-level chart and table stay on the slide that named them.
+           A bad one is reported, never dropped in silence. */
+        var slideParsedChart = parseChart(s.chart);
+        var slideParsedTable = parseTable(s.table);
+        var slideChart = slideParsedChart.chart;
+        var slideTable = slideParsedTable.table;
+        if (slideParsedChart.error) slideNotices.push("Chart ignored: " + slideParsedChart.error);
+        if (slideParsedTable.error) slideNotices.push("Table ignored: " + slideParsedTable.error);
+        /* A chart on a slide is pptx-only, same as the top-level one. */
+        if (slideChart && format !== "pptx") {
+          slideNotices.push("Chart ignored: charts are only added to pptx.");
+          slideChart = null;
+        }
+
+        /* Layout, compose path only. A chart or table slide keeps the title and one
+           claim line; the further bullets move to the next slide. A text slide keeps
+           at most six bullets, and seven and after move to the next slide, titled the
+           same with " continued". Nothing is dropped, and chart.title and table.title
+           are never drawn again. */
+        var hasDrawing = !!(slideChart || slideTable);
+        var parts;
+        if (hasDrawing) {
+          parts = packBulletParts(bullets.length ? bullets.slice(1) : [], false, slideTitle);
+        } else {
+          parts = packBulletParts(bullets, !!slideBody, slideTitle);
+        }
+        if (hasDrawing) {
+          /* Title, one claim line, and the drawing. The claim is the first bullet. */
+          var claim = bullets.length ? bullets[0].text : "";
+          slides.push({
+            title: slideTitle,
+            body: claim || slideBody,
+            bullets: [],
+            chart: slideChart,
+            table: slideTable
+          });
+        }
+        parts.forEach(function(part, partIdx){
+          if (!part.length) return;
+          slides.push({
+            /* The drawing slide carried the title; the proof slide has its own. */
+            title: hasDrawing ? (slideTitle === "" ? "" : slideTitle + " (proof)") : slideTitle,
+            body: (!hasDrawing && partIdx === 0) ? slideBody : "",
+            bullets: part,
+            chart: null,
+            table: null
+          });
+        });
+        /* A text slide over the bullet limit continues under the same title. */
+        if (!hasDrawing && parts.length > 1) {
+          var base = slides.length - parts.length;
+          for (var ci = 1; ci < parts.length; ci++) {
+            var contTitle = slideTitle === "" ? " continued" : slideTitle + " continued";
+            slides[base + ci].title = contTitle;
+          }
+        }
+      });
+      slides = slides.filter(function(s){
+        return s.title.trim() !== "" || s.body.trim() !== "" || s.bullets.length > 0 ||
+          s.chart || s.table;
       });
     }
     if (Array.isArray(obj.rows)) {
-      rows = obj.rows.slice(0, MAX_ROWS).map(function(r){
+      rows = obj.rows.map(function(r){
         if (!Array.isArray(r)) return [asText(r)];
         return r.map(asText);
       }).filter(function(r){
@@ -667,7 +828,7 @@
       });
     }
     if (Array.isArray(obj.paragraphs)) {
-      paragraphs = obj.paragraphs.slice(0, MAX_PARAS).map(function(p){
+      paragraphs = obj.paragraphs.map(function(p){
         var parsedPara = parseParagraph(p);
         if (parsedPara.text.trim() === "") { skippedParagraphs++; return null; }
         return parsedPara;
@@ -741,6 +902,10 @@
     if (skippedParagraphs > 0) {
       notice = (notice ? notice + " " : "") + "Skipped " + skippedParagraphs + " paragraph(s) with no text.";
     }
+    /* Slide-level chart/table trouble is reported alongside the top-level kind. */
+    if (slideNotices.length) {
+      notice = (notice ? notice + " " : "") + slideNotices.join(" ");
+    }
 
     return {
       format: format, title: title, slides: slides, rows: rows,
@@ -783,6 +948,15 @@
   function renderPptx(spec){
     var pptx = new PptxGenJS();
     var counts = { bold: 0, italic: 0, underline: 0, superscript: 0, subscript: 0, strike: 0 };
+    /* Images placed on their named slides by slot, and any image error met doing it. */
+    var addedSlideImages = 0;
+    var imageError = "";
+    /* Counts and errors for slide-level charts and tables, declared before the
+       slide loop so the loop can report into them. */
+    var slideCharts = 0;
+    var slideTables = 0;
+    var chartError = "";
+    var tableError = "";
 
     /* Run options the page owns placement for; everything else on the item is passed. */
     function runOpts(item, base){
@@ -803,28 +977,83 @@
       if (item.strike) counts.strike++;
     }
 
-    spec.slides.forEach(function(s){
+    spec.slides.forEach(function(s, sIdx){
       var slide = pptx.addSlide();
-      var y = 0.5;
+      /* One stacker, compose path only. The cursor starts at the top margin and each
+         band is placed below the one before it: title, then claim, then body. A
+         wrapped title simply makes a taller band, so nothing needs a special case. */
+      var y = BAND_TOP;
       if (s.title) {
-        slide.addText(s.title, { x: 0.5, y: y, w: 9, h: 0.9, fontSize: 32, bold: true });
-        y += 1.0;
+        var tH = titleBandH(s.title, TITLE_SIZE);
+        slide.addText(s.title, { x: 0.5, y: y, w: 9, h: tH,
+          fontSize: TITLE_SIZE, bold: true, valign: "top" });
+        y = stackNext(y, tH);
       }
+      /* The claim line is the only text under the title. */
       if (s.body) {
-        slide.addText(s.body, { x: 0.5, y: y, w: 9, h: 1.2, fontSize: 18 });
-        y += 1.3;
+        var cH = claimBandH(s.body);
+        slide.addText(s.body, { x: 0.5, y: y, w: 9, h: cH,
+          fontSize: CLAIM_SIZE, valign: "top" });
+        y = stackNext(y, cH);
+      }
+      /* Body: bullets, or a chart, or a table. */
+      if (s.chart) {
+        try {
+          var chH = Math.max(DRAW_MIN_H, BAND_BOTTOM - y);
+          slide.addChart(
+            CHART_TYPES[s.chart.type],
+            [{ name: s.chart.title || "Chart", labels: s.chart.labels, values: s.chart.values }],
+            { x: 0.5, y: y, w: 9, h: chH,
+              showPercent: s.chart.type === "pie",
+              showValue: s.chart.type !== "pie",
+              showLegend: true, showTitle: s.chart.title ? true : false,
+              title: s.chart.title }
+          );
+          slideCharts++;
+          y = stackNext(y, chH);
+        } catch (e) {
+          chartError = (e && e.message) ? e.message : String(e);
+        }
+      }
+      if (s.table) {
+        try {
+          var drRow = s.table.headers.map(function(h){ return { text: h, options: { bold: true } }; });
+          var drRows = s.table.rows.map(function(r){
+            return r.map(function(c){ return { text: c }; });
+          });
+          var drColW = 9 / Math.max(s.table.headers.length, 1);
+          /* A table has no second heading: the slide title is the only one. */
+          slide.addTable([drRow].concat(drRows), {
+            x: 0.5, y: y, w: 9,
+            colW: s.table.headers.map(function(){ return drColW; }),
+            fontSize: 12, border: { pt: 1, color: "999999" }
+          });
+          slideTables++;
+        } catch (e) {
+          tableError = (e && e.message) ? e.message : String(e);
+        }
       }
       if (s.bullets && s.bullets.length) {
-        /* One addText per bullet, stacked by y. */
+        /* One addText per bullet, each in its own band. A bullet that wraps takes a
+           taller band, so the next bullet starts below it. The type is never shrunk. */
         s.bullets.forEach(function(b){
-          slide.addText(b.text, runOpts(b, { x: 0.5, y: y, w: 9, h: 0.4, fontSize: 18, bullet: true }));
+          var band = bulletBandH(b.text);
+          slide.addText(b.text, runOpts(b, { x: 0.5, y: y, w: 9, h: band, fontSize: BULLET_SIZE, bullet: true, valign: "top" }));
           tally(b);
-          y += 0.45;
+          y = stackNext(y, band, BULLET_GAP);
         });
       }
+      /* Compose images are matched to this slide by slot; the page owns the box. */
+      (s.slideImages || []).forEach(function(si, k){
+        try {
+          slide.addImage({ data: si.dataUrl, x: 0.5, y: y + k * 2.1, w: 6, h: 2.0 });
+          addedSlideImages++;
+        } catch (e) {
+          imageError = (e && e.message) ? e.message : String(e);
+        }
+      });
     });
 
-    var chartError = "";
     if (spec.chart) {
       /* A chart failure must not cost the text slides. */
       try {
@@ -845,7 +1074,6 @@
       }
     }
 
-    var tableError = "";
     if (spec.table) {
       /* A table failure must not cost the rest of the deck either. */
       try {
@@ -898,7 +1126,8 @@
       }
     }
 
-    var imageError = localImageError;
+    /* Keeps any error already met while placing compose images on their slides. */
+    if (localImageError) imageError = localImageError;
     var addedImage = false;
     if (spec.localImage) {
       /* Local file: already a data URL, so nothing is fetched. */
@@ -928,7 +1157,7 @@
 
     function finish(blob){
       return { blob: blob, chartError: chartError, tableError: tableError, imageError: imageError,
-        shapesError: shapesError,
+        shapesError: shapesError, slideImages: addedSlideImages,
         boldRuns: counts.bold, italicRuns: counts.italic, underlineRuns: counts.underline,
         superscriptRuns: counts.superscript, subscriptRuns: counts.subscript, strikeRuns: counts.strike };
     }
@@ -1405,37 +1634,313 @@
   }
 
   /* Call ONE: transcript + instruction + format -> the clean shape, no writer fields. */
-  function composeSystemOne(format){
-    var shape;
+
+  /* The shape call one must return, per format. Unchanged from the first version. */
+  function composeShapeOne(format){
     if (format === "pptx") {
-      shape = "{\"title\":\"short title\",\"slides\":[{\"title\":\"\",\"bullets\":[\"line\"]}]}";
+      return "{\"title\":\"short title\",\"slides\":[{\"title\":\"\",\"bullets\":[\"line\"]}]}";
     } else if (format === "xlsx") {
-      shape = "{\"title\":\"short title\",\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}";
-    } else {
-      shape = "{\"title\":\"short title\",\"sections\":[{\"heading\":\"\",\"paragraphs\":[\"text\"]}]}";
+      return "{\"title\":\"short title\",\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}";
     }
-    return "Reply with one JSON object only. No markdown, no code fences, no commentary. " +
-      "Required shape: " + shape + ". " +
-      "This is a " + format + " file. Use only the fields shown for that shape. " +
+    return "{\"title\":\"short title\",\"sections\":[{\"heading\":\"\",\"paragraphs\":[\"text\"]}]}";
+  }
+
+  /* The six call-one directions. The dropdown value is the key.
+     Each says what the deck is for. None says how a slide is drawn. */
+  var COMPOSE_DIRECTIONS = {
+    "straight": "Make a plain slide outline. State what was said, not what it means. " +
+      "No arc, no lesson, no closer. Bullets are the points already made.",
+    "teach": "Make a teaching outline for someone new to the subject. Order from simple to " +
+      "less simple. Define a term once, in the bullet where it first appears. No pep talk " +
+      "and no story unless the chat used one to explain a point.",
+    "choose": "Make a decision outline. Put the options against the same criteria. " +
+      "Name a winner only if the transcript picked one.",
+    "make-the-case": "Make a case outline. The slide title is the claim. Bullets are only " +
+      "the proof from the transcript. Do not argue the other side unless the instruction " +
+      "asks for it. Do not add a call to action that was not said.",
+    "update": "Make a status outline for the named audience. Prefer done, blocked, and " +
+      "next only when the transcript splits that way. Those words are a guide, not three " +
+      "required headings. One dated fact a bullet. Write it as a report line, not a " +
+      "diary sentence. Do not drop a later entry to save a heading.",
+    "short": "Make a short outline. Title carries the point. Keep it brief."
+  };
+
+  /* Every direction carries this contract. The instruction box is appended after it.
+     The directions say what the deck is for. They do not say how a slide is drawn. */
+  var COMPOSE_TAIL =
+    "You are turning a transcript into an outline for the named audience. " +
+    "Use only the transcript. Do not add facts, numbers, or a moral. " +
+    "The instruction wins on audience, exclusions, and what to draw. " +
+    "A title states the point. Bullets are the proof. " +
+    "A chart or a table is allowed where the instruction or the figures call for one, " +
+    "on its own slide, and the proof stays in bullets. " +
+    "Set bold, italic, underline, or strike when the instruction asks. " +
+    "Return JSON only, no markdown. No slide cap.";
+
+  /* The marks and the shape of a chart or table the reader already accepts. */
+  var COMPOSE_MARKS =
+    "A bullet or paragraph may be a plain string, or {\"text\":\"...\",\"bold\":true} " +
+    "with any of bold, italic, underline, superscript, subscript set to true, and " +
+    "\"strike\":\"sngStrike\" or \"strike\":\"dblStrike\". " +
+    "Never write the mark as words in the text. " +
+    "Add a \"table\":{\"title\":\"short title\",\"headers\":[\"a\"],\"rows\":[[\"1\"]]} " +
+    "where the figures call for one. " +
+    "Add a \"chart\":{\"type\":\"pie|bar|line\",\"title\":\"short title\"," +
+    "\"labels\":[\"a\"],\"values\":[1]} where the figures call for one. " +
+    "Never invent a number or a row. Never return an image.";
+
+  function composeSystemOne(direction, format){
+    var head = COMPOSE_DIRECTIONS[direction] || COMPOSE_DIRECTIONS["straight"];
+    return head + " " + COMPOSE_TAIL + " " +
+      "Required shape: " + composeShapeOne(format) + ". " +
+      "This is a " + format + " file. " +
+      COMPOSE_MARKS + " " +
+      composeImageOne(format) + " " +
       "Do not return writer fields, OOXML, or base64. Body text may be any Unicode.";
   }
 
-  function composeUserOne(transcript, instruction, format){
-    var ask = asText(instruction).trim();
-    if (ask === "") {
-      ask = "No instruction was given. Use the whole conversation above and shape it as a " +
-        format + " file.";
+  /* Images on the compose page are pptx only, and call one only ever sees ids and
+     captions. It names a slot; the page places the bytes. Never base64, never a url. */
+  function composeImageOne(format){
+    if (format !== "pptx") {
+      return "Images are only used for pptx. Do not return any image slot for this file.";
     }
-    return "CONVERSATION:\n" + transcript + "\n\nINSTRUCTION:\n" + ask +
-      "\n\nFormat: " + format + "\nReturn only the JSON object.";
+    return "You are given images by id and caption only, never the picture itself. " +
+      "Add \"images\":[{\"id\":\"img1\",\"slide\":2}] naming the 1-based slide each " +
+      "image belongs on. Use only the ids you were given, once each, and only slides " +
+      "that exist. If the instruction says where an image goes, follow it. " +
+      "If the instruction is empty, put each image on the slide it matches by its caption. " +
+      "Never return base64, a data URL, or an image url.";
   }
 
-  /* Call TWO: the call-one object only -> the existing writer spec. */
+  /* The ids and captions call one is allowed to see. Never the bytes. */
+  function composeImageBrief(captions){
+    if (!captions.length) return "";
+    var lines = captions.map(function(c){
+      return c.id + ": " + (c.caption === "" ? "(no caption)" : c.caption);
+    });
+    return "\n\nIMAGES (id: caption):\n" + lines.join("\n");
+  }
+
+  function composeUserOne(transcript, instruction, format, captions){
+    var ask = asText(instruction).trim();
+    var body = "CONVERSATION:\n" + transcript + "\n\n";
+    /* An empty box adds nothing: the direction prompt is the whole instruction. */
+    if (ask !== "") body += "INSTRUCTION:\n" + ask + "\n\n";
+    body += "Format: " + format + "\nReturn only the JSON object.";
+    return body + composeImageBrief(captions || []);
+  }
+
+  /* Call TWO is a copy: the call-one object goes through unchanged. If it drops a
+     chart, a table, or a bullet that call one had, call one is rendered instead. */
   function composeUserTwo(shaped, format){
     return "Content to write:\n" + JSON.stringify(shaped) +
       "\n\nFormat: " + format +
       "\nReturn only the JSON object. Populate the array for " + format +
-      " and leave the others empty.";
+      " and leave the others empty." +
+      "\nCopy the outline above unchanged. Do not summarize, reword, drop, or merge." +
+      "\nKeep every chart, table, bullet, and mark." +
+      "\nIf you drop a chart, a table, or a bullet that the content above had, " +
+      "the result is unusable.";
+  }
+
+  /* Call two must hand back everything call one named. Nothing is dropped. */
+  function composeTwoKeptEverything(shaped, spec){
+    var srcSlides = (shaped && Array.isArray(shaped.slides)) ? shaped.slides : [];
+    if (spec.slides.length < srcSlides.length) return false;
+    var srcBullets = 0, outBullets = 0;
+    var srcCharts = 0, outCharts = 0;
+    var srcTables = 0, outTables = 0;
+    srcSlides.forEach(function(s){
+      if (!s || typeof s !== "object") return;
+      if (Array.isArray(s.bullets)) srcBullets += s.bullets.length;
+      if (s.chart) srcCharts++;
+      if (s.table) srcTables++;
+    });
+    spec.slides.forEach(function(s){
+      if (Array.isArray(s.bullets)) outBullets += s.bullets.length;
+      if (s.chart) outCharts++;
+      if (s.table) outTables++;
+    });
+    if (shaped && shaped.chart) srcCharts++;
+    if (shaped && shaped.table) srcTables++;
+    if (spec.chart) outCharts++;
+    if (spec.table) outTables++;
+    return outBullets >= srcBullets && outCharts >= srcCharts && outTables >= srcTables;
+  }
+
+  /* Call one's own object, run through the same reader, for the fallback. */
+  function composeSpecFromOne(shaped, format){
+    try {
+      var withFormat = {};
+      Object.keys(shaped).forEach(function(k){ withFormat[k] = shaped[k]; });
+      withFormat.format = format;
+      var spec = parseSpec(JSON.stringify(withFormat));
+      spec.notice = (spec.notice ? spec.notice + " " : "") +
+        "Call two dropped content; rendered call one.";
+      return spec;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* Match slot ids to bytes and hang them on the slide they name. Images are pptx
+     only: on xlsx and docx they are ignored, and the status says so. The page owns
+     the box; the model never supplies x, y, w, or h. */
+  function composeAttachImages(spec, images, shaped){
+    if (!images.length) return "";
+    if (spec.format !== "pptx") {
+      return "Images ignored: images are only added to pptx.";
+    }
+    var byId = {};
+    images.forEach(function(img){ byId[img.id] = img; });
+
+    var slots = Array.isArray(shaped && shaped.images) ? shaped.images : [];
+    var placed = 0;
+    var unmatched = [];
+    var usedIds = {};
+
+    slots.forEach(function(slot){
+      if (!slot || typeof slot !== "object" || Array.isArray(slot)) return;
+      var id = asText(slot.id).trim();
+      var img = byId[id];
+      if (!img || usedIds[id]) return;
+      var n = parseInt(slot.slide, 10);
+      /* A slot naming a slide outside the deck falls back to the first slide. */
+      if (!isFinite(n) || n < 1 || n > spec.slides.length) n = 1;
+      var slide = spec.slides[n - 1];
+      if (!slide.slideImages) slide.slideImages = [];
+      slide.slideImages.push({ dataUrl: img.dataUrl });
+      usedIds[id] = true;
+      placed++;
+    });
+
+    /* No slot named for an image: default to the first slide, never stacked twice. */
+    images.forEach(function(img){
+      if (usedIds[img.id]) return;
+      if (!spec.slides.length) { unmatched.push(img.id); return; }
+      var slide = spec.slides[0];
+      if (!slide.slideImages) slide.slideImages = [];
+      slide.slideImages.push({ dataUrl: img.dataUrl });
+      usedIds[img.id] = true;
+      placed++;
+    });
+
+    var note = placed + (placed === 1 ? " image placed" : " images placed");
+    if (unmatched.length) note += ". No slide for: " + unmatched.join(", ");
+    return note;
+  }
+
+  /* After a successful save only: id and caption, plus anything skipped. */
+  function composeDebugLine(captions, skipped, placedNote){
+    var parts = [];
+    captions.forEach(function(c){
+      parts.push(c.id + ": " + (c.caption === "" ? "(no caption)" : c.caption));
+    });
+    if (placedNote) parts.push(placedNote);
+    skipped.forEach(function(s){
+      parts.push(s.id + ": skipped (" + s.reason + ")");
+    });
+    return parts.join(" · ");
+  }
+
+  /* ---- Debug: the last run, in memory only. Never localStorage, never
+     sessionStorage. The Debug button stays disabled until a Generate finishes a
+     call, a failed one included. It writes one plain .txt and never navigates. --- */
+  var composeLastRun = null;
+
+  function composeRunRecordInit(){
+    return {
+      direction: "", format: "", instruction: "",
+      oneSystem: "", oneUser: "", oneRaw: "", oneParsed: null,
+      twoSystem: "", twoUser: "", twoRaw: "", twoParsed: null,
+      images: [], error: ""
+    };
+  }
+
+  function composeDebugSetEnabled(on){
+    var el = composeEl("composeDebug");
+    if (el) el.disabled = !on;
+  }
+
+  function composeJsonBlock(v){
+    if (v === null || v === undefined) return "(none)";
+    try { return JSON.stringify(v, null, 2); } catch (e) { return "(unserialisable)"; }
+  }
+
+  function composeTextBlock(v){
+    var s = asText(v);
+    return s === "" ? "(empty)" : s;
+  }
+
+  /* Plain text, sections labeled. Not a JSON file. */
+  function composeDebugText(rec){
+    var L = [];
+    L.push("officedoc debug");
+    L.push("==============");
+    L.push("");
+    L.push("--- Direction ---");
+    L.push(composeTextBlock(rec.direction));
+    L.push("");
+    L.push("--- Format ---");
+    L.push(composeTextBlock(rec.format));
+    L.push("");
+    L.push("--- Instruction ---");
+    L.push(composeTextBlock(rec.instruction));
+    L.push("");
+    L.push("--- Call one: system prompt ---");
+    L.push(composeTextBlock(rec.oneSystem));
+    L.push("");
+    L.push("--- Call one: user text ---");
+    L.push(composeTextBlock(rec.oneUser));
+    L.push("");
+    L.push("--- Call one: raw reply ---");
+    L.push(composeTextBlock(rec.oneRaw));
+    L.push("");
+    L.push("--- Call one: parsed JSON ---");
+    L.push(composeJsonBlock(rec.oneParsed));
+    L.push("");
+    L.push("--- Call two: system prompt ---");
+    L.push(composeTextBlock(rec.twoSystem));
+    L.push("");
+    L.push("--- Call two: user text ---");
+    L.push(composeTextBlock(rec.twoUser));
+    L.push("");
+    L.push("--- Call two: raw reply ---");
+    L.push(composeTextBlock(rec.twoRaw));
+    L.push("");
+    L.push("--- Call two: parsed JSON ---");
+    L.push(composeJsonBlock(rec.twoParsed));
+    L.push("");
+    L.push("--- Images ---");
+    if (!rec.images.length) {
+      L.push("(none)");
+    } else {
+      rec.images.forEach(function(c){
+        L.push(c.id + ": " + (c.caption === "" ? "(no caption)" : c.caption));
+      });
+    }
+    L.push("");
+    L.push("--- Error ---");
+    L.push(composeTextBlock(rec.error));
+    L.push("");
+    return L.join("\n");
+  }
+
+  /* Writes the .txt through the same save ladder. No Office file, no navigation. */
+  function composeDebugDownload(){
+    if (!composeLastRun) return;
+    var btnD = composeEl("composeDebug");
+    if (btnD && btnD.disabled) return;
+    if (btnD) btnD.disabled = true;
+    var text = composeDebugText(composeLastRun);
+    var blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    Promise.resolve()
+      .then(function(){ return save(blob, "officedoc-debug.txt", "text/plain"); })
+      .catch(function(err){
+        composeSetStatus("Error: " + ((err && err.message) ? err.message : String(err)));
+      })
+      .then(function(){ if (btnD) btnD.disabled = false; });
   }
 
   function composeRun(){
@@ -1449,6 +1954,7 @@
     var model = elModel.value.trim();
     var key = elKey.value;
     var format = composeEl("composeFmt").value;
+    var direction = composeEl("composeDirection") ? composeEl("composeDirection").value : "straight";
     var instruction = composeEl("composeInstruction").value;
 
     if (!endpoint) { composeSetStatus("Error: endpoint URL is required"); btnG.disabled = false; return; }
@@ -1458,31 +1964,81 @@
 
     var transcript = composeTranscriptText(job.messages);
     var shaped = null;
+    /* Read once and remove: a reload cannot re-run the attached bytes. */
+    var images = composeImagesTake();
+    var captions = [];
+    var skipped = [];
+    /* This run's debug record, kept in memory only. */
+    var rec = composeRunRecordInit();
+    rec.direction = direction;
+    rec.format = format;
+    rec.instruction = instruction;
+    rec.oneSystem = composeSystemOne(direction, format);
+    rec.twoSystem = SYSTEM_TEXT;
 
-    composeSetStatus("Asking the model...");
-    callModelRaw(endpoint, model, key, composeSystemOne(format),
-                 composeUserOne(transcript, instruction, format))
+    composeSetStatus(images.length ? "Reading the images..." : "Asking the model...");
+    /* One vision call per image. A failed call skips that image, never the run. */
+    composeCaptionImages(endpoint, model, key, images)
+      .then(function(vision){
+        captions = vision.captions;
+        skipped = vision.skipped;
+        rec.images = captions.slice();
+        skipped.forEach(function(s){
+          rec.images.push({ id: s.id, caption: "skipped (" + s.reason + ")" });
+        });
+        composeSetStatus("Asking the model...");
+        rec.oneUser = composeUserOne(transcript, instruction, format, captions);
+        return callModelRaw(endpoint, model, key, rec.oneSystem, rec.oneUser);
+      })
       .then(function(content){
+        rec.oneRaw = asText(content);
         shaped = JSON.parse(stripFence(content));
+        rec.oneParsed = shaped;
         if (!shaped || typeof shaped !== "object" || Array.isArray(shaped)) {
           throw new Error("Call one did not return a JSON object");
         }
         composeSetStatus("Shaping the " + format + "...");
-        return callModelRaw(endpoint, model, key, SYSTEM_TEXT, composeUserTwo(shaped, format));
+        rec.twoUser = composeUserTwo(shaped, format);
+        return callModelRaw(endpoint, model, key, rec.twoSystem, rec.twoUser);
       })
       .then(function(content){
+        rec.twoRaw = asText(content);
         var spec = parseSpec(content);
+        rec.twoParsed = spec;
+        /* Call two is a copy. If it dropped a chart, a table, or a bullet, render
+           call one's own object instead. */
+        if (!composeTwoKeptEverything(shaped, spec)) {
+          var fromOne = composeSpecFromOne(shaped, format);
+          if (fromOne) {
+            spec = fromOne;
+            rec.twoParsed = spec;
+            rec.twoDropped = true;
+          }
+        }
         spec.localImage = "";
+        /* The page places the bytes; call one only named the slot. */
+        var placedNote = composeAttachImages(spec, images, shaped);
+        if (placedNote) spec.notice = (spec.notice ? spec.notice + " " : "") + placedNote;
         composeSetStatus("Building " + spec.format + "...");
         return Promise.resolve(render(spec)).then(function(out){
-          return save(out.blob, filenameFor(spec), MIME_FOR[spec.format]);
+          return save(out.blob, filenameFor(spec), MIME_FOR[spec.format]).then(function(){
+            /* The file exists: only now is a caption ever shown. */
+            var line = composeDebugLine(captions, skipped, placedNote);
+            if (line) composeSetStatus(line);
+          });
         });
       })
       .catch(function(err){
         /* Stay on the page. Nothing is written on a failed or malformed call. */
-        composeSetStatus("Error: " + ((err && err.message) ? err.message : String(err)));
+        rec.error = (err && err.message) ? err.message : String(err);
+        composeSetStatus("Error: " + rec.error);
       })
-      .then(function(){ btnG.disabled = false; });
+      .then(function(){
+        btnG.disabled = false;
+        /* A finished call, failed one included, arms Debug. Memory only. */
+        composeLastRun = rec;
+        composeDebugSetEnabled(true);
+      });
   }
 
   /* A raw one-shot call: system + user, no format suffix, no spec parsing. */
@@ -1527,7 +2083,102 @@
     el.textContent = text.length + " characters · " + job.messages.length + " messages";
   }
 
+  /* ---- Compose images: bytes live in sessionStorage only, under their own key.
+     Never the URL, never localStorage, never inside officedoc.compose. The key is
+     read once on Generate and removed, so a reload cannot re-run it. ------------ */
+  var COMPOSE_IMG_KEY = "officedoc.images";
+
+  function composeImagesWrite(list){
+    try { window.sessionStorage.setItem(COMPOSE_IMG_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+
+  function composeImagesTake(){
+    var raw = "";
+    try { raw = window.sessionStorage.getItem(COMPOSE_IMG_KEY) || ""; } catch (e) { return []; }
+    if (!raw) return [];
+    try { window.sessionStorage.removeItem(COMPOSE_IMG_KEY); } catch (e) {}
+    var list;
+    try { list = JSON.parse(raw); } catch (e) { return []; }
+    if (!Array.isArray(list)) return [];
+    return list.filter(function(it){
+      return it && typeof it === "object" &&
+        asText(it.id).trim() !== "" && asText(it.dataUrl).slice(0, 5).toLowerCase() === "data:";
+    }).map(function(it){
+      return { id: asText(it.id).trim(), dataUrl: asText(it.dataUrl), caption: asText(it.caption) };
+    });
+  }
+
+  function composeImageCountText(){
+    var el = composeEl("composeImageCount");
+    if (!el) return;
+    var n = composeAttached.length;
+    el.textContent = n === 0 ? "" : (n + (n === 1 ? " image attached" : " images attached"));
+  }
+
+  /* ---- Vision: one call per image. A separate builder on purpose: callModelRaw
+     takes plain strings only and is left alone. The shell config has no vision
+     flag, and none is added here. --------------------------------------------- */
+  function callModelVision(endpoint, model, key, dataUrl, ask){
+    return fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + key
+      },
+      body: JSON.stringify({
+        model: model,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "image_url", image_url: { url: dataUrl } },
+              { type: "text", text: ask }
+            ]
+          }
+        ]
+      })
+    }).then(function(res){
+      return res.text().then(function(text){
+        if (!res.ok) {
+          throw new Error("HTTP " + res.status + (text ? ": " + text.slice(0, 300) : ""));
+        }
+        var data;
+        try { data = JSON.parse(text); } catch (e) { throw new Error("Bad response JSON: " + e.message); }
+        var msg = data && data.choices && data.choices[0] && data.choices[0].message;
+        var content = msg && msg.content;
+        if (!content) throw new Error("Response had no message content");
+        return content;
+      });
+    });
+  }
+
+  var COMPOSE_VISION_ASK =
+    "Describe what is visible so this image can be told apart from similar ones. " +
+    "Include type, count, visible text, numbers, and distinguishing features. " +
+    "Do not guess a filename. Do not invent what is not shown.";
+
+  /* One vision call per image. A failed call skips that image and is remembered. */
+  function composeCaptionImages(endpoint, model, key, images){
+    var out = { captions: [], skipped: [] };
+    var chain = Promise.resolve();
+    images.forEach(function(img){
+      chain = chain.then(function(){
+        return callModelVision(endpoint, model, key, img.dataUrl, COMPOSE_VISION_ASK)
+          .then(function(text){
+            out.captions.push({ id: img.id, caption: asText(text).trim() });
+          })
+          .catch(function(err){
+            out.skipped.push({ id: img.id, reason: (err && err.message) ? err.message : String(err) });
+          });
+      });
+    });
+    return chain.then(function(){ return out; });
+  }
+
   var composeState = { job: null };
+  /* Attached images, in memory only: {id, dataUrl}. Captions are never shown
+     on the page before Generate, and are only ever written to the debug line. */
+  var composeAttached = [];
 
   (function composeBoot(){
     if (!/[?&]compose=1(?:&|$)/.test(window.location.search)) return;
@@ -1579,11 +2230,47 @@
     if (fmtEl) fmtEl.value = composeState.job.format;
     composeSetCount(composeState.job);
 
+    /* Attach: bytes go to sessionStorage as data URLs with img1, img2, ... ids.
+       The count is shown; no caption is shown until the file has been written. */
+    var imgEl = composeEl("composeImages");
+    if (imgEl) {
+      imgEl.addEventListener("change", function(){
+        var files = Array.prototype.slice.call(imgEl.files || []);
+        if (files.length === 0) return;
+        var next = composeAttached.map(function(a){ return { id: a.id, dataUrl: a.dataUrl }; });
+        var pending = files.length;
+        files.forEach(function(f, i){
+          var reader = new FileReader();
+          reader.onload = function(){
+            var dataUrl = String(reader.result || "");
+            if (dataUrl.slice(0, 5).toLowerCase() === "data:") {
+              next.push({ id: "img" + (next.length + 1), dataUrl: dataUrl });
+            }
+            if (--pending === 0) {
+              composeAttached = next;
+              composeImagesWrite(composeAttached);
+              composeImageCountText();
+            }
+          };
+          reader.onerror = function(){ if (--pending === 0) composeImageCountText(); };
+          reader.readAsDataURL(f);
+        });
+      });
+    }
+    composeImageCountText();
+
     if (btnG) btnG.addEventListener("click", composeRun);
+    /* Debug stays disabled until a Generate finishes a call, failed one included. */
+    var btnD = composeEl("composeDebug");
+    if (btnD) {
+      btnD.disabled = true;
+      btnD.addEventListener("click", composeDebugDownload);
+    }
     if (btnC) {
       btnC.addEventListener("click", function(){
-        /* Write nothing; drop the key if it somehow survived, then go back. */
+        /* Write nothing; drop the keys if they somehow survived, then go back. */
         try { window.sessionStorage.removeItem(COMPOSE_KEY); } catch (e) {}
+        try { window.sessionStorage.removeItem(COMPOSE_IMG_KEY); } catch (e) {}
         window.history.back();
       });
     }
