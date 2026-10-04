@@ -120,12 +120,7 @@
   <div class="field">
     <label for="composeDirection">Direction</label>
     <select id="composeDirection">
-      <option value="straight" selected>Straight</option>
-      <option value="teach">Teach</option>
-      <option value="choose">Choose</option>
-      <option value="make-the-case">Make the case</option>
-      <option value="update">Update</option>
-      <option value="short">Short</option>
+      <option value="straight">Straight</option>
     </select>
   </div>
   <div class="field">
@@ -314,23 +309,35 @@
   var BAND_TOP = 0.4;
   var BAND_BOTTOM = 5.3;
   var BAND_GAP = 0.12;
-  var TITLE_SIZE = 28;
-  var TITLE_LINE_H = 0.45;
-  var CLAIM_SIZE = 18;
-  var CLAIM_LINE_H = 0.31;
-  var CLAIM_CHARS_PER_LINE = 78;
+  /* The master renders the title at 20pt and the body at 14pt. The measurement
+     below uses the same title size, so the drawing band clears the real title. */
+  var TITLE_SIZE = 20;
+  var BODY_SIZE = 14;
+  var TITLE_LINE_H = 0.33;
+  var CLAIM_LINE_H = 0.26;
+  var CLAIM_CHARS_PER_LINE = 92;
 
   /* Text bands. A bullet that wraps takes a taller band and the next bullet starts
-     below it, so two bullets never touch. The type stays 18pt. */
-  var BULLET_SIZE = 18;
-  var BULLET_LINE_H = 0.31;
+     below it, so two bullets never touch. The body type stays 14pt. */
+  var BULLET_LINE_H = 0.26;
   var BULLET_GAP = 0.08;
   var TEXT_BODY_H = 0.9;
   /* Roughly how many characters fit one 9in line, per size. */
-  var BULLET_CHARS_PER_LINE = 78;
-  var TITLE_CHARS_PER_LINE = 52;
+  var BULLET_CHARS_PER_LINE = 92;
+  var TITLE_CHARS_PER_LINE = 70;
   /* A chart or table needs at least this much room to be worth placing. */
   var DRAW_MIN_H = 1.6;
+
+  /* The master's bands. The layout owns the title and body boxes; these are the
+     same numbers the master is defined with, used for the drawing band. */
+  var BODY_BAND_Y = 1.5;
+
+  /* The drawing master is title-only, so its claim line gets its own short band
+     under a shorter title. The drawing band starts below both, never intersecting. */
+  var DRAW_TITLE_H = 0.8;
+  var CLAIM_BAND_Y = BAND_TOP + DRAW_TITLE_H + BAND_GAP;
+  var CLAIM_BAND_H = 0.5;
+  var DRAW_BAND_Y = CLAIM_BAND_Y + CLAIM_BAND_H + BAND_GAP;
 
   /* ---- The stacker ----------------------------------------------------------
      One cursor, one rule. Each band is offered the current y and returns the y for
@@ -371,10 +378,6 @@
     var size_ = size || TITLE_SIZE;
     var lineH = (size_ === TITLE_SIZE) ? TITLE_LINE_H : BULLET_LINE_H;
     return titleLineCount(text, size_) * lineH;
-  }
-
-  function claimBandH(text){
-    return Math.max(1, lineCount(text, CLAIM_CHARS_PER_LINE)) * CLAIM_LINE_H;
   }
 
   /* The most bullets a text slide may carry. Seven and after move to the next
@@ -688,6 +691,10 @@
         });
       }
 
+      /* The model names the columns. Never guessed, never taken from a data row. */
+      var headers = Array.isArray(s.headers) ? s.headers.map(asText) : [];
+      headers = headers.filter(function(h){ return h.trim() !== ""; });
+
       var formulas = [];
       if (Array.isArray(s.formulas)) {
         s.formulas.forEach(function(f){
@@ -713,7 +720,7 @@
         });
       }
 
-      sheets.push({ name: name, rows: rows, formulas: formulas, title: title, widths: widths });
+      sheets.push({ name: name, headers: headers, rows: rows, formulas: formulas, title: title, widths: widths });
     });
 
     if (sheets.length === 0) return { sheets: [], error: "" };
@@ -784,21 +791,32 @@
           parts = packBulletParts(bullets, !!slideBody, slideTitle);
         }
         if (hasDrawing) {
-          /* Title, one claim line, and the drawing. The claim is the first bullet. */
+          /* Title, one claim line, and one drawing. A slide holds one drawing: if
+             both a chart and a table came in, the table moves to the next slide
+             under the same title instead of stacking. The claim is the first bullet. */
           var claim = bullets.length ? bullets[0].text : "";
           slides.push({
             title: slideTitle,
             body: claim || slideBody,
             bullets: [],
             chart: slideChart,
-            table: slideTable
+            table: slideChart ? null : slideTable
           });
+          if (slideChart && slideTable) {
+            slides.push({
+              title: slideTitle,
+              body: "",
+              bullets: [],
+              chart: null,
+              table: slideTable
+            });
+          }
         }
         parts.forEach(function(part, partIdx){
           if (!part.length) return;
           slides.push({
-            /* The drawing slide carried the title; the proof slide has its own. */
-            title: hasDrawing ? (slideTitle === "" ? "" : slideTitle + " (proof)") : slideTitle,
+            /* The follow-on slide carries the same claim as the drawing slide. */
+            title: slideTitle,
             body: (!hasDrawing && partIdx === 0) ? slideBody : "",
             bullets: part,
             chart: null,
@@ -945,8 +963,37 @@
   }
 
   /* ---- render the spec with the libraries already on the page ---- */
+
+  /* One compose master. A layout owns the title and the body, so the page hands
+     text to placeholders instead of drawing its own boxes. The sizes live here:
+     title 20pt, body 14pt, from the band constants above. */
+  var COMPOSE_MASTER = "OC_COMPOSE";
+  var COMPOSE_MASTER_DEF = {
+    title: COMPOSE_MASTER,
+    objects: [
+      { placeholder: { options: { name: "title", type: "title",
+        x: 0.5, y: BAND_TOP, w: 9, h: 1.0, fontSize: TITLE_SIZE }, text: "" } },
+      { placeholder: { options: { name: "body", type: "body",
+        x: 0.5, y: BODY_BAND_Y, w: 9, h: BAND_BOTTOM - BODY_BAND_Y,
+        fontSize: BODY_SIZE }, text: "" } }
+    ]
+  };
+
+  /* A drawing slide gets its own master: a shorter title placeholder and no
+     full-height body. The claim line and the drawing fill the bands below. */
+  var DRAW_MASTER = "OC_DRAW";
+  var DRAW_MASTER_DEF = {
+    title: DRAW_MASTER,
+    objects: [
+      { placeholder: { options: { name: "title", type: "title",
+        x: 0.5, y: BAND_TOP, w: 9, h: DRAW_TITLE_H, fontSize: TITLE_SIZE }, text: "" } }
+    ]
+  };
+
   function renderPptx(spec){
     var pptx = new PptxGenJS();
+    try { pptx.defineSlideMaster(COMPOSE_MASTER_DEF); } catch (e) { /* master optional */ }
+    try { pptx.defineSlideMaster(DRAW_MASTER_DEF); } catch (e) { /* master optional */ }
     var counts = { bold: 0, italic: 0, underline: 0, superscript: 0, subscript: 0, strike: 0 };
     /* Images placed on their named slides by slot, and any image error met doing it. */
     var addedSlideImages = 0;
@@ -978,75 +1025,79 @@
     }
 
     spec.slides.forEach(function(s, sIdx){
-      var slide = pptx.addSlide();
-      /* One stacker, compose path only. The cursor starts at the top margin and each
-         band is placed below the one before it: title, then claim, then body. A
-         wrapped title simply makes a taller band, so nothing needs a special case. */
-      var y = BAND_TOP;
+      var hasDraw = !!(s.chart || s.table);
+      /* A drawing slide uses the title-only master. Two bands that must not
+         intersect: the claim line in its own short band under the title, and the
+         drawing in the band below. No text goes inside the drawing. */
+      var slide = pptx.addSlide({ masterName: hasDraw ? DRAW_MASTER : COMPOSE_MASTER });
+      if (hasDraw) {
+        if (s.title) {
+          slide.addText(s.title, { placeholder: "title" });
+        }
+        /* The claim line is the only text under the title. */
+        if (s.body) {
+          slide.addText(s.body, { x: 0.5, y: CLAIM_BAND_Y, w: 9, h: CLAIM_BAND_H,
+            fontSize: BODY_SIZE, valign: "top" });
+        }
+        if (s.chart) {
+          try {
+            var chH = Math.max(DRAW_MIN_H, BAND_BOTTOM - DRAW_BAND_Y);
+            slide.addChart(
+              CHART_TYPES[s.chart.type],
+              [{ name: s.chart.title || "Chart", labels: s.chart.labels, values: s.chart.values }],
+              { x: 0.5, y: DRAW_BAND_Y, w: 9, h: chH,
+                showPercent: s.chart.type === "pie",
+                showValue: s.chart.type !== "pie",
+                showLegend: true, showTitle: s.chart.title ? true : false,
+                title: s.chart.title }
+            );
+            slideCharts++;
+          } catch (e) {
+            chartError = (e && e.message) ? e.message : String(e);
+          }
+        }
+        if (s.table) {
+          try {
+            var drRow = s.table.headers.map(function(h){ return { text: h, options: { bold: true } }; });
+            var drRows = s.table.rows.map(function(r){
+              return r.map(function(c){ return { text: c }; });
+            });
+            var drColW = 9 / Math.max(s.table.headers.length, 1);
+            /* A table has no second heading: the slide title is the only one. */
+            slide.addTable([drRow].concat(drRows), {
+              x: 0.5, y: DRAW_BAND_Y, w: 9,
+              colW: s.table.headers.map(function(){ return drColW; }),
+              fontSize: 12, border: { pt: 1, color: "999999" }
+            });
+            slideTables++;
+          } catch (e) {
+            tableError = (e && e.message) ? e.message : String(e);
+          }
+        }
+        return;
+      }
+      /* Text slide: the layout owns the title and body boxes, so neither is placed
+         with a fixed y. A wrapped title or bullet grows inside its placeholder. */
       if (s.title) {
-        var tH = titleBandH(s.title, TITLE_SIZE);
-        slide.addText(s.title, { x: 0.5, y: y, w: 9, h: tH,
-          fontSize: TITLE_SIZE, bold: true, valign: "top" });
-        y = stackNext(y, tH);
+        slide.addText(s.title, { placeholder: "title" });
       }
-      /* The claim line is the only text under the title. */
       if (s.body) {
-        var cH = claimBandH(s.body);
-        slide.addText(s.body, { x: 0.5, y: y, w: 9, h: cH,
-          fontSize: CLAIM_SIZE, valign: "top" });
-        y = stackNext(y, cH);
-      }
-      /* Body: bullets, or a chart, or a table. */
-      if (s.chart) {
-        try {
-          var chH = Math.max(DRAW_MIN_H, BAND_BOTTOM - y);
-          slide.addChart(
-            CHART_TYPES[s.chart.type],
-            [{ name: s.chart.title || "Chart", labels: s.chart.labels, values: s.chart.values }],
-            { x: 0.5, y: y, w: 9, h: chH,
-              showPercent: s.chart.type === "pie",
-              showValue: s.chart.type !== "pie",
-              showLegend: true, showTitle: s.chart.title ? true : false,
-              title: s.chart.title }
-          );
-          slideCharts++;
-          y = stackNext(y, chH);
-        } catch (e) {
-          chartError = (e && e.message) ? e.message : String(e);
-        }
-      }
-      if (s.table) {
-        try {
-          var drRow = s.table.headers.map(function(h){ return { text: h, options: { bold: true } }; });
-          var drRows = s.table.rows.map(function(r){
-            return r.map(function(c){ return { text: c }; });
-          });
-          var drColW = 9 / Math.max(s.table.headers.length, 1);
-          /* A table has no second heading: the slide title is the only one. */
-          slide.addTable([drRow].concat(drRows), {
-            x: 0.5, y: y, w: 9,
-            colW: s.table.headers.map(function(){ return drColW; }),
-            fontSize: 12, border: { pt: 1, color: "999999" }
-          });
-          slideTables++;
-        } catch (e) {
-          tableError = (e && e.message) ? e.message : String(e);
-        }
+        slide.addText(s.body, { placeholder: "body" });
       }
       if (s.bullets && s.bullets.length) {
-        /* One addText per bullet, each in its own band. A bullet that wraps takes a
-           taller band, so the next bullet starts below it. The type is never shrunk. */
-        s.bullets.forEach(function(b){
-          var band = bulletBandH(b.text);
-          slide.addText(b.text, runOpts(b, { x: 0.5, y: y, w: 9, h: band, fontSize: BULLET_SIZE, bullet: true, valign: "top" }));
-          tally(b);
-          y = stackNext(y, band, BULLET_GAP);
+        /* One addText array for the whole body, not one box a bullet. A bullet that
+           wraps stays inside the body placeholder. */
+        var runs = s.bullets.map(function(b, bi){
+          var opt = runOpts(b, { bullet: true, breakLine: (bi < s.bullets.length - 1) });
+          return { text: b.text, options: opt };
         });
+        slide.addText(runs, { placeholder: "body" });
+        s.bullets.forEach(tally);
       }
       /* Compose images are matched to this slide by slot; the page owns the box. */
       (s.slideImages || []).forEach(function(si, k){
         try {
-          slide.addImage({ data: si.dataUrl, x: 0.5, y: y + k * 2.1, w: 6, h: 2.0 });
+          slide.addImage({ data: si.dataUrl, x: 0.5, y: BODY_BAND_Y + k * 2.1, w: 6, h: 2.0 });
           addedSlideImages++;
         } catch (e) {
           imageError = (e && e.message) ? e.message : String(e);
@@ -1256,14 +1307,16 @@
       try {
         spec.sheets.forEach(function(sheet){
           var dataRows = sheet.rows.length ? sheet.rows : [[]];
-          /* Title takes row 1 and the merged range follows it, but the data
-             still starts at row 2 — formulas are not shifted. */
+          /* Row 1 is the column names the model wrote. Data starts on row 2.
+             A sheet title, when present, sits above the header row. */
+          var headers = sheet.headers;
+          var hasHeaders = headers.length > 0;
           var hasTitle = sheet.title !== "";
-          var cols = 1;
-          if (hasTitle) {
-            cols = Math.max(1, dataRows.reduce(function(m, r){ return Math.max(m, r.length); }, 0));
-          }
-          var aoa = hasTitle ? [[sheet.title]].concat(dataRows) : dataRows;
+          var block = hasHeaders ? [headers].concat(dataRows) : dataRows;
+          var cols = Math.max(1, block.reduce(function(m, r){ return Math.max(m, r.length); }, 0));
+          var aoa = hasTitle ? [[sheet.title]].concat(block) : block;
+          /* Data starts on row 2 when there are headers and no title above them. */
+          var headerRow = hasHeaders ? (hasTitle ? 2 : 1) : 0;
 
           var ws = XLSX.utils.aoa_to_sheet(aoa);
 
@@ -1288,6 +1341,13 @@
                merged span so the block reads as one cell. */
             if (!ws["!ref"]) ws["!ref"] = "A1:" + XLSX.utils.encode_col(cols - 1) + "1";
           }
+          /* Bold the header row so it reads as column names, not data. */
+          if (headerRow > 0) {
+            for (var hc = 0; hc < headers.length; hc++) {
+              var addr = XLSX.utils.encode_cell({ r: headerRow - 1, c: hc });
+              if (ws[addr]) ws[addr].s = { font: { bold: true } };
+            }
+          }
 
           if (sheet.widths.length) {
             ws["!cols"] = sheet.widths.map(function(w){
@@ -1307,7 +1367,8 @@
       if (shape.sheetsError) {
         wb = XLSX.utils.book_new();
       }
-      /* A table, when present, is written as plain cells above whatever rows exist. */
+      /* Row 1 is the column names, row 2 the first fact. A table's headers win;
+         otherwise the model's own headers for this reply are used. */
       var aoa = spec.rows;
       if (spec.table) {
         aoa = [spec.table.headers].concat(spec.table.rows, spec.rows);
@@ -1322,13 +1383,95 @@
     return Promise.resolve(shape);
   }
 
+  /* A paragraph that is a markdown pipe table is not prose. Split it into a
+     header row and data rows so Word gets a real table instead of stray pipes. */
+  function splitPipeTable(text){
+    var t = asText(text).trim();
+    if (t.indexOf("|") === -1) return null;
+    var lines = t.split(/\r?\n/).map(function(l){ return l.trim(); })
+      .filter(function(l){ return l !== ""; });
+    if (lines.length < 2) return null;
+    var rows = [];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (line.charAt(0) === "|") line = line.slice(1);
+      if (line.charAt(line.length - 1) === "|") line = line.slice(0, -1);
+      var cells = line.split("|").map(function(c){ return c.trim(); });
+      /* The |---|---| separator row is not data. */
+      var isRule = cells.length > 0 && cells.every(function(c){ return /^:?-{2,}:?$/.test(c); });
+      if (isRule) continue;
+      rows.push(cells);
+    }
+    if (rows.length < 2) return null;
+    /* The model named the header in the first row. */
+    var width = rows[0].length;
+    var body = rows.slice(1).map(function(r){
+      var out = r.slice(0, width);
+      while (out.length < width) out.push("");
+      return out;
+    });
+    return { headers: rows[0], rows: body };
+  }
+
   function renderDocx(spec){
     var children = [];
     if (spec.title) {
       children.push(new docx.Paragraph({ children: [new docx.TextRun(spec.title)] }));
     }
-    /* Paragraph objects carry heading plus text runs; strings stay plain. */
+
+    /* One row builder for every Word table, whether it came from a table object
+       or from a pipe block the model left in a paragraph. */
+    var rowFor = function(cells, isHeader){
+      return new docx.TableRow({
+        children: cells.map(function(c){
+          return new docx.TableCell({
+            children: [new docx.Paragraph({
+              children: [new docx.TextRun({ text: c, bold: !!isHeader })]
+            })]
+          });
+        })
+      });
+    };
+    var pushTable = function(headers, rows){
+      var cols = Math.max(headers.length, 1);
+      var head = headers.slice();
+      while (head.length < cols) head.push("");
+      var tblRows = [rowFor(head, true)].concat(
+        rows.map(function(r){
+          var cells = r.slice(0, cols);
+          while (cells.length < cols) cells.push("");
+          return rowFor(cells, false);
+        })
+      );
+      children.push(new docx.Table({
+        width: { size: 100, type: docx.WidthType.PERCENTAGE },
+        rows: tblRows
+      }));
+    };
+
+    var tableError = "";
+    /* Paragraph objects carry heading plus text runs; strings stay plain.
+       A paragraph that is a pipe table becomes a real Word table instead. */
     spec.paragraphs.forEach(function(p){
+      var piped = splitPipeTable(p.text);
+      if (piped) {
+        try {
+          if (p.heading) {
+            /* The heading still reads as a heading above the table. */
+            var headText = piped.headers.join(" ");
+            if (headText.trim() !== "") {
+              children.push(new docx.Paragraph({
+                heading: docx.HeadingLevel.HEADING_1,
+                children: [new docx.TextRun(headText)]
+              }));
+            }
+          }
+          pushTable(piped.headers, piped.rows);
+        } catch (e) {
+          tableError = (e && e.message) ? e.message : String(e);
+        }
+        return;
+      }
       var run = { text: p.text };
       if (p.bold === true) run.bold = true;
       if (p.italic === true) run.italics = true;
@@ -1344,7 +1487,6 @@
       children.push(new docx.Paragraph(para));
     });
 
-    var tableError = "";
     if (spec.table) {
       /* A table failure must not cost the paragraphs. */
       try {
@@ -1354,24 +1496,7 @@
             children: [new docx.TextRun(spec.table.title)]
           }));
         }
-        var rowFor = function(cells, isHeader){
-          return new docx.TableRow({
-            children: cells.map(function(c){
-              return new docx.TableCell({
-                children: [new docx.Paragraph({
-                  children: [new docx.TextRun({ text: c, bold: !!isHeader })]
-                })]
-              });
-            })
-          });
-        };
-        var tblRows = [rowFor(spec.table.headers, true)].concat(
-          spec.table.rows.map(function(r){ return rowFor(r, false); })
-        );
-        children.push(new docx.Table({
-          width: { size: 100, type: docx.WidthType.PERCENTAGE },
-          rows: tblRows
-        }));
+        pushTable(spec.table.headers, spec.table.rows);
       } catch (e) {
         tableError = (e && e.message) ? e.message : String(e);
       }
@@ -1635,66 +1760,147 @@
 
   /* Call ONE: transcript + instruction + format -> the clean shape, no writer fields. */
 
-  /* The shape call one must return, per format. Unchanged from the first version. */
+  /* The shape call one must return, per format. xlsx returns sheets and rows;
+     docx returns paragraphs and headings. No chart on either. */
   function composeShapeOne(format){
     if (format === "pptx") {
       return "{\"title\":\"short title\",\"slides\":[{\"title\":\"\",\"bullets\":[\"line\"]}]}";
     } else if (format === "xlsx") {
-      return "{\"title\":\"short title\",\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}";
+      return "{\"title\":\"short title\",\"sheets\":[{\"name\":\"Tab name\"," +
+        "\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}]}";
     }
-    return "{\"title\":\"short title\",\"sections\":[{\"heading\":\"\",\"paragraphs\":[\"text\"]}]}";
+    return "{\"title\":\"short title\",\"sections\":[{\"heading\":\"\"," +
+      "\"paragraphs\":[\"text\"],\"bullets\":[\"line\"]}]}";
   }
 
-  /* The six call-one directions. The dropdown value is the key.
-     Each says what the deck is for. None says how a slide is drawn. */
+  /* Call-one directions, grouped by format. The dropdown shows only the group for
+     the selected format, and switching format picks that group's first entry.
+     Each line says what the file is for. None says how a page is drawn. */
   var COMPOSE_DIRECTIONS = {
-    "straight": "Make a plain slide outline. State what was said, not what it means. " +
-      "No arc, no lesson, no closer. Bullets are the points already made.",
-    "teach": "Make a teaching outline for someone new to the subject. Order from simple to " +
-      "less simple. Define a term once, in the bullet where it first appears. No pep talk " +
-      "and no story unless the chat used one to explain a point.",
-    "choose": "Make a decision outline. Put the options against the same criteria. " +
-      "Name a winner only if the transcript picked one.",
-    "make-the-case": "Make a case outline. The slide title is the claim. Bullets are only " +
-      "the proof from the transcript. Do not argue the other side unless the instruction " +
-      "asks for it. Do not add a call to action that was not said.",
-    "update": "Make a status outline for the named audience. Prefer done, blocked, and " +
-      "next only when the transcript splits that way. Those words are a guide, not three " +
-      "required headings. One dated fact a bullet. Write it as a report line, not a " +
-      "diary sentence. Do not drop a later entry to save a heading.",
-    "short": "Make a short outline. Title carries the point. Keep it brief."
+    "pptx": [
+      { id: "straight", label: "Straight",
+        text: "Make a plain slide outline. State what was said, not what it means. " +
+          "No arc, no lesson, no closer. Bullets are the points already made." },
+      { id: "teach", label: "Teach",
+        text: "Make a teaching outline for someone new to the subject. Order from simple " +
+          "to less simple. Define a term once, in the bullet where it first appears. " +
+          "No pep talk and no story unless the chat used one to explain a point." },
+      { id: "choose", label: "Choose",
+        text: "Make a decision outline. Put the options against the same criteria. " +
+          "Name a winner only if the transcript picked one." },
+      { id: "make-the-case", label: "Make the case",
+        text: "Make a case outline. The slide title is the claim. Bullets are only the " +
+          "proof from the transcript. Do not argue the other side unless the instruction " +
+          "asks for it. Do not add a call to action that was not said." },
+      { id: "update", label: "Update",
+        text: "Make a status outline for the named audience. Prefer done, blocked, and " +
+          "next only when the transcript splits that way. Those words are a guide, not " +
+          "three required headings. One dated fact a bullet. Write it as a report line, " +
+          "not a diary sentence. Do not drop a later entry to save a heading." },
+      { id: "short", label: "Short",
+        text: "Make a short outline. Title carries the point. Keep it brief." }
+    ],
+    "xlsx": [
+      { id: "sheets", label: "Sheets",
+        text: "Make one tab per table already in the transcript. The tab name is the " +
+          "subject of that table. Do not merge unrelated tables into one tab." },
+      { id: "one-list", label: "One list",
+        text: "Make one list on one sheet. Columns are the fields that repeat across the " +
+          "records. A one-off remark is not a column." }
+    ],
+    "docx": [
+      { id: "keep", label: "Keep",
+        text: "Keep the discussion in order, as sections. Cut only what the instruction " +
+          "excludes." },
+      { id: "brief", label: "Brief",
+        text: "Put the decision or the result first, then the points that support it. " +
+          "This is not a slide outline." },
+      { id: "record", label: "Record",
+        text: "Write headings, then bullets, then a table where the transcript already " +
+          "had rows." }
+    ]
   };
 
+  /* The directions offered for a format. pptx is the fallback. */
+  function composeDirectionsFor(format){
+    return COMPOSE_DIRECTIONS[format] || COMPOSE_DIRECTIONS["pptx"];
+  }
+
+  function composeDirectionText(format, id){
+    var list = composeDirectionsFor(format);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i].text;
+    }
+    return list[0].text;
+  }
+
+  /* Fill the dropdown with only the directions for this format. Switching format
+     picks the first direction of that format. */
+  function composeFillDirections(format){
+    var sel = composeEl("composeDirection");
+    if (!sel) return;
+    var list = composeDirectionsFor(format);
+    sel.innerHTML = "";
+    list.forEach(function(d){
+      var opt = document.createElement("option");
+      opt.value = d.id;
+      opt.textContent = d.label;
+      sel.appendChild(opt);
+    });
+    sel.value = list[0].id;
+  }
+
   /* Every direction carries this contract. The instruction box is appended after it.
-     The directions say what the deck is for. They do not say how a slide is drawn. */
+     The directions say what the file is for. They do not say how a page is drawn. */
   var COMPOSE_TAIL =
     "You are turning a transcript into an outline for the named audience. " +
     "Use only the transcript. Do not add facts, numbers, or a moral. " +
     "The instruction wins on audience, exclusions, and what to draw. " +
     "A title states the point. Bullets are the proof. " +
-    "A chart or a table is allowed where the instruction or the figures call for one, " +
-    "on its own slide, and the proof stays in bullets. " +
     "Set bold, italic, underline, or strike when the instruction asks. " +
     "Return JSON only, no markdown. No slide cap.";
 
-  /* The marks and the shape of a chart or table the reader already accepts. */
-  var COMPOSE_MARKS =
-    "A bullet or paragraph may be a plain string, or {\"text\":\"...\",\"bold\":true} " +
-    "with any of bold, italic, underline, superscript, subscript set to true, and " +
-    "\"strike\":\"sngStrike\" or \"strike\":\"dblStrike\". " +
-    "Never write the mark as words in the text. " +
-    "Add a \"table\":{\"title\":\"short title\",\"headers\":[\"a\"],\"rows\":[[\"1\"]]} " +
-    "where the figures call for one. " +
-    "Add a \"chart\":{\"type\":\"pie|bar|line\",\"title\":\"short title\"," +
-    "\"labels\":[\"a\"],\"values\":[1]} where the figures call for one. " +
-    "Never invent a number or a row. Never return an image.";
+  /* The marks the reader already accepts, plus the drawing rule for this format. */
+  function composeMarksFor(format){
+    var base =
+      "A bullet or paragraph may be a plain string, or {\"text\":\"...\",\"bold\":true} " +
+      "with any of bold, italic, underline, superscript, subscript set to true, and " +
+      "\"strike\":\"sngStrike\" or \"strike\":\"dblStrike\". " +
+      "Never write the mark as words in the text. ";
+    if (format === "pptx") {
+      return base +
+        "A chart or a table is allowed where the instruction or the figures call for " +
+        "one, on its own slide, and the proof stays in bullets. " +
+        "Add a \"table\":{\"title\":\"short title\",\"headers\":[\"a\"],\"rows\":[[\"1\"]]} " +
+        "where the figures call for one. " +
+        "Add a \"chart\":{\"type\":\"pie|bar|line\",\"title\":\"short title\"," +
+        "\"labels\":[\"a\"],\"values\":[1]} where the figures call for one. " +
+        "Never invent a number or a row. Never return an image.";
+    }
+    if (format === "xlsx") {
+      return base +
+        "Return rows of plain cells. Every table you write carries a \"headers\" array " +
+        "naming its columns, written from the table in the transcript. Never leave " +
+        "headers empty and never take them from a data row; if the transcript names no " +
+        "columns, use Factor and Detail, or the real column names it used. The first " +
+        "data row is a fact, not a header. Do not add formulas unless the instruction " +
+        "asks for one. Never return a markdown pipe table. Never invent a number or a " +
+        "row. No chart.";
+    }
+    return base +
+      "Add a \"table\":{\"title\":\"short title\",\"headers\":[\"a\"],\"rows\":[[\"1\"]]} " +
+      "only where the transcript already had rows, and always name its columns in " +
+      "\"headers\". Never leave headers empty and never take them from a data row. " +
+      "Never return a markdown pipe table inside a paragraph. Never invent a number " +
+      "or a row. Never return an image. No chart.";
+  }
 
   function composeSystemOne(direction, format){
-    var head = COMPOSE_DIRECTIONS[direction] || COMPOSE_DIRECTIONS["straight"];
+    var head = composeDirectionText(format, direction);
     return head + " " + COMPOSE_TAIL + " " +
       "Required shape: " + composeShapeOne(format) + ". " +
       "This is a " + format + " file. " +
-      COMPOSE_MARKS + " " +
+      composeMarksFor(format) + " " +
       composeImageOne(format) + " " +
       "Do not return writer fields, OOXML, or base64. Body text may be any Unicode.";
   }
@@ -1954,7 +2160,9 @@
     var model = elModel.value.trim();
     var key = elKey.value;
     var format = composeEl("composeFmt").value;
-    var direction = composeEl("composeDirection") ? composeEl("composeDirection").value : "straight";
+    /* Fall back to this format's first direction, never to another format's. */
+    var dirEl = composeEl("composeDirection");
+    var direction = (dirEl && dirEl.value) ? dirEl.value : composeDirectionsFor(format)[0].id;
     var instruction = composeEl("composeInstruction").value;
 
     if (!endpoint) { composeSetStatus("Error: endpoint URL is required"); btnG.disabled = false; return; }
@@ -2229,6 +2437,15 @@
     composeState.job = composeShapedJob(job);
     if (fmtEl) fmtEl.value = composeState.job.format;
     composeSetCount(composeState.job);
+
+    /* The dropdown lists only this format's directions. Changing the format
+       repopulates it and picks that format's first direction. */
+    composeFillDirections(composeState.job.format);
+    if (fmtEl) {
+      fmtEl.addEventListener("change", function(){
+        composeFillDirections(fmtEl.value);
+      });
+    }
 
     /* Attach: bytes go to sessionStorage as data URLs with img1, img2, ... ids.
        The count is shown; no caption is shown until the file has been written. */
