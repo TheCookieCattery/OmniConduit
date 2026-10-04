@@ -475,6 +475,8 @@
     var out;
     if (raw != null && typeof raw === "object" && !Array.isArray(raw)) {
       out = { text: asText(raw.text), heading: raw.heading === true };
+      /* A section bullet arrives as a paragraph; keep the flag so docx can list it. */
+      if (raw.bullet === true) out.bullet = true;
       applyRunOptions(out, raw);
     } else {
       out = { text: asText(raw), heading: false };
@@ -853,6 +855,35 @@
       }).filter(function(p){ return p !== null; });
     }
 
+    /* A docx reply may come as sections: a heading, its paragraphs, and its
+       bullets. A table on a section is a source table, not a paragraph. */
+    var sectionTables = [];
+    if (Array.isArray(obj.sections)) {
+      obj.sections.forEach(function(sec){
+        sec = (sec && typeof sec === "object") ? sec : {};
+        var heading = asText(sec.heading).trim();
+        if (heading !== "") {
+          paragraphs.push({ text: heading, heading: true });
+        }
+        var body = Array.isArray(sec.paragraphs) ? sec.paragraphs : [];
+        body.forEach(function(p){
+          var parsedPara = parseParagraph(p);
+          if (parsedPara.text.trim() === "") { skippedParagraphs++; return; }
+          paragraphs.push(parsedPara);
+        });
+        var bl = Array.isArray(sec.bullets) ? sec.bullets : [];
+        bl.forEach(function(b){
+          var parsedBullet = parseBullet(b);
+          if (parsedBullet.text.trim() === "") { skippedBullets++; return; }
+          paragraphs.push({ text: parsedBullet.text, heading: false, bullet: true });
+        });
+        /* A table sitting on the section goes in the table slot. */
+        var secTable = parseTable(sec.table);
+        if (secTable.table) sectionTables.push(secTable.table);
+        if (secTable.error) slideNotices.push("Table ignored: " + secTable.error);
+      });
+    }
+
     /* Sheets are parsed before the content guard: sheets satisfy an xlsx reply. */
     var parsedSheets = parseSheets(obj.sheets);
     var sheets = parsedSheets.sheets;
@@ -861,7 +892,9 @@
     if (format === "xlsx" && rows.length === 0 && sheets.length === 0) {
       throw new Error("Reply has no rows for xlsx");
     }
-    if (format === "docx" && paragraphs.length === 0) throw new Error("Reply has no paragraphs for docx");
+    if (format === "docx" && paragraphs.length === 0 && sectionTables.length === 0) {
+      throw new Error("Reply has no paragraphs for docx");
+    }
 
     /* Chart is pptx-only. Anywhere else it is dropped, and we say so. */
     var parsed = parseChart(obj.chart);
@@ -881,6 +914,10 @@
       notice = (notice ? notice + " " : "") + "Table ignored: " + parsedTable.error;
       table = null;
     }
+    /* A table that came on a section fills the table slot when none was top-level. */
+    if (!table && sectionTables.length) table = sectionTables[0];
+    /* Any further section tables are appended after the first. */
+    var extraTables = sectionTables.length > (table ? 1 : 0) ? sectionTables.slice(1) : [];
 
     /* Image is pptx-only. Anywhere else it is dropped, and we say so. */
     var parsedImage = parseImage(obj.image);
@@ -928,7 +965,8 @@
     return {
       format: format, title: title, slides: slides, rows: rows,
       paragraphs: paragraphs, chart: chart, table: table, image: image,
-      shapes: shapes, sheets: sheets, notice: notice
+      shapes: shapes, sheets: sheets, notice: notice,
+      extraTables: extraTables
     };
   }
 
@@ -1298,6 +1336,26 @@
     });
   }
 
+  /* Column widths from the longest cell in each column, header included. Capped so
+     one long cell cannot take the whole sheet. Never the default width. */
+  var XLSX_MIN_W = 8;
+  var XLSX_MAX_W = 48;
+
+  function fitColumns(rows){
+    var widths = [];
+    rows.forEach(function(r){
+      if (!Array.isArray(r)) return;
+      for (var c = 0; c < r.length; c++) {
+        var len = asText(r[c]).length;
+        if (widths[c] === undefined || len > widths[c]) widths[c] = len;
+      }
+    });
+    return widths.map(function(w){
+      var n = Math.max(XLSX_MIN_W, w + 2);
+      return { wch: Math.min(n, XLSX_MAX_W) };
+    });
+  }
+
   function renderXlsx(spec){
     var wb = XLSX.utils.book_new();
     var shape = { chartError: "", tableError: "", imageError: "", shapesError: "", sheetsError: "" };
@@ -1349,10 +1407,13 @@
             }
           }
 
+          /* Columns fit their longest cell. A width the model asked for wins. */
           if (sheet.widths.length) {
             ws["!cols"] = sheet.widths.map(function(w){
               return (w == null) ? {} : { wch: w };
             });
+          } else {
+            ws["!cols"] = fitColumns(aoa);
           }
 
           XLSX.utils.book_append_sheet(wb, ws, sheet.name);
@@ -1375,6 +1436,8 @@
       }
       /* xlsx ignores heading and bold: text only, no font styling. */
       var ws1 = XLSX.utils.aoa_to_sheet(aoa);
+      /* Columns fit their longest cell, header included. */
+      ws1["!cols"] = fitColumns(aoa);
       XLSX.utils.book_append_sheet(wb, ws1, "Hello");
     }
 
@@ -1413,6 +1476,191 @@
     return { headers: rows[0], rows: body };
   }
 
+  /* ---- Docx markdown ---------------------------------------------------------
+     Call one for docx returns markdown: a heading is a heading, a paragraph is a
+     paragraph, and a table is a pipe block. This turns that text into the spec the
+     Word writer already consumes, so no pipe ever reaches the document. */
+  function isPipeLine(line){
+    var t = asText(line).trim();
+    return t.indexOf("|") !== -1;
+  }
+
+  function isTableSeparator(line){
+    var t = asText(line).trim();
+    if (t.indexOf("|") === -1 && !/^-{2,}/.test(t)) return false;
+    var cells = t.replace(/^\|/, "").replace(/\|$/, "").split("|")
+      .map(function(c){ return c.trim(); });
+    if (cells.length === 0) return false;
+    return cells.every(function(c){ return /^:?-{2,}:?$/.test(c); });
+  }
+
+  /* One pipe block -> {headers, rows}. The first line is the header, a separator
+     line of dashes is skipped, the rest are rows. */
+  function pipeBlockToTable(lines){
+    var rows = [];
+    lines.forEach(function(line){
+      var t = asText(line).trim();
+      if (t.charAt(0) === "|") t = t.slice(1);
+      if (t.charAt(t.length - 1) === "|") t = t.slice(0, -1);
+      rows.push(t.split("|").map(function(c){ return c.trim(); }));
+    });
+    if (rows.length === 0) return null;
+    var width = rows[0].length;
+    var body = rows.slice(1).map(function(r){
+      var out = r.slice(0, width);
+      while (out.length < width) out.push("");
+      return out;
+    });
+    return { title: "", headers: rows[0], rows: body };
+  }
+
+  /* A run wrapped in ** or * is bold. Strip the stars and remember the flag, so
+     the stars never reach the document. Same rule for a table cell. */
+  function stripMarkdownEmphasis(text){
+    var t = asText(text);
+    var bold = false;
+    /* **bold** first, then *bold*, then __bold__ and _bold_. */
+    t = t.replace(/\*\*([^*]+)\*\*/g, function(_, inner){ bold = true; return inner; });
+    t = t.replace(/__([^_]+)__/g, function(_, inner){ bold = true; return inner; });
+    t = t.replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, function(_, pre, inner){
+      bold = true; return pre + inner;
+    });
+    t = t.replace(/(^|[^_\w])_([^_\s][^_]*?)_(?!\w)/g, function(_, pre, inner){
+      bold = true; return pre + inner;
+    });
+    return { text: t.trim(), bold: bold };
+  }
+
+  /* Markdown text -> a docx spec. Headings, paragraphs, bullets, and tables. */
+  function markdownToDocxSpec(text, title){
+    var lines = asText(text).replace(/\r\n?/g, "\n").split("\n");
+    var spec = {
+      format: "docx", title: asText(title).trim(),
+      paragraphs: [], blocks: [], table: null, extraTables: [],
+      chart: null, image: null, shapes: [], sheets: [], rows: [], notice: ""
+    };
+    /* A block is one of: a heading, a paragraph, a bullet, or a table. They are
+       pushed in source order so the writer can lay each section out in place. */
+    function pushBlock(kind, payload){
+      spec.blocks.push({ kind: kind, item: payload });
+      if (kind === "heading" || kind === "paragraph" || kind === "bullet") {
+        spec.paragraphs.push(payload);
+      }
+    }
+    var i = 0;
+    while (i < lines.length) {
+      var line = lines[i];
+      var trimmed = line.trim();
+      if (trimmed === "") { i++; continue; }
+
+      /* A pipe block: consecutive pipe lines, with a separator line inside. */
+      if (isPipeLine(trimmed)) {
+        var block = [];
+        var sawSep = false;
+        while (i < lines.length && isPipeLine(lines[i])) {
+          if (isTableSeparator(lines[i])) sawSep = true;
+          else block.push(lines[i]);
+          i++;
+        }
+        /* A real table needs a header and at least one body row, else it is prose. */
+        var tbl = (sawSep || block.length >= 2) ? pipeBlockToTable(block) : null;
+        if (tbl && tbl.rows.length > 0) {
+          if (!spec.table) spec.table = tbl;
+          else spec.extraTables.push(tbl);
+          pushBlock("table", tbl);
+        } else if (block.length) {
+          var prose = stripMarkdownEmphasis(block.join(" "));
+          pushBlock("paragraph", { text: prose.text, heading: false, bold: prose.bold });
+        }
+        continue;
+      }
+
+      /* A heading: # .. ###### */
+      var hm = /^(#{1,6})\s+(.*)$/.exec(trimmed);
+      if (hm) {
+        var ht = stripMarkdownEmphasis(hm[2]);
+        pushBlock("heading", { text: ht.text, heading: true, bold: ht.bold });
+        i++;
+        continue;
+      }
+      /* A bullet or numbered item. A dash list item only, never prose that
+         happens to contain a dash. */
+      var bm = /^([-*+]|\d+[.)])\s+(.*)$/.exec(trimmed);
+      if (bm) {
+        var bt = stripMarkdownEmphasis(bm[2]);
+        pushBlock("bullet", { text: bt.text, heading: false, bullet: true, bold: bt.bold });
+        i++;
+        continue;
+      }
+      /* A setext heading: a line underlined with === or ---. */
+      if (i + 1 < lines.length && /^(={3,}|-{3,})\s*$/.test(lines[i + 1].trim()) &&
+          !isPipeLine(trimmed)) {
+        var st = stripMarkdownEmphasis(trimmed);
+        pushBlock("heading", { text: st.text, heading: true, bold: st.bold });
+        i += 2;
+        continue;
+      }
+      /* Horizontal rule: not content. */
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) { i++; continue; }
+      var pt = stripMarkdownEmphasis(trimmed);
+      pushBlock("paragraph", { text: pt.text, heading: false, bold: pt.bold });
+      i++;
+    }
+    return spec;
+  }
+
+  /* Call one's sections -> a docx spec with ordered blocks. A paragraph is a
+     paragraph, a bullet is a bullet, and a section's table stays on that section.
+     A leading "- " is stripped before writing; the text is never bulleted twice. */
+  function sectionsToDocxSpec(shaped, title){
+    var spec = {
+      format: "docx", title: asText(title).trim() || asText(shaped && shaped.title).trim(),
+      paragraphs: [], blocks: [], table: null, extraTables: [],
+      chart: null, image: null, shapes: [], sheets: [], rows: [], notice: ""
+    };
+    function push(kind, payload){
+      spec.blocks.push({ kind: kind, item: payload });
+      if (kind !== "table") spec.paragraphs.push(payload);
+    }
+    /* A leading list marker is stripped: the text is written as a bullet, not as
+       literal "- " prose. */
+    function asProse(v){
+      var p = parseParagraph(v);
+      p.text = p.text.replace(/^\s*[-*+]\s+/, "");
+      return p;
+    }
+    function asBullet(v){
+      var b = parseBullet(v);
+      b.text = b.text.replace(/^\s*[-*+]\s+/, "");
+      return b;
+    }
+    var sections = (shaped && Array.isArray(shaped.sections)) ? shaped.sections : [];
+    sections.forEach(function(sec){
+      sec = (sec && typeof sec === "object") ? sec : {};
+      var heading = asText(sec.heading).trim();
+      if (heading !== "") push("heading", { text: heading, heading: true });
+      (Array.isArray(sec.paragraphs) ? sec.paragraphs : []).forEach(function(p){
+        var parsed = asProse(p);
+        if (parsed.text.trim() === "") return;
+        push("paragraph", parsed);
+      });
+      (Array.isArray(sec.bullets) ? sec.bullets : []).forEach(function(b){
+        var parsed = asBullet(b);
+        if (parsed.text.trim() === "") return;
+        parsed.bullet = true;
+        push("bullet", parsed);
+      });
+      var st = parseTable(sec.table);
+      if (st.table) {
+        if (!spec.table) spec.table = st.table;
+        else spec.extraTables.push(st.table);
+        push("table", st.table);
+      }
+      if (st.error) spec.notice = (spec.notice ? spec.notice + " " : "") + "Table ignored: " + st.error;
+    });
+    return spec;
+  }
+
   function renderDocx(spec){
     var children = [];
     if (spec.title) {
@@ -1420,13 +1668,15 @@
     }
 
     /* One row builder for every Word table, whether it came from a table object
-       or from a pipe block the model left in a paragraph. */
+       or from a pipe block the model left in a paragraph. A cell wrapped in ** is
+       bold, and the stars are never written. */
     var rowFor = function(cells, isHeader){
       return new docx.TableRow({
         children: cells.map(function(c){
+          var cell = stripMarkdownEmphasis(c);
           return new docx.TableCell({
             children: [new docx.Paragraph({
-              children: [new docx.TextRun({ text: c, bold: !!isHeader })]
+              children: [new docx.TextRun({ text: cell.text, bold: !!isHeader || cell.bold })]
             })]
           });
         })
@@ -1450,28 +1700,35 @@
     };
 
     var tableError = "";
-    /* Paragraph objects carry heading plus text runs; strings stay plain.
-       A paragraph that is a pipe table becomes a real Word table instead. */
-    spec.paragraphs.forEach(function(p){
-      var piped = splitPipeTable(p.text);
-      if (piped) {
+    /* Walk the source in order: a heading, then its paragraphs, then its bullets,
+       then its table, before the next section. Nothing is collected and appended
+       at the end. A bullet is a bullet; prose never gets a bullet. */
+    var blocks = spec.blocks || [];
+    /* One empty paragraph after a heading, a paragraph, a table, or a whole list,
+       whatever comes next. A spacer is withheld only between two bullets, so the
+       items of one list stay tight. */
+    function spacerAfter(b, next){
+      if (b.kind !== "bullet") return true;
+      /* A bullet gets a spacer only when it ends its list. */
+      return !(next && next.kind === "bullet");
+    }
+    blocks.forEach(function(b, bi){
+      if (b.kind === "table") {
         try {
-          if (p.heading) {
-            /* The heading still reads as a heading above the table. */
-            var headText = piped.headers.join(" ");
-            if (headText.trim() !== "") {
-              children.push(new docx.Paragraph({
-                heading: docx.HeadingLevel.HEADING_1,
-                children: [new docx.TextRun(headText)]
-              }));
-            }
+          if (b.item.title) {
+            children.push(new docx.Paragraph({
+              heading: docx.HeadingLevel.HEADING_1,
+              children: [new docx.TextRun(b.item.title)]
+            }));
           }
-          pushTable(piped.headers, piped.rows);
+          pushTable(b.item.headers, b.item.rows);
         } catch (e) {
           tableError = (e && e.message) ? e.message : String(e);
         }
+        if (spacerAfter(b, blocks[bi + 1])) children.push(new docx.Paragraph(""));
         return;
       }
+      var p = b.item;
       var run = { text: p.text };
       if (p.bold === true) run.bold = true;
       if (p.italic === true) run.italics = true;
@@ -1483,23 +1740,66 @@
       if (p.fontFace) run.font = p.fontFace;
       if (typeof p.fontSize === "number") run.size = p.fontSize * 2;
       var para = { children: [new docx.TextRun(run)] };
-      if (p.heading) para.heading = docx.HeadingLevel.HEADING_1;
+      if (b.kind === "heading") para.heading = docx.HeadingLevel.HEADING_1;
+      if (b.kind === "bullet") para.bullet = { level: 0 };
       children.push(new docx.Paragraph(para));
+      if (spacerAfter(b, blocks[bi + 1])) children.push(new docx.Paragraph(""));
     });
 
-    if (spec.table) {
-      /* A table failure must not cost the paragraphs. */
-      try {
-        if (spec.table.title) {
-          children.push(new docx.Paragraph({
-            heading: docx.HeadingLevel.HEADING_1,
-            children: [new docx.TextRun(spec.table.title)]
-          }));
+    /* A JSON reply has no blocks: lay its paragraphs out, then its tables. */
+    if (!spec.blocks || !spec.blocks.length) {
+      spec.paragraphs.forEach(function(p){
+        var piped = splitPipeTable(p.text);
+        if (piped) {
+          try {
+            pushTable(piped.headers, piped.rows);
+          } catch (e) {
+            tableError = (e && e.message) ? e.message : String(e);
+          }
+          return;
         }
-        pushTable(spec.table.headers, spec.table.rows);
-      } catch (e) {
-        tableError = (e && e.message) ? e.message : String(e);
+        var run = { text: p.text };
+        if (p.bold === true) run.bold = true;
+        if (p.italic === true) run.italics = true;
+        if (p.underline === true) run.underline = { type: "single" };
+        if (p.strike) run.strike = true;
+        if (p.superscript === true) run.superScript = true;
+        else if (p.subscript === true) run.subScript = true;
+        if (p.color) run.color = p.color;
+        if (p.fontFace) run.font = p.fontFace;
+        if (typeof p.fontSize === "number") run.size = p.fontSize * 2;
+        var para = { children: [new docx.TextRun(run)] };
+        if (p.heading) para.heading = docx.HeadingLevel.HEADING_1;
+        if (p.bullet) para.bullet = { level: 0 };
+        children.push(new docx.Paragraph(para));
+      });
+
+      if (spec.table) {
+        try {
+          if (spec.table.title) {
+            children.push(new docx.Paragraph({
+              heading: docx.HeadingLevel.HEADING_1,
+              children: [new docx.TextRun(spec.table.title)]
+            }));
+          }
+          pushTable(spec.table.headers, spec.table.rows);
+        } catch (e) {
+          tableError = (e && e.message) ? e.message : String(e);
+        }
       }
+      (spec.extraTables || []).forEach(function(t){
+        try {
+          if (t.title) {
+            children.push(new docx.Paragraph({
+              heading: docx.HeadingLevel.HEADING_1,
+              children: [new docx.TextRun(t.title)]
+            }));
+          }
+          pushTable(t.headers, t.rows);
+        } catch (e) {
+          tableError = (e && e.message) ? e.message : String(e);
+        }
+      });
     }
 
     var doc = new docx.Document({ sections: [{ children: children }] });
@@ -1761,7 +2061,8 @@
   /* Call ONE: transcript + instruction + format -> the clean shape, no writer fields. */
 
   /* The shape call one must return, per format. xlsx returns sheets and rows;
-     docx returns paragraphs and headings. No chart on either. */
+     docx returns sections, each with a heading, paragraphs, bullets, and an
+     optional table. No chart on either. */
   function composeShapeOne(format){
     if (format === "pptx") {
       return "{\"title\":\"short title\",\"slides\":[{\"title\":\"\",\"bullets\":[\"line\"]}]}";
@@ -1770,7 +2071,8 @@
         "\"headers\":[\"a\",\"b\"],\"rows\":[[\"1\",\"2\"]]}]}";
     }
     return "{\"title\":\"short title\",\"sections\":[{\"heading\":\"\"," +
-      "\"paragraphs\":[\"text\"],\"bullets\":[\"line\"]}]}";
+      "\"paragraphs\":[\"text\"],\"bullets\":[\"line\"]," +
+      "\"table\":{\"title\":\"\",\"headers\":[\"a\"],\"rows\":[[\"1\"]]}}]}";
   }
 
   /* Call-one directions, grouped by format. The dropdown shows only the group for
@@ -1858,7 +2160,7 @@
     "The instruction wins on audience, exclusions, and what to draw. " +
     "A title states the point. Bullets are the proof. " +
     "Set bold, italic, underline, or strike when the instruction asks. " +
-    "Return JSON only, no markdown. No slide cap.";
+    "No slide cap.";
 
   /* The marks the reader already accepts, plus the drawing rule for this format. */
   function composeMarksFor(format){
@@ -1888,17 +2190,23 @@
         "row. No chart.";
     }
     return base +
-      "Add a \"table\":{\"title\":\"short title\",\"headers\":[\"a\"],\"rows\":[[\"1\"]]} " +
-      "only where the transcript already had rows, and always name its columns in " +
-      "\"headers\". Never leave headers empty and never take them from a data row. " +
-      "Never return a markdown pipe table inside a paragraph. Never invent a number " +
-      "or a row. Never return an image. No chart.";
+      "Return one object per section. A section's \"paragraphs\" are prose lines and " +
+      "its \"bullets\" are list items; a paragraph never carries a leading \"- \", and " +
+      "a bullet is never written as a paragraph. Keep a source table on the section it " +
+      "belongs to, in that section's \"table\":{\"title\":\"\"," +
+      "\"headers\":[\"a\"],\"rows\":[[\"1\"]]}, with the headers you name. Never leave " +
+      "headers empty and never take them from a data row. Never invent a number or a " +
+      "row. Never return an image. No chart.";
   }
 
   function composeSystemOne(direction, format){
     var head = composeDirectionText(format, direction);
-    return head + " " + COMPOSE_TAIL + " " +
-      "Required shape: " + composeShapeOne(format) + ". " +
+    var shape = composeShapeOne(format);
+    /* docx asks for markdown; pptx and xlsx ask for a JSON shape. */
+    var shapeLine = shape
+      ? "Required shape: " + shape + ". Return JSON only, no markdown. "
+      : "";
+    return head + " " + COMPOSE_TAIL + " " + shapeLine +
       "This is a " + format + " file. " +
       composeMarksFor(format) + " " +
       composeImageOne(format) + " " +
@@ -1933,7 +2241,10 @@
     var body = "CONVERSATION:\n" + transcript + "\n\n";
     /* An empty box adds nothing: the direction prompt is the whole instruction. */
     if (ask !== "") body += "INSTRUCTION:\n" + ask + "\n\n";
-    body += "Format: " + format + "\nReturn only the JSON object.";
+    /* docx answers in markdown; the other two answer with a JSON object. */
+    body += "Format: " + format + (format === "docx"
+      ? "\nReturn only the markdown document."
+      : "\nReturn only the JSON object.");
     return body + composeImageBrief(captions || []);
   }
 
@@ -2172,6 +2483,8 @@
 
     var transcript = composeTranscriptText(job.messages);
     var shaped = null;
+    /* docx takes the markdown from call one straight to the writer. */
+    var docxFromOne = null;
     /* Read once and remove: a reload cannot re-run the attached bytes. */
     var images = composeImagesTake();
     var captions = [];
@@ -2200,6 +2513,21 @@
       })
       .then(function(content){
         rec.oneRaw = asText(content);
+        /* docx renders call one's sections, never call two's flat paragraphs. */
+        if (format === "docx") {
+          var oneObj = JSON.parse(stripFence(content));
+          rec.oneParsed = oneObj;
+          if (!oneObj || typeof oneObj !== "object" || Array.isArray(oneObj)) {
+            throw new Error("Call one did not return a JSON object");
+          }
+          docxFromOne = sectionsToDocxSpec(oneObj, job.title);
+          rec.oneParsed = docxFromOne;
+          if (!docxFromOne.blocks.length) {
+            throw new Error("Call one returned no document content");
+          }
+          composeSetStatus("Building docx...");
+          return "DOCX_SECTIONS";
+        }
         shaped = JSON.parse(stripFence(content));
         rec.oneParsed = shaped;
         if (!shaped || typeof shaped !== "object" || Array.isArray(shaped)) {
@@ -2210,6 +2538,20 @@
         return callModelRaw(endpoint, model, key, rec.twoSystem, rec.twoUser);
       })
       .then(function(content){
+        /* The docx path built its spec from call one's markdown. */
+        if (docxFromOne) {
+          var dspec = docxFromOne;
+          rec.twoRaw = "";
+          rec.twoParsed = dspec;
+          dspec.localImage = "";
+          composeSetStatus("Building docx...");
+          return Promise.resolve(render(dspec)).then(function(out){
+            return save(out.blob, filenameFor(dspec), MIME_FOR[dspec.format]).then(function(){
+              var line = composeDebugLine(captions, skipped, "");
+              if (line) composeSetStatus(line);
+            });
+          });
+        }
         rec.twoRaw = asText(content);
         var spec = parseSpec(content);
         rec.twoParsed = spec;
