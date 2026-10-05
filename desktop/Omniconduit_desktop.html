@@ -659,6 +659,16 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
 .modal-body{padding:16px 20px;overflow-y:auto}
 .modal-footer{padding:12px 20px 56px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px}
 .modal-footer .btn{padding:8px 16px;border-radius:8px;font-size:13px}
+/* RAG source vault rows. Name + kind on the left, remove on the right. */
+.rag-src-row{display:flex;align-items:center;gap:8px;background:var(--bg-2);border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-bottom:6px}
+.rag-src-main{flex:1;min-width:0}
+.rag-src-name{font-size:13.5px;color:var(--fg);word-break:break-word}
+.rag-src-kind{font-size:11px;color:var(--fg-2);margin-top:2px}
+.rag-src-del{flex:none;font-size:12px}
+.rag-src-add{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}
+.rag-src-add .btn{padding:7px 12px;border-radius:8px;font-size:13px;white-space:nowrap}
+.rag-src-add input[type=text]{flex:1;min-width:140px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);color:var(--fg);font-size:13px;font-family:inherit}
+.rag-src-add input[type=text]:focus{outline:none;border-color:var(--accent)}
 .btn.primary{background:var(--accent);color:#fff}
 .btn.primary:hover{background:var(--accent-2)}
 /* Disabled primary reads as inert. Same token triple as .send-btn:disabled above.
@@ -1866,6 +1876,41 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   </div>
 </div>
 
+<!-- RAG Source vault. Lists chat.sources for the active RAG chat; add a file or a URL,
+     remove a row. An added row is UNINGESTED: no page text is read, nothing is packed. -->
+<div class="modal-mask hide" id="ragVaultModal">
+  <div class="modal">
+    <div class="modal-header"><h3 data-i18n="rag.vault.title">Sources</h3><button type="button" class="icon-btn" id="closeRagVault" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
+    <div class="modal-body">
+      <div id="ragVaultList"></div>
+      <div class="rag-src-add">
+        <button type="button" class="btn ghost" id="ragSourceAddFileBtn" data-i18n="rag.vault.add.file">Add file</button>
+        <input type="text" id="ragSourceUrlInput" data-i18n-placeholder="rag.vault.url.placeholder" placeholder="Paste a link" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
+        <button type="button" class="btn ghost" id="ragSourceAddUrlBtn" data-i18n="rag.vault.add.url">Add URL</button>
+      </div>
+      <p class="hint" data-i18n="rag.vault.add.note">A new source is not read yet.</p>
+      <input type="file" id="ragSourceFileInput" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn ghost" id="ragVaultCloseBtn" data-i18n="modal.cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Empty-vault gate: shown when a RAG send is attempted with no sources. -->
+<div class="modal-mask hide" id="ragEmptyVaultModal">
+  <div class="modal">
+    <div class="modal-header"><h3 data-i18n="rag.empty.title">No sources yet</h3><button type="button" class="icon-btn" id="closeRagEmptyVault" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
+    <div class="modal-body">
+      <p class="hint" data-i18n="rag.empty.body">Long-press Source to add a source.</p>
+      <p class="hint" data-i18n="rag.empty.notsent">Send did not go out.</p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn ghost" id="ragEmptyVaultCloseBtn" data-i18n="modal.cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <!-- Import Confirm Modal -->
 <div class="modal-mask hide" id="importConfirmModal">
   <div class="modal">
@@ -2937,6 +2982,22 @@ const I18N = {
     "mode.rag":"RAG",
     "mode.plan":"Plan",
     "mode.code":"Code",
+    "rag.source.title":"Source",
+    "rag.source.tap.stub":"Source vault comes later — long-press to open.",
+    "rag.vault.title":"Sources",
+    "rag.vault.empty":"No sources yet.",
+    "rag.vault.kind.file":"file",
+    "rag.vault.kind.url":"url",
+    "rag.vault.remove":"Remove this source",
+    "rag.vault.add.file":"Add file",
+    "rag.vault.add.url":"Add URL",
+    "rag.vault.url.placeholder":"Paste a link",
+    "rag.vault.add.note":"A new source is not read yet.",
+    "rag.vault.file.nosave":"File added, bytes not saved to disk.",
+    "rag.vault.add.later":"Adding sources is not built yet.",
+    "rag.empty.title":"No sources yet",
+    "rag.empty.body":"Long-press Source to add a source.",
+    "rag.empty.notsent":"Send did not go out.",
     "mode.chat":"Plan",
     "mode.run":"Run",
     "run.back":"← Code",
@@ -3580,6 +3641,22 @@ const I18N = {
     "mode.rag":"RAG",
     "mode.plan":"规划",
     "mode.code":"代码",
+    "rag.source.title":"来源",
+    "rag.source.tap.stub":"来源库稍后推出 —— 长按打开。",
+    "rag.vault.title":"来源",
+    "rag.vault.empty":"还没有来源。",
+    "rag.vault.kind.file":"文件",
+    "rag.vault.kind.url":"链接",
+    "rag.vault.remove":"移除此来源",
+    "rag.vault.add.file":"添加文件",
+    "rag.vault.add.url":"添加链接",
+    "rag.vault.url.placeholder":"粘贴链接",
+    "rag.vault.add.note":"新来源尚未读取。",
+    "rag.vault.file.nosave":"已添加文件，但字节未保存到磁盘。",
+    "rag.vault.add.later":"添加来源尚未实现。",
+    "rag.empty.title":"还没有来源",
+    "rag.empty.body":"长按“来源”添加一个来源。",
+    "rag.empty.notsent":"消息未发送。",
     "mode.chat":"规划",
     "mode.run":"运行",
     "run.back":"← 代码",
@@ -7033,6 +7110,8 @@ function newChat(){
     messages: [], createdAt: Date.now()
   };
   if(mode === "code") ensureProject(chat);
+  // RAG chats carry a source vault. Metadata only; no page text is ever stored here.
+  if(mode === "rag") chat.sources = [];
   state.chats.unshift(chat);
   state.activeChatId = id;
   setActiveIdForMode(mode, id);
@@ -7442,6 +7521,168 @@ function flashStatus(text, ms=1600){
   hint.textContent = text;
   clearTimeout(flashStatus._t);
   flashStatus._t = setTimeout(()=>{ if(hint.textContent === text) hint.textContent = ""; }, ms);
+}
+
+/* ------------------------- RAG source vault (door only) -------------------------
+   Sources are the closed corpus a RAG turn answers from. This slice stores metadata
+   only: chat.sources[] holds { id, title, src } entries. Page text is NEVER stored
+   here and NEVER written to chat.canon — a page fact is cited from the page.
+   Ingest, packing, and verify are later slices. */
+function ragSourcesOf(chat){
+  const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+  return (c && Array.isArray(c.sources)) ? c.sources : [];
+}
+/* A RAG send needs at least one source. Missing or empty both count as empty. */
+function ragVaultIsEmpty(chat){
+  return ragSourcesOf(chat).length === 0;
+}
+function ragVaultClose(){
+  const el = document.getElementById("ragVaultModal");
+  if(el) el.classList.add("hide");
+}
+function ragVaultRender(){
+  const list = document.getElementById("ragVaultList");
+  if(!list) return;
+  list.innerHTML = "";
+  const rows = ragSourcesOf();
+  if(!rows.length){
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = t("rag.vault.empty");
+    list.appendChild(empty);
+    return;
+  }
+  rows.forEach((s, i)=>{
+    if(!s) return;
+    const row = document.createElement("div");
+    row.className = "rag-src-row";
+    const main = document.createElement("div");
+    main.className = "rag-src-main";
+    const nm = document.createElement("div");
+    nm.className = "rag-src-name";
+    nm.textContent = String(s.name || s.src || "");
+    const kd = document.createElement("div");
+    kd.className = "rag-src-kind";
+    // kind is the door the source came through, not its parse state.
+    kd.textContent = (s.kind === "url") ? t("rag.vault.kind.url") : t("rag.vault.kind.file");
+    main.appendChild(nm); main.appendChild(kd);
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "icon-btn rag-src-del";
+    rm.textContent = "✕";
+    rm.setAttribute("aria-label", t("rag.vault.remove"));
+    rm.title = t("rag.vault.remove");
+    rm.addEventListener("click", (e)=>{ e.stopPropagation(); ragSourceRemove(i); });
+    row.appendChild(main); row.appendChild(rm);
+    list.appendChild(row);
+  });
+}
+function ragVaultOpen(){
+  if(typeof closeAllOverlays === "function") closeAllOverlays("ragVaultModal");
+  ragVaultRender();
+  const el = document.getElementById("ragVaultModal");
+  if(el) el.classList.remove("hide");
+}
+/* Remove ONE row. Splices by index into the live array, then takes the SAME save path
+   add uses — saveState() AND the per-chat disk write. saveState() alone only rewrites
+   the LS blob; the per-chat file is a separate copy, and a reload can win with it, so a
+   remove that skipped it came back on the next launch. The flush is AWAITED before the
+   repaint, because the write is debounced and a close/reload inside the debounce window
+   would otherwise leave the old record on disk. File bytes stay on disk until a later
+   sweep; only the row leaves the chat record. Removing the last row re-locks send: the
+   next send hits the empty-vault gate. The canon is never touched. */
+async function ragSourceRemove(idx){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat || !Array.isArray(chat.sources)) return;
+  if(idx < 0 || idx >= chat.sources.length) return;
+  chat.sources.splice(idx, 1);
+  await ragSourcesPersist(chat);
+  ragVaultRender();
+}
+/* The one save path for a source-list change. saveState() is the LS blob; the flush is
+   the per-chat file. Both are needed: they are two copies of the same record. Flush is
+   immediate (flushChatToDisk cancels any pending debounce for this id), so nothing is
+   left in a timer that a reload could outrun. */
+async function ragSourcesPersist(chat){
+  try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn("[ragSourcesPersist] saveState", e); }
+  try{
+    if(chat && chat.id && typeof flushChatToDisk === "function") await flushChatToDisk(chat.id);
+  }catch(e){ console.warn("[ragSourcesPersist] flush", e); }
+}
+/* Bytes for a FILE source. Desktop keeps chat attachment bytes through the SAME OPFS
+   path chat files already use (media/ via opfsWriteBlob) — no new folder tree, no
+   Android bridge copy. The row stores name + kind + the pointer the host already
+   understands; page text is never extracted and never stored. */
+async function ragSourcePersistBytes(src, file){
+  try{
+    if(!file || typeof opfsWriteBlob !== "function" || typeof opfsSupported !== "function" || !opfsSupported()) return false;
+    const name = sanitizeFilename(src.name || ("Source_" + Date.now()), "bin");
+    await opfsWriteBlob(HS_FOLDER_MEDIA + "/" + name, file);
+    src.name = name;
+    src.fileRef = name;
+    src.folder = HS_FOLDER_MEDIA;
+    src.savedFolder = HS_FOLDER_MEDIA;
+    return true;
+  }catch(e){ console.warn("[ragSourcePersistBytes]", e); }
+  return false;
+}
+/* Add ONE file. Reuses the existing hidden picker (#ragSourceFileInput), not a new one. */
+async function ragSourceAddFile(file){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat || !file) return;
+  if(!Array.isArray(chat.sources)) chat.sources = [];
+  const src = {
+    id: (typeof uid === "function") ? uid() : ("s_" + Date.now()),
+    name: file.name || ("source_" + Date.now()),
+    kind: "file",
+    size: Number(file.size) || 0,
+    mime: file.type || "",
+    // A new row is UNINGESTED. Nothing else is recorded this slice.
+    ingested: false
+  };
+  const okBytes = await ragSourcePersistBytes(src, file);
+  if(!okBytes && typeof flashStatus === "function") flashStatus(t("rag.vault.file.nosave"), 2600);
+  chat.sources.push(src);
+  await ragSourcesPersist(chat);
+  ragVaultRender();
+}
+/* Add ONE url. Stored as text only: no fetch, no crawl, no link following. */
+async function ragSourceAddUrl(){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat) return;
+  const inp = document.getElementById("ragSourceUrlInput");
+  const raw = String((inp && inp.value) || "").trim();
+  if(!raw) return;
+  let u = raw;
+  if(!/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = "https://" + u;
+  if(!Array.isArray(chat.sources)) chat.sources = [];
+  chat.sources.push({
+    id: (typeof uid === "function") ? uid() : ("s_" + Date.now()),
+    name: raw,
+    kind: "url",
+    src: u,
+    ingested: false
+  });
+  if(inp) inp.value = "";
+  await ragSourcesPersist(chat);
+  ragVaultRender();
+}
+/* Empty-vault gate. Chat / Plan / Code never see this. Returns true when the send
+   must be stopped, so the caller stays a one-line guard. Opened only on RAG.
+   A single row is enough to pass — ingest status is deliberately not consulted. */
+function ragVaultBlockSend(){
+  try{
+    if(typeof currentModeKey !== "function" || currentModeKey() !== "rag") return false;
+    if(!ragVaultIsEmpty()) return false;
+  }catch(_){ return false; }
+  if(typeof closeAllOverlays === "function") closeAllOverlays("ragEmptyVaultModal");
+  const el = document.getElementById("ragEmptyVaultModal");
+  if(el) el.classList.remove("hide");
+  return true;
+}
+function ragEmptyVaultClose(){
+  const el = document.getElementById("ragEmptyVaultModal");
+  if(el) el.classList.add("hide");
 }
 
 /* ODBG debug view. #statusHint dies on navigation and sits offscreen in some modes,
@@ -10325,6 +10566,12 @@ async function extractPdf(file){
 async function sendMessage(){
   const ta = document.getElementById("input");
   const text = ta.value.trim();
+  /* RAG answers from a closed corpus, so a send with no sources is refused BEFORE the
+     empty-input return: the dialog must show even when the composer has text. Other
+     modes return false immediately and never see this. Checked here, not in
+     syncComposerUI, because that re-binds the button on every stream transition and
+     would fight the Stop button while streaming. */
+  if(typeof ragVaultBlockSend === "function" && ragVaultBlockSend()) return;
   if(!text && pendingAttachments.length===0) return;
   let chat = currentChat();
   if(!chat){ newChat(); chat = currentChat(); }
@@ -11475,6 +11722,8 @@ function setAppMode(mode){
       messages: [], createdAt: Date.now()
     };
     if(wantMode === "code") ensureProject(chat);
+    // RAG chats carry a source vault (metadata only). See newChat().
+    if(wantMode === "rag") chat.sources = [];
     state.chats.unshift(chat);
     state.activeChatId = id;
     setActiveIdForMode(wantMode, id);
@@ -14577,8 +14826,17 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   /* suppressSearch is the ONLY way to get a genuinely tool-less call on a DeepSeek
      or Kimi host: pickSearchTools() treats !webSearch as "use the vendor-native
      engine", so clearing that flag switches engines instead of removing search.
-     The two-pass cost-card job sets this for PASS 2 (extract only, no retrieval). */
-  const search = (harnessPack || chat._costNoSearch) ? null : pickSearchTools(cfg, model);
+     The two-pass cost-card job sets this for PASS 2 (extract only, no retrieval).
+
+     RAG is a closed corpus: it runs NO web search. This is the one gate that removes
+     it — pickSearchTools() is never called on a RAG send, so `search` stays null and
+     optional.tools is never set below. The Tavily/native engines and the lens are
+     untouched; a RAG turn simply does not ask for them. Because stampLiveDateOnce()
+     sits in the if(search) branch, no search pack means no HostDate stamp either. */
+  const ragMode = (typeof normalizeChatMode === "function")
+    ? normalizeChatMode(chat && chat.mode) === "rag"
+    : (chat && chat.mode) === "rag";
+  const search = (harnessPack || chat._costNoSearch || ragMode) ? null : pickSearchTools(cfg, model);
   if(search){
     // Frozen date is appended at the END of system (rules first, date last).
     // Clock does not tick after the first search send (chat.liveStamp).
@@ -16177,6 +16435,7 @@ function updateSearchToggle(){
   const el = document.getElementById("webSearchBtn");
   if(!el) return;
   const inCode = (typeof appMode !== "undefined" && appMode === "code");
+  const inRag = (typeof appMode !== "undefined" && appMode === "rag");
   if(inCode){
     const on = codeHarnessOn();
     const auto = codeHarnessMode() === "auto";
@@ -16191,6 +16450,19 @@ function updateSearchToggle(){
     el.setAttribute("data-i18n-title", auto ? "harness.auto.title" : "harness.toggle.title");
     el.setAttribute("aria-label", el.title);
     el.setAttribute("aria-pressed", on ? "true" : "false");
+  }else if(inRag){
+    /* RAG's door is Source, not a search lens. The same element is reused, so it must
+       be repainted on every entry into RAG: face, title, and — critically — the .on
+       class, which belongs to the Chat/Plan search state and must not survive here.
+       No aria-pressed: this is not a toggle in RAG. */
+    const composer = document.querySelector(".composer");
+    if(composer) composer.classList.remove("harness-on");
+    el.textContent = "📚";
+    el.classList.remove("on");
+    el.title = t("rag.source.title");
+    el.setAttribute("data-i18n-title", "rag.source.title");
+    el.setAttribute("aria-label", t("rag.source.title"));
+    el.removeAttribute("aria-pressed");
   }else{
     const composer = document.querySelector(".composer");
     if(composer) composer.classList.remove("harness-on");
@@ -19506,6 +19778,9 @@ function init(){
   for(const c of state.chats){
     if(c.mode === "chat") c.mode = "plan";
     if(c.mode !== "plan" && c.mode !== "code" && c.mode !== "general" && c.mode !== "rag") c.mode = "plan";
+    // Backfill the RAG source vault so a restored chat is never left with no array.
+    // Metadata only; never page text, never the canon.
+    if(c.mode === "rag" && !Array.isArray(c.sources)) c.sources = [];
     // Continuity: disk refuses to write a chat with no text, so a fresh Continuity
     // thread can come back with no messages. Re-seed the welcome note. Idempotent,
     // and continuityOn() accepts general or rag, so no other chat is touched.
@@ -20010,6 +20285,25 @@ async function handoffPlanToCode(){
   document.getElementById("closeExportConfirm").onclick = closeExportConfirmModal;
   document.getElementById("cancelExportConfirm").onclick = closeExportConfirmModal;
   document.getElementById("confirmExportNow").onclick = ()=>{ closeExportConfirmModal(); exportData(); };
+  /* RAG Source vault + empty-vault gate. Add file reuses the existing hidden picker;
+     add URL stores text only (no fetch). Removing the last row re-locks send. */
+  document.getElementById("closeRagVault").onclick = ragVaultClose;
+  document.getElementById("ragVaultCloseBtn").onclick = ragVaultClose;
+  document.getElementById("closeRagEmptyVault").onclick = ragEmptyVaultClose;
+  document.getElementById("ragEmptyVaultCloseBtn").onclick = ragEmptyVaultClose;
+  document.getElementById("ragSourceAddFileBtn").onclick = ()=>{
+    const fi = document.getElementById("ragSourceFileInput");
+    if(fi) fi.click();
+  };
+  document.getElementById("ragSourceFileInput").onchange = async (e)=>{
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if(f) await ragSourceAddFile(f);
+  };
+  document.getElementById("ragSourceAddUrlBtn").onclick = ()=>ragSourceAddUrl();
+  document.getElementById("ragSourceUrlInput").onkeydown = (e)=>{
+    if(e.key === "Enter"){ e.preventDefault(); ragSourceAddUrl(); }
+  };
   document.getElementById("closeImportConfirm").onclick = ()=>{ pendingImportPayload = null; closeImportConfirmModal(); };
   document.getElementById("cancelImportConfirm").onclick = ()=>{ pendingImportPayload = null; closeImportConfirmModal(); };
   document.getElementById("mergeImportBtn").onclick = ()=>{
@@ -20070,6 +20364,12 @@ async function handoffPlanToCode(){
   document.getElementById("webSearchBtn").onclick = (e)=>{
     e.preventDefault(); e.stopPropagation();
     const inCode = (typeof appMode !== "undefined" && appMode === "code");
+    /* RAG runs a closed corpus: web search never attaches on a RAG send, so this
+       lens has nothing to toggle. Swallow the tap and leave state.general.webSearch
+       alone — flipping it here would silently arm search for the Chat mode the user
+       returns to, and would light the lens for a mode that does not use it.
+       The button is deliberately not renamed and not restyled in this slice. */
+    const inRag = (typeof appMode !== "undefined" && appMode === "rag");
     const bumpAndFlash = (msg)=>{
       const liveChat = (typeof currentChat === "function") ? currentChat() : null;
       if(liveChat && typeof bumpCacheEpoch === "function"){
@@ -20078,6 +20378,12 @@ async function handoffPlanToCode(){
       }
       if(msg) flashStatus(msg, 1800);
     };
+    if(inRag){
+      /* RAG's Source door is a stub this slice: the tap must not arm search and must
+         not touch state.general.webSearch. Adding a source is the hold, below. */
+      flashStatus(t("rag.source.tap.stub"), 1800);
+      return;
+    }
     if(inCode){
       if(codeHarnessMode() === "auto"){
         // Auto is on-screen (lightbulb): a tap hands control to Manual and keeps the
@@ -20099,6 +20405,23 @@ async function handoffPlanToCode(){
       saveState(); updateSearchToggle();
     }
   };
+  /* #webSearchBtn is one element with a mode-dependent face. The hold is armed on a
+     RAG face only: in Chat/Plan/Code the guard returns false and the hold is inert,
+     so bindLongPress's capturing click-suppressor never eats a normal tap there.
+     bindLongPress fires onFire only after a real hold and suppresses the trailing
+     click, so a tap still reaches the onclick above. */
+  (function setupSourceLongPress(){
+    const btn = document.getElementById("webSearchBtn");
+    if(!btn || btn.dataset.sourceBound) return;
+    btn.dataset.sourceBound = "1";
+    bindLongPress(btn, {
+      onFire: ()=>{
+        if(typeof appMode === "undefined" || appMode !== "rag") return;
+        try{ if(navigator.vibrate) navigator.vibrate([24, 40, 48]); }catch(_){}
+        ragVaultOpen();
+      }
+    });
+  })();
   /* Single apply path for the chip/menu. There is no native control any more,
      so this is the only way a value is ever set. */
   function applyEffortChoice(v){
