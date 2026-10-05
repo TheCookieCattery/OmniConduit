@@ -59,3 +59,14 @@ Do not copy OPFS code into the APK asset. Do not copy Android bridge calls into 
 ## Prompt contract
 
 The human will also state the task in the chat. Task wins if this note and the task conflict on *what* to change. This note wins on *how* (two hosts, no unify, no rewrite).
+
+## Decision note — RAG mode shell (task 0 + task 1)
+
+RAG is a fourth MODE, not a flag: top bar is Chat / RAG / Plan / Code, `chat.mode` stays `"rag"`, and RAG chats are never stamped as `general`. It is Chat with a different door, not a studio.
+
+- Violet rides the existing mode tokens only: `html[data-app-mode="rag"]` and its dark variant set `--mode-send`, `--mode-send-hover`, `--mode-border`, `--mode-border-focus`. The composer border and send button already read those. The top bar rests on `--border`, so RAG adds no separate top-bar rule; it is tinted by the mode tokens it shares. One `#ragModeBtn` accent rule.
+- `continuityOn` now accepts `general || rag`. The canon machinery (merge, latch, welcome note, wire block) is reused untouched. Canon is discussion state only — **page text never enters `chat.canon`**. The vault field is not this slice.
+- Per-mode helpers that had a two-way split (`lastModelForMode`, `setLastModelForMode`, `lastReplyLengthForMode`, `setLastReplyLengthForMode`, `reasoningEffortForMode`, `reasoningEffortIsUnset`, `setReasoningEffortForMode`) treat `rag` like `general`, because RAG is Chat's shell. `reasoningEffortDefaultForMode` and `emptyTipPoolForMode` already fall through correctly and were not changed.
+- Two boot-path collapses would have silently repainted RAG: the mode whitelist in the chat-mode normalizer loop, and the three-way `appMode` ternary in the sidebar-restore block. Both now name `rag` explicitly. Any future exhaustive mode list must do the same — a missed branch paints RAG as Plan.
+- Thresholds are named constants in both files, same names, **declared and unread**: `RAG_PACK_FULL_TOKENS`, `RAG_PACK_PICK_TOKENS`, `RAG_PAGE_SPLIT_TOKENS`, `RAG_URL_THIN_CHARS`, `RAG_GLOSS_WORDS`, `RAG_SITUATING_WORDS`, `RAG_HIT_FLOOR`, `RAG_NEIGHBOR_PAGES`. Later ingest / ask / pack read these; do not hardcode the numbers at the use site.
+- Not built, deliberately: empty-vault dialog, Source button rename, vault field, ingest, pack, verify pane, Officedoc export. Do not stub them. Web search is still armed by the old lens; suppressing it under RAG is a later slice and must be done by not calling `pickSearchTools`, never by editing the search engines.
