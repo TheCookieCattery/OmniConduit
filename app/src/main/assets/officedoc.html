@@ -140,6 +140,7 @@
       <option value="pptx">pptx — graphs and charts</option>
       <option value="xlsx">xlsx — sheets and lists</option>
       <option value="docx">docx — prose and tables</option>
+      <option value="md">md — raw export</option>
     </select>
   </div>
   <div class="field">
@@ -147,6 +148,9 @@
     <select id="composeDirection">
       <option value="straight">Straight</option>
     </select>
+  </div>
+  <div class="field hide" id="composeMdNote">
+    <p class="hint">Writes the handed session to a .md file. No model call, no outline.</p>
   </div>
   <div class="field">
     <label for="composeInstruction">Instruction</label>
@@ -2106,7 +2110,7 @@
 
   function composeShapedJob(job){
     var fmt = asText(job.format).trim().toLowerCase();
-    if (fmt !== "pptx" && fmt !== "xlsx" && fmt !== "docx") fmt = "pptx";
+    if (fmt !== "pptx" && fmt !== "xlsx" && fmt !== "docx" && fmt !== "md") fmt = "pptx";
     /* The provider slot the sending chat's id names. Carried explicitly; when it is
        absent the "::" prefix on model is used instead, and "" keeps today's openai
        fallback. */
@@ -2131,6 +2135,85 @@
     return messages.map(function(m){
       return (m.role === "assistant" ? "Assistant: " : "User: ") + m.content;
     }).join("\n\n");
+  }
+
+  /* ---- md: raw export of the handed session, no model --------------------------------
+     Not the Office path. No system prompt, no shape, no call one, no call two, no JSON
+     spec, no instruction, no images. divider and system-note are skipped exactly as the
+     handoff did, body text is written as stored (markdown stays markdown), and the canon
+     and system prompt are never read — they are not in the payload at all. */
+  function composeMdMessages(messages, direction){
+    var assistantOnly = (direction === "assistant-only");
+    return (Array.isArray(messages) ? messages : []).filter(function(m){
+      if (!m || typeof m !== "object") return false;
+      if (m.role === "divider" || m.role === "system-note") return false;
+      if (asText(m.content).trim() === "") return false;
+      if (assistantOnly && m.role !== "assistant") return false;
+      return true;
+    });
+  }
+
+  function composeBuildMarkdown(messages, direction){
+    var assistantOnly = (direction === "assistant-only");
+    return composeMdMessages(messages, direction).map(function(m){
+      var body = asText(m.content);
+      if (assistantOnly) return body;
+      return (m.role === "assistant" ? "Assistant:" : "User:") + "\n\n" + body;
+    }).join("\n\n");
+  }
+
+  /* The handed title plus .md. filenameFor() only knows the three Office extensions,
+     so md carries its own name; the shared sanitizer still does the stripping. */
+  function composeMdFilename(job){
+    var raw = asText(job && job.title).trim()
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/^\.+/, "")
+      .trim()
+      .slice(0, 80)
+      .trim()
+      .replace(/\.+$/, "");
+    if (!raw) raw = "officedoc";
+    return raw + ".md";
+  }
+
+  /* md hides the Office-only fields and shows the short note instead. Nothing is
+     removed; the other formats restore exactly what they had. */
+  function composeMdFace(format){
+    var isMd = (format === "md");
+    var note = composeEl("composeMdNote");
+    var instr = composeEl("composeInstruction");
+    var imgs = composeEl("composeImages");
+    if (note) note.classList.toggle("hide", !isMd);
+    if (instr) {
+      var instrField = instr.parentNode;
+      if (instrField) instrField.classList.toggle("hide", isMd);
+    }
+    if (imgs) {
+      var imgField = imgs.parentNode;
+      if (imgField) imgField.classList.toggle("hide", isMd);
+    }
+    var count = composeEl("composeImageCount");
+    if (count) count.classList.toggle("hide", isMd);
+  }
+
+  /* One direction, one save. The same save() ladder the Office files use: the bridge on
+     the phone (Download root) and a browser download on desktop. No model call at all. */
+  function composeRunMd(job, direction, btnG){
+    var text = composeBuildMarkdown(job.messages, direction);
+    if (text.trim() === "") {
+      composeSetStatus("Nothing to export.");
+      if (btnG) btnG.disabled = false;
+      return;
+    }
+    composeSetStatus("Writing markdown...");
+    var blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+    Promise.resolve()
+      .then(function(){ return save(blob, composeMdFilename(job), "text/markdown"); })
+      .catch(function(err){
+        composeSetStatus("Error: " + ((err && err.message) ? err.message : String(err)));
+      })
+      .then(function(){ if (btnG) btnG.disabled = false; });
   }
 
   /* Call ONE: transcript + instruction + format -> the clean shape, no writer fields. */
@@ -2195,6 +2278,14 @@
       { id: "record", label: "Record — headings, bullets, table",
         text: "Write headings, then bullets, then a table where the transcript already " +
           "had rows." }
+    ],
+    /* md is not a model path: these two directions only pick which turns are written.
+       No system prompt, no shape, no call one or call two ever runs for md. */
+    "md": [
+      { id: "all", label: "All — user and assistant",
+        text: "Write every turn in order, each with a role label." },
+      { id: "assistant-only", label: "Assistant only",
+        text: "Write the assistant turns only, with no role labels." }
     ]
   };
 
@@ -2550,6 +2641,16 @@
     var dirEl = composeEl("composeDirection");
     var direction = (dirEl && dirEl.value) ? dirEl.value : composeDirectionsFor(format)[0].id;
     var instruction = composeEl("composeInstruction").value;
+
+    /* md leaves the Office path entirely: no endpoint, no key, no model, no instruction,
+       no images, no JSON spec, no call one or call two, no debug record. It serializes
+       the handed messages and saves. This branch is before the credential checks because
+       a raw export needs no provider. */
+    if (format === "md") {
+      if (!job.messages.length) { composeSetStatus("Error: the handed chat had no messages"); btnG.disabled = false; return; }
+      composeRunMd(job, direction, btnG);
+      return;
+    }
 
     if (!endpoint) { composeSetStatus("Error: endpoint URL is required"); btnG.disabled = false; return; }
     if (!model) { composeSetStatus("Error: model is required"); btnG.disabled = false; return; }
@@ -2948,9 +3049,11 @@
     /* The dropdown lists only this format's directions. Changing the format
        repopulates it and picks that format's first direction. */
     composeFillDirections(composeState.job.format);
+    composeMdFace(composeState.job.format);
     if (fmtEl) {
       fmtEl.addEventListener("change", function(){
         composeFillDirections(fmtEl.value);
+        composeMdFace(fmtEl.value);
       });
     }
 
