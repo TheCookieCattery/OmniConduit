@@ -106,3 +106,47 @@ RAG is a fourth MODE, not a flag: top bar is Chat / RAG / Plan / Code, `chat.mod
 **The flush is awaited on purpose.** `chatPersistDebounced` writes on a 1500 ms `CHAT_PERSIST_DEBOUNCE_MS` timer, so a close or reload inside that window would leave the old record on disk. `flushChatToDisk` cancels any pending timer for that id and writes immediately, and `ragSourceRemove` awaits it before repainting. `ragSourceAddUrl` became `async` for the same reason; its two call sites already discard the returned promise, and the function swallows its own errors, so nothing else changed.
 
 **Scope.** File bytes stay on disk until a later sweep — only the row leaves the chat record. The canon is never touched. Removing the last row saves an empty array, so the next send hits the empty-vault gate again. The fix is identical in both files (8 lines, byte-for-byte); it adds no bridge call and no OPFS tree — mobile still has zero OPFS references, and the desktop byte-saver is still OPFS-only.
+
+## Decision note — RAG ingest (once per source)
+
+**Counting is units, not tokens.** `RAG_PAGE_SPLIT_UNITS = 1500` and `RAG_PAGE_OVERLAP_CHARS = 400` are the two numbers ingest reads. One unit is one CJK character or one word of anything else, both spent from the same budget in the same pass over the same paragraph, so a mixed paragraph spends both. **`RAG_PAGE_SPLIT_TOKENS` stays declared and unread** — ingest never estimates tokens. `RAG_PACK_*`, `RAG_HIT_FLOOR`, and `RAG_NEIGHBOR_PAGES` stay unused.
+
+**Split order.** Form feed first (a real page break is trusted as-is). Else a heading starts a page. Else paragraphs fill until the mixed sum crosses the budget. A paragraph is never cut unless it alone exceeds the budget, and then only on a sentence end.
+
+**Two splitter bugs found and fixed during verification, worth knowing before touching it again:**
+1. The sentence-end scan originally accepted a terminator only when followed by whitespace. **CJK prose is not space-separated**, so no CJK sentence ever qualified and a 2400-unit CJK run could not split at all. `ragTerminatorAt()` now also accepts a CJK terminator followed by a CJK character, while still rejecting a mid-token dot so `3.5` and `Mr. Smith` do not split a page.
+2. A terminator that arrived only at the very end of the run left the page over budget, and the old guard returned the whole string. The cut now prefers a sentence end after the budget point, falls back to the last one before it, and only cuts mid-token when the run has no usable terminator anywhere — a page must stay bounded. A page may therefore overshoot the budget by at most the final sentence, which is the intended sentence-aware behaviour.
+
+**Overlap is context, not evidence.** Only synthetic pages get an overhang, copying the last `RAG_PAGE_OVERLAP_CHARS` of the previous page and marking it in `page.overlap`. A real form-feed page or an image page is already a page: it is neither cut nor overhung. The keyword index is built in code from the **non-overlap** body only, so the overhang and the gloss are never indexed. FIGURE pages contribute no terms.
+
+**Ingest runs once.** A content hash of the original decides. Same hash plus `statusHashReady` plus existing pages skips the whole pass — a second open of an unchanged file makes no second model call. Replaced bytes or a replaced URL means exactly one re-ingest.
+
+**Text wins; vision is the fallback.** A file that reads as text (including md) is split with no model call at all except the single gloss pass. A file that reads as an image keeps the page image and gets ONE vision pass that writes a verbatim transcript with no summary; a page with no words is `figure:true` and `transcript:"FIGURE"`. A URL fetches its body text exactly once — no search, no crawl, no link following — and vision is used only when that text is empty or under `RAG_URL_THIN_CHARS`.
+
+**One JSON model call per source** (`ragGlossPass`) returns the gloss (`RAG_GLOSS_WORDS`), one situating line per page (`RAG_SITUATING_WORDS`), and `terms[]`. A term the transcript does not contain is rejected in code, not trusted.
+
+**Row status drives the gate.** `status` is one of empty / ingesting / ready / failed. A send needs at least one row **and every row ready**; empty, ingesting, and failed all land the send back in the vault with the "ingest has not finished" line. Rows persist through the same `ragSourcesPersist()` path add and remove already use, and the index/gloss/pages ride on the chat record — so a reload keeps them. Canon is never written and the original bytes are never rewritten.
+
+**Host split is still one function.** `ragReadSourceFile()` is the only ingest function that differs: mobile reads through the existing `microAppReadFile`/`HtmlShell` bridge, desktop through `opfsReadBlob`. Both use the existing `media/` folder — no new tree, no crossover. The other 33 shared lines are byte-identical.
+
+## Decision note — RAG sources block in Chat debug
+
+**What it shows.** Chat debug already showed the canon. A `chatdebug.sec.sources` section now appears whenever the ACTIVE chat is a RAG chat, in **both** render paths (the entry-less panel and the panel with a request entry), because sources are chat-owned facts rather than request facts. Per source: name, kind, status, page count, hash, gloss, error, and index term count. Per page: the page number, the figure flag, the situating line, the overlap **length**, and the first `RAG_DEBUG_OVERLAP_PREVIEW` (120) characters of the overlap, whitespace-collapsed with an ellipsis when truncated. A summary line states how many pages carry an overlap.
+
+**The transcript is deliberately not dumped.** Only the overlap preview is shown — enough to see the split worked without reading the corpus into the panel.
+
+**Display only.** `chatDebugSourceRows()` reads `chat.sources` and writes nothing: no canon, no ingest, no re-pack, no send. It reuses the existing `chatDebugRowsEl` grid and `chatDebugRowsText` clipboard twin, so the copy button can never drift from what the panel shows. It tolerates a missing `sources` field and a null chat by returning no rows, and the section renders a `chatdebug.src.none` note rather than crashing.
+
+**Verified against the real splitter.** A 5-page markdown doc: page 1 overlap length 0, pages 2–5 greater than 0 (page 2 came out at 18 chars because the heading flush put most of page 1's tail on page 2), and page 2's overlap string is **exactly the tail of page 1** — which is the overlap-preview requirement. A figure page reports `figure:true` with overlap length 0. The new block is 58 lines, byte-identical across both files.
+
+## Decision note — RAG page split fix (headings and overlap boundary)
+
+**Correction to the note above.** The 18-char page-2 overlap recorded in the previous entry was **not** correct behaviour — it was the heading bug. A heading used to flush *before* being pushed, so every heading became its own page and the following body started a new one, leaving a tiny tail on the page before. The same file also produced a page whose entire body was `## Recommendations`.
+
+**Fix 1 — a heading never opens an empty page.** The flush-on-heading was removed. A heading is now just another paragraph that stays glued to the paragraph after it, so a page may *start* with a heading and may never be only a heading unless nothing follows it in the document. The one case that needed care is the budget check: when the budget is reached and `cur` holds nothing but a single heading, the flush is skipped so the heading can absorb the next paragraph (that page may run slightly over budget — a page is never only a heading). The same rule applies on the oversized-paragraph path, where a waiting heading is carried into the first cut piece instead of being stranded.
+
+**Fix 2 — the overhang starts at a boundary.** The old code sliced a raw tail (`prev.slice(-400)`), which is why page 4 began at `transcript**.` and page 7 at `ly).` inside `only).`. `ragOverlapStart(prev, wantChars)` now walks back from the target to the first clean start: start of the string, start of a line, a list bullet, or the character after sentence-ending punctuation plus a space. It refuses to start inside `**bold**`, `__emphasis__`, or a `` `code` `` span, and refuses to start inside a table row (a row is taken whole or not at all). A clean start a little over the target is kept — so **an overlap length may exceed `RAG_PAGE_OVERLAP_CHARS`**, which is intended. When no boundary exists at all (a single unbroken paragraph), the **whole** previous paragraph is copied rather than slicing a token.
+
+**A bug found while testing fix 2.** The first version checked only the characters *before* the candidate index, so a start immediately after a **closing** `**` looked like a list bullet and produced an overlap beginning `* matters a lot.` — a stranded marker. The check now counts unclosed emphasis/code markers before the index, and a bullet only counts when the line prefix is literally `-`, `*`, or `•`.
+
+**Untouched:** form feed still wins and a form-feed or image page still gets no overhang; the index still excludes the overhang; the situating line still names a speaker the overlap lost; `RAG_PAGE_SPLIT_TOKENS` remains declared and unread. On the reported notes file the page count drops from 6 to 3, no page body is only a heading, and no overlap head starts mid-word.
