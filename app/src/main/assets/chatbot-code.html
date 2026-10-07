@@ -48,9 +48,10 @@
      single stored hex per role (see textFromHexForBg). */
   --user-text:#3a3631;
   --ai-text:#3a3631;
-  /* RAG verify's default unit tint. One hue per page number is set inline at paint
-     time by verifyPageColor(); this is only the fallback. */
-  --vtag-bg:rgba(109,40,217,.14);
+  /* RAG verify's unit tint fallback. The live color is set inline by
+     verifyCycleColor() from VERIFY_CYCLE_COLORS; this only shows if the inline
+     style is ever missing. */
+  --vtag-bg:rgba(211,47,47,.18);
 }
 html[data-theme="dark"]{
   /* 深色：暖深灰 + 雾青点缀 — 替代纯黑 */
@@ -108,7 +109,7 @@ html[data-theme="dark"][data-app-mode="rag"]{
   --mode-border:#a78bfa;
   --mode-border-focus:#8b5cf6;
 }
-html[data-theme="dark"]{ --vtag-bg:rgba(167,139,250,.22); }
+html[data-theme="dark"]{ --vtag-bg:rgba(211,47,47,.26); }
 html[data-theme="dark"][data-app-mode="code"]{
   --bg:#1a231e;
   --bg-2:#222c26;
@@ -7663,12 +7664,21 @@ function verifyTagOf(text){
   if(!isFinite(n) || n <= 0) return null;
   return { name: String(m[1] || "").trim(), page: n };
 }
-/* One hue per page number, so the same page always takes the same color. Hue
-   only — the tint's alpha comes from --vtag-bg's family so both themes read. */
-function verifyPageColor(page){
-  const n = parseInt(page, 10);
-  const hue = (Number.isFinite(n) ? n * 47 : 0) % 360;
-  return "hsla(" + hue + ", 70%, 50%, .18)";
+/* The citation color rotation: four colors on a cycle, assigned in DOCUMENT
+   ORDER across the cited runs (not keyed on the page number). Two runs that both
+   cite page 3 still take the next two colors in the rotation. */
+const VERIFY_CYCLE_COLORS = [
+  "rgba(211, 47, 47, .18)",    /* red */
+  "rgba(245, 180, 0, .22)",    /* yellow — a touch denser, yellow reads lighter */
+  "rgba(46, 160, 67, .18)",    /* green */
+  "rgba(25, 118, 210, .18)"    /* blue */
+];
+/* Paint only. The index is the run's position in the document-order walk, so
+   step 0 is red, 1 yellow, 2 green, 3 blue, 4 red again. */
+function verifyCycleColor(step){
+  const n = Number(step);
+  const i = ((Number.isFinite(n) ? Math.trunc(n) : 0) % VERIFY_CYCLE_COLORS.length + VERIFY_CYCLE_COLORS.length) % VERIFY_CYCLE_COLORS.length;
+  return VERIFY_CYCLE_COLORS[i];
 }
 /* Split one assistant message into renderable units: one per sentence and one per
    bullet, in order.
@@ -7700,10 +7710,12 @@ function verifyUnits(content){
     }
   }
   /* Carry forward. `cur` is the citation run currently open, or null before the
-     first tag. A unit's OWN tag updates the run; every unit then takes the run. */
+     first tag. A unit's OWN tag updates the run; every unit then takes the run.
+     Each run is a distinct object so the paint can tell "same run, next unit"
+     from "new run" — that is what makes one color per run, not per unit. */
   let cur = null;
   for(const u of out){
-    if(u.tag) cur = u.tag;
+    if(u.tag) cur = { name: u.tag.name, page: u.tag.page };
     u.color = cur;            /* null = plain; the paint only tints a truthy color */
   }
   return out;
@@ -7734,6 +7746,12 @@ function verifyPaintCopy(){
   box.innerHTML = "";
   const wrap = document.createElement("div");
   wrap.className = "msg-wrap verify-copy";
+  /* The rotation cursor. It lives OUTSIDE the message loop so the cycle keeps
+     running across assistant bubbles, top to bottom, in document order. */
+  let colorStep = 0;
+  /* Runs already given a color, so every unit of one run reuses that exact color
+     and only a NEW run advances the cycle. */
+  const runPaint = new Map();
   for(let i = 0; i < (chat.messages || []).length; i++){
     const m = chat.messages[i];
     if(!m || m.role !== "assistant" || !String(m.content || "").trim()){
@@ -7750,10 +7768,21 @@ function verifyPaintCopy(){
       for(const u of units){
         const span = document.createElement("span");
         /* u.color is the open citation run, so a unit with no tag of its own is
-           still tinted and tappable while a run is open. */
+           still tinted and tappable while a run is open.
+           Exactly ONE color is spent per cited RUN, not per unit: a run's first
+           unit advances the rotation and every unit inheriting that run reuses the
+           color already handed out. Untagged units take no color and do not
+           advance the cycle at all. */
+        let bg = null;
+        if(u.color){
+          if(!runPaint.has(u.color)){
+            runPaint.set(u.color, verifyCycleColor(colorStep++));
+          }
+          bg = runPaint.get(u.color);
+        }
         span.className = u.color ? "vunit vtagged" : "vunit";
         if(u.color){
-          span.style.background = verifyPageColor(u.color.page);
+          span.style.background = bg;
           span.dataset.verifyPage = String(u.color.page);
           span.dataset.verifyName = u.color.name;
         }
