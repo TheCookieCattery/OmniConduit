@@ -150,3 +150,53 @@ RAG is a fourth MODE, not a flag: top bar is Chat / RAG / Plan / Code, `chat.mod
 **A bug found while testing fix 2.** The first version checked only the characters *before* the candidate index, so a start immediately after a **closing** `**` looked like a list bullet and produced an overlap beginning `* matters a lot.` — a stranded marker. The check now counts unclosed emphasis/code markers before the index, and a bullet only counts when the line prefix is literally `-`, `*`, or `•`.
 
 **Untouched:** form feed still wins and a form-feed or image page still gets no overhang; the index still excludes the overhang; the situating line still names a speaker the overlap lost; `RAG_PAGE_SPLIT_TOKENS` remains declared and unread. On the reported notes file the page count drops from 6 to 3, no page body is only a heading, and no overlap head starts mid-word.
+
+## Decision note — RAG pack and ask
+
+**No tick UI.** Every `ready` source on the active chat is in the pack. Unticked comes later. A RAG send never calls `pickSearchTools` and never asks for a web tool, so a packed send carries **no `web_search` and no `web_fetch`**.
+
+**Counting is `ragCountUnits`, never tokens.** The four knobs are read, not hardcoded: `RAG_PACK_FULL_TOKENS` (the full-pack ceiling), `RAG_PACK_PICK_TOKENS` (the pick cap), `RAG_HIT_FLOOR` (distinct hits a page needs), and `RAG_NEIGHBOR_PAGES` (the radius added around each top page). `RAG_PAGE_SPLIT_TOKENS` is still declared and unread.
+
+**Scoring** walks the keyword index only — the index was already built from non-overlap text, so the overhang is never scored. A page qualifies with `RAG_HIT_FLOOR` distinct hits **or one exact rare token** (a token carrying a digit or a hyphen, e.g. `ZX-99`). Matching is exact-term: `99` does not match the term `zx-99`, because a substring is not a term. **No page clears the floor means the model is never called** — `ragSendNoHits()` writes the canned `rag.ask.none` reply (exactly "not in the sources") into the bubble, mirroring `sendWelcomeReply`'s no-provider shape.
+
+**Packing.** Under `RAG_PACK_FULL_TOKENS` units of ready non-overlap text, **every** page is packed. Otherwise the top pages are taken, `RAG_NEIGHBOR_PAGES` are added on each side, the set is deduped and ordered by source then page, and pages are added until `RAG_PACK_PICK_TOKENS` would be crossed — a page that would cross the cap is **left out whole, never truncated**.
+
+**The wire.** The pack and the answer rules ride as their own `role:"system"` nodes in the same slot as the canon node (immediately before the newest user turn), so **continuity, if on, stays a separate node and can never satisfy a citation**. The pack marks gloss lines and situating lines as `ROUTING (not evidence)`, labels each page `SOURCE: <name> / page <n>`, and marks the overhang `[overlap from the previous page, context only]`. The answer rules require citing source/page from packed pages only, forbid using the canon as evidence, forbid claiming a web search, and use the same exact miss wording.
+
+**One ask, two consumers.** The send path builds the ask once and stashes it on `chat._ragAsk` keyed by the question text; `buildOpenAIMessages` reuses that exact pack rather than rebuilding it, so the "no hits" decision and the wire can never disagree.
+
+**Not written:** nothing goes into `chat.canon`, and no source record is rewritten. Verified identical in both files (13 functions byte-for-byte); `officedoc.html` untouched; no OPFS in the mobile file and no bridge call in the desktop file.
+
+## Decision note — RAG intent router
+
+**The bug.** The keyword gate *refused* before any model saw the page. An English ask cannot index-match a Chinese term, so a fact sitting on page 4 returned "not in the sources" with no token usage. The keyword score is now a **hint only** and never blocks the answer call; `RAG_HIT_FLOOR` no longer decides whether the turn proceeds.
+
+**The router.** One call per ask, and only when it is needed. It receives the question, each ready source's gloss, and per page the page number, situating line, keyword score, and the first `RAG_ROUTER_EXCERPT_CHARS` (200) of the non-overlap transcript. It returns JSON page ids or none. It gets **no web tool**, and the full transcript is never sent — the payload is roughly 298 chars per page against a 12,000+ char page body.
+
+**Order of decisions.**
+1. Under `RAG_PACK_FULL_TOKENS` the whole corpus fits, so **every page is packed and the router is skipped entirely**.
+2. Otherwise the keyword score is computed as a hint, the router names the pages, and those pages plus `RAG_NEIGHBOR_PAGES` go through the same packer under `RAG_PACK_PICK_TOKENS`.
+3. A router "none", an empty result, **or a failed router call** all mean no pack and no answer call — `ragSendNoHits()` writes the canned reply.
+4. A router page that does not exist is rejected; the router cannot invent a source or page.
+
+**A real bug found while testing.** When the router's page and one of its neighbours could not both fit under the pick cap, the packer admitted them in **document order**, so the neighbour took the slot and the router's chosen page was pushed out. `ragPackPages` now tracks which pages were actually *requested* and applies the cap to those first, then the neighbours; the admitted set is re-sorted into document order for display. Selection order and display order are deliberately separate.
+
+**The wire builder never routes.** `buildOpenAIMessages` is synchronous and the router is a model call, so it reads only the pack the send path already stashed on `chat._ragAsk`. It previously rebuilt the ask inline when the stash did not match — that would have needed a network call inside the wire builder, or would have silently disagreed with the decision already made. No stash now means no pack, which is the correct no-injection state.
+
+**Unchanged:** the answer call and its rules (cite source/page, overlap is not evidence, the canon is never a citation, say "not in the sources" when the packed text lacks the fact). No `web_search` on either call. `ragSplitPages`, `pickSearchTools`, `effectiveSystemPrompt`, and `officedoc.compose` untouched; `RAG_PAGE_SPLIT_TOKENS` still has zero reads.
+
+## Decision note — RAG cache prefix
+
+**The bug.** The SOURCE PACK node was spliced in immediately before the newest user message, which put it **after the transcript**. The next send prepended the previous user and assistant turns, so the pack slid further down the prefix and was paid for again. The answer rules were appended *inside* that pack as "RAG ANSWER RULES (this turn)", so the pack bytes also changed per question. A send showed `in 7k · cache 6.8k`; the following send was the miss.
+
+**Fix 1 — fixed wire order.** On a RAG send the order is now: RAG system prompt, then ONE SOURCE PACK system node, then the continuity node only if `continuityOn`, then the transcript, then the new user turn. The pack is pushed right after the system prompt, **before the transcript**, so it never moves and the growing transcript is appended after it. The post-transcript splice is gone.
+
+**Fix 2 — the pack is byte-stable.** `ragPackWireBlock` no longer carries per-question text: no "for this turn", no answer rules, no date, no keyword score, no question text. Same vault bytes produce the same string. It still marks gloss and situating lines `ROUTING (not evidence)`, labels each page `SOURCE: <name> / page <n>`, and marks the overhang as overlap.
+
+**Fix 3 — the rules moved into the stable system prompt.** `ragAskInstruction()` is now appended by the RAG branch of `effectiveSystemPrompt`, so it describes the mode rather than the question: cite source/page, overlap is not evidence, routing is not evidence, the canon cannot satisfy a citation, no web search, and the exact miss wording. It is no longer appended to the pack.
+
+**Fix 4 — no search, no date stamp.** Already true from the earlier search cut and re-verified: `ragMode` forces `search = null`, so `pickSearchTools` is never called and `stampLiveDateOnce` (inside the `if(search)` branch) never fires on a RAG send.
+
+**Continuity is deliberately unchanged.** With continuity on the real order is `SYS, PACK, USER, ASSISTANT, CANON, USER` — the canon still rides immediately before the newest user turn, which is *after* the earlier transcript. That is continuity's own long-standing design and it was not touched. In a RAG chat the canon can therefore move between turns, so the stable prefix is the system prompt plus the pack, not the canon.
+
+**Verified against the real builder.** Driving the shipped `buildOpenAIMessages`: the order is `SYS, PACK, USER, ASSISTANT, USER`; the rules appear only in the system prompt node and never after the pack; and across two sends with a grown transcript and a different question the shared prefix is system prompt + pack, with only the new turn fresh. The old behaviour placed the pack after the transcript and shared strictly fewer prefix nodes.

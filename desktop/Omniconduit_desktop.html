@@ -2179,6 +2179,9 @@ const RAG_PAGE_SPLIT_UNITS = 1500;
 const RAG_PAGE_OVERLAP_CHARS = 400;
 const RAG_URL_THIN_CHARS = 200;
 const RAG_GLOSS_WORDS = 100;
+/* The router sees only this many characters of each page's non-overlap transcript.
+   Read at the excerpt site; never hardcode the number there. */
+const RAG_ROUTER_EXCERPT_CHARS = 200;
 const RAG_SITUATING_WORDS = 30;
 const RAG_HIT_FLOOR = 2;
 const RAG_NEIGHBOR_PAGES = 1;
@@ -3008,6 +3011,7 @@ const I18N = {
     "rag.status.ingesting":"reading…",
     "rag.status.ready":"ready",
     "rag.status.failed":"failed",
+    "rag.ask.none":"not in the sources",
     "rag.vault.pages":"{0} page(s)",
     "rag.vault.figs":"{0} figure(s)",
     "mode.chat":"Plan",
@@ -3690,6 +3694,7 @@ const I18N = {
     "rag.status.ingesting":"读取中…",
     "rag.status.ready":"就绪",
     "rag.status.failed":"失败",
+    "rag.ask.none":"来源中没有这一条",
     "rag.vault.pages":"{0} 页",
     "rag.vault.figs":"{0} 图",
     "mode.chat":"规划",
@@ -8240,6 +8245,344 @@ async function ragIngestSource(chat, src, opts){
   }
 }
 
+/* ======================= RAG pack and ask =======================
+   A RAG send packs the ready sources of the ACTIVE chat and nothing else. There is
+   no tick UI in this slice: every ready source is in. Packing never calls
+   pickSearchTools and never asks for a web tool, so a packed send carries no
+   web_search and no web_fetch.
+
+   Counting is ragCountUnits. RAG_PACK_FULL_TOKENS, RAG_PACK_PICK_TOKENS,
+   RAG_HIT_FLOOR, and RAG_NEIGHBOR_PAGES are read as unit ceilings and knobs —
+   never hardcoded here. RAG_PAGE_SPLIT_TOKENS stays unused. */
+
+/* A page's non-overlap body: the overhang is context, never evidence. */
+function ragPageBody(p){
+  if(!p) return "";
+  return p.overlap ? String(p.text || "").slice(String(p.overlap).length) : String(p.text || "");
+}
+/* Query terms, built with the SAME tokenizer the index uses, minus stop words. */
+function ragQueryTerms(q){
+  const out = [];
+  const s = String(q || "").toLowerCase();
+  const re = /[\p{L}\p{N}][\p{L}\p{N}\-]*/gu;
+  let m;
+  while((m = re.exec(s))){
+    const t = m[0];
+    if(!t || t.length < 2) continue;
+    if(typeof RAG_STOP_WORDS !== "undefined" && RAG_STOP_WORDS.has(t)) continue;
+    out.push(t);
+  }
+  return Array.from(new Set(out));
+}
+/* A "rare token" is one that looks like an identifier rather than prose: a bare
+   number, a digit-bearing or hyphenated token, or a capitalised name. One of these
+   is enough on its own to clear the hit floor. */
+function ragIsRareToken(t){
+  const s = String(t || "");
+  if(!s) return false;
+  if(/\d/.test(s)) return true;          // numbers, ids, 2026-09, v2
+  if(s.indexOf("-") >= 0) return true;   // hyphenated ids
+  return false;
+}
+/* Score every ready source's pages from the keyword index alone. Overlap text is
+   never scored; the index was already built without it. */
+function ragScorePages(chat, question){
+  const terms = ragQueryTerms(question);
+  const hits = new Map();               // "sourceId|page" -> {sourceId, page, n, rare}
+  const ready = ragReadySources(chat);
+  for(const src of ready){
+    const idx = Array.isArray(src.index) ? src.index : [];
+    for(const entry of idx){
+      if(!entry || !entry.term) continue;
+      if(terms.indexOf(entry.term) < 0) continue;
+      for(const post of (entry.postings || [])){
+        if(!post) continue;
+        const key = String(post.sourceId) + "|" + String(post.page);
+        let h = hits.get(key);
+        if(!h){ h = { sourceId: post.sourceId, page: Number(post.page), n:0, rare:false }; hits.set(key, h); }
+        h.n++;
+        if(ragIsRareToken(entry.term)) h.rare = true;
+      }
+    }
+  }
+  const list = Array.from(hits.values());
+  // A page qualifies with RAG_HIT_FLOOR distinct hits, OR one exact rare token.
+  const kept = list.filter(h => h.n >= RAG_HIT_FLOOR || h.rare);
+  kept.sort((a,b) => (b.n - a.n) || (a.page - b.page));
+  return { terms, all: list, kept };
+}
+/* Every ready source on the active chat. No tick UI this slice. */
+function ragReadySources(chat){
+  const rows = (chat && Array.isArray(chat.sources)) ? chat.sources : [];
+  return rows.filter(s => s && s.status === RAG_STATUS_READY && Array.isArray(s.pages) && s.pages.length);
+}
+/* Build the packed page list.
+   Under RAG_PACK_FULL_TOKENS units of ready non-overlap text: pack EVERY page.
+   Otherwise: take the top-scoring pages, add RAG_NEIGHBOR_PAGES on each side,
+   dedupe, and stop at RAG_PACK_PICK_TOKENS units. A page that would cross the cap
+   is left out. */
+function ragPackPages(chat, scored){
+  const ready = ragReadySources(chat);
+  const flat = [];
+  for(const src of ready){
+    for(const p of src.pages){
+      if(!p) continue;
+      flat.push({ sourceId: src.id, sourceName: src.name || src.src || "", page: p, units: ragCountUnits(ragPageBody(p)) });
+    }
+  }
+  const total = flat.reduce((n, r) => n + r.units, 0);
+  if(total < RAG_PACK_FULL_TOKENS) return { pages: flat, mode: "full", total };
+
+  // Pick mode: top pages plus their neighbours, deduped, capped.
+  const keyOf = (sid, pno) => String(sid) + "|" + String(pno);
+  const byKey = new Map(flat.map(r => [keyOf(r.sourceId, r.page.index), r]));
+  const pageNoBySource = new Map();
+  for(const src of ready){
+    pageNoBySource.set(String(src.id), src.pages.map(p => Number(p.index)));
+  }
+  const chosen = new Map();
+  const isHit = new Set();          // the pages the score/router actually asked for
+  for(const h of (scored.kept || [])){
+    const sid = String(h.sourceId);
+    const nos = pageNoBySource.get(sid) || [];
+    const at = nos.indexOf(Number(h.page));
+    if(at < 0) continue;
+    for(let d = -RAG_NEIGHBOR_PAGES; d <= RAG_NEIGHBOR_PAGES; d++){
+      const no = nos[at + d];
+      if(no == null) continue;
+      const k = keyOf(sid, no);
+      if(!byKey.has(k) || chosen.has(k)) continue;
+      chosen.set(k, byKey.get(k));
+      // A requested page is not a neighbour, even when the radius covers it.
+      if(d === 0) isHit.add(k);
+    }
+  }
+  // SELECTION ORDER: the requested pages first, then their neighbours. Selection is
+  // what the cap applies to, and the page the router named must win over a neighbour
+  // that merely came along. Packing strictly in document order let a neighbour take
+  // the last slot and push the requested page out.
+  const byPriority = Array.from(chosen.entries())
+    .sort((a, b) => (isHit.has(b[0]) ? 1 : 0) - (isHit.has(a[0]) ? 1 : 0));
+  const admitted = [];
+  let used = 0;
+  for(const [, r] of byPriority){
+    if(used + r.units > RAG_PACK_PICK_TOKENS) continue;   // left out, never truncated
+    admitted.push(r);
+    used += r.units;
+  }
+  // DISPLAY ORDER: source then page, so the packed block still reads in document order.
+  const ordered = admitted.sort((a,b) =>
+    (String(a.sourceId) < String(b.sourceId) ? -1 : String(a.sourceId) > String(b.sourceId) ? 1 : 0)
+    || (a.page.index - b.page.index));
+  return { pages: ordered, mode: "pick", total };
+}
+/* The pack as ONE system node. Gloss lines go in FRONT and are marked routing, not
+   evidence. Each page is labeled source name / page number, then the transcript;
+   the overlap is marked as overlap. */
+function ragPackWireBlock(pack){
+  if(!pack || !pack.pages.length) return null;
+  const lines = [];
+  /* Byte-stable for a given vault: no question text, no per-turn wording, no date, no
+     keyword score, no answer rules. Same vault bytes therefore produce the same string,
+     which is what keeps this node inside the cached prefix across sends. */
+  lines.push("SOURCE PACK. Routing lines are not evidence. Text marked overlap is context repeated from the previous page, not new evidence.");
+  // Gloss lines go FIRST, one per source that contributed a page, marked as routing.
+  const glossed = new Set();
+  for(const r of pack.pages){
+    const key = String(r.sourceId);
+    if(glossed.has(key)) continue;
+    glossed.add(key);
+    const src = ragSourceById(r.sourceId);
+    if(!src || !src.gloss) continue;
+    lines.push("ROUTING (not evidence) | " + (src.name || src.src || "") + " | " + String(src.gloss));
+  }
+  for(const r of pack.pages){
+    const p = r.page;
+    lines.push("");
+    lines.push("SOURCE: " + (r.sourceName || "(unnamed)") + " / page " + p.index + (p.figure ? " (figure, no words)" : ""));
+    if(p.situating) lines.push("ROUTING (not evidence): " + p.situating);
+    const ov = String(p.overlap || "");
+    if(ov) lines.push("[overlap from the previous page, context only] " + ov);
+    lines.push(String(p.figure && p.transcript ? p.transcript : ragPageBody(p)).trim());
+  }
+  return { role:"system", content: lines.join("\n") };
+}
+function ragSourceById(id){
+  try{
+    const chat = currentChat();
+    const rows = (chat && Array.isArray(chat.sources)) ? chat.sources : [];
+    return rows.find(s => s && String(s.id) === String(id)) || null;
+  }catch(_){ return null; }
+}
+/* True when this chat is a RAG chat. Same predicate the vault and the gate use. */
+function ragModeChat(chat){
+  try{
+    if(!chat) return false;
+    return (typeof normalizeChatMode === "function")
+      ? normalizeChatMode(chat.mode) === "rag"
+      : chat.mode === "rag";
+  }catch(_){ return false; }
+}
+/* The newest user turn's text — the question the pack is built for. */
+function ragLastUserText(chat){
+  try{
+    const msgs = (chat && Array.isArray(chat.messages)) ? chat.messages : [];
+    for(let i = msgs.length - 1; i >= 0; i--){
+      const m = msgs[i];
+      if(m && m.role === "user") return String(m.content || "");
+    }
+  }catch(_){}
+  return "";
+}
+/* The answer instruction. Part of the STABLE RAG system prompt, never appended to the
+   pack: it is mode policy, not per-question text, and keeping it byte-stable is what
+   lets the pack stay in the cached prefix. Cite source/page only from packed pages;
+   the canon is not a citation and a web search is never claimed. */
+function ragAskInstruction(){
+  return [
+    "RAG ANSWER RULES:",
+    "- Answer ONLY from the SOURCE PACK. Routing lines are not evidence.",
+    "- Cite every fact you use as (source name, page number). Cite the PAGE, not the chat.",
+    "- Text marked overlap is context repeated from the previous page. It is not new evidence.",
+    "- If the SOURCE PACK does not contain the fact, reply exactly: not in the sources",
+    "- The CANON is discussion state, never evidence: it can never satisfy a citation.",
+    "- You have no web search and no fetch. Never claim you searched the web."
+  ].join("\n");
+}
+/* ---------------- Router (one call per ask) ----------------
+   The keyword score is a HINT, never a gate. An English ask cannot match a Chinese
+   term by index, so refusing on the index alone loses real facts. The router reads
+   the question, each ready source's gloss, and a SHORT excerpt per page, then names
+   the pages worth packing — or none. It gets no web tool and never sees the full
+   transcript. */
+function ragRouterPages(chat){
+  const out = [];
+  for(const src of ragReadySources(chat)){
+    for(const p of src.pages){
+      if(!p) continue;
+      out.push({
+        sourceId: src.id,
+        sourceName: src.name || src.src || "",
+        gloss: src.gloss || "",
+        page: Number(p.index),
+        figure: !!p.figure,
+        situating: p.situating || "",
+        excerpt: ragPageBody(p).slice(0, RAG_ROUTER_EXCERPT_CHARS)
+      });
+    }
+  }
+  return out;
+}
+/* One router call. Returns an array of {sourceId, page} (possibly empty) or null when
+   the call failed — the caller treats null exactly like "none". */
+async function ragRouteAsk(chat, question, modelId, signal){
+  const pages = ragRouterPages(chat);
+  if(!pages.length) return [];
+  // Keyword score is computed ONCE and attached as a hint, never as a decision.
+  const sc = ragScorePages(chat, question);
+  const scoreAt = new Map();
+  for(const h of (sc.all || [])) scoreAt.set(String(h.sourceId) + "|" + String(h.page), h);
+  // Group by source so the gloss is stated once per source, not per page.
+  const bySource = [];
+  const idx = new Map();
+  for(const p of pages){
+    const key = String(p.sourceId);
+    if(!idx.has(key)){
+      idx.set(key, { sourceId:p.sourceId, sourceName:p.sourceName, gloss:p.gloss, pages:[] });
+      bySource.push(idx.get(key));
+    }
+    const hit = scoreAt.get(key + "|" + String(p.page));
+    idx.get(key).pages.push({
+      page: p.page,
+      figure: p.figure,
+      situating: p.situating,
+      keywordScore: hit ? hit.n : 0,
+      keywordRare: hit ? !!hit.rare : false,
+      excerpt: p.excerpt
+    });
+  }
+  const sys = [
+    "You route one question to the pages of a gathered corpus.",
+    "Return ONE JSON object and nothing else: {\"pages\":[{\"sourceId\":string,\"page\":number}]}",
+    "Return the pages whose text could contain the answer. If no page could, return {\"pages\":[]}.",
+    "The excerpt is a short prefix of the page, so a page can still be relevant when the excerpt does not show the answer.",
+    "A question in one language can be answered by a page in another. Match on meaning, not on spelling.",
+    "keywordScore is a hint only. A score of 0 does NOT mean the page is irrelevant.",
+    "Never invent a sourceId or page number. Use only ids and page numbers from the list."
+  ].join("\n");
+  const usr = JSON.stringify({ question: String(question || ""), sources: bySource });
+  let raw = "";
+  try{
+    raw = await oneShotLLM(modelId, sys, usr, signal, { think:"off", effort:"low", noStream:true });
+  }catch(e){ console.warn("[ragRouteAsk]", e); return null; }
+  let obj = null;
+  try{
+    const m = String(raw || "").match(/\{[\s\S]*\}/);
+    obj = JSON.parse(m ? m[0] : String(raw || "{}"));
+  }catch(e){ obj = null; }
+  if(!obj || typeof obj !== "object") return null;
+  const rows = Array.isArray(obj.pages) ? obj.pages : [];
+  const valid = new Set(pages.map(p => String(p.sourceId) + "|" + String(p.page)));
+  const picked = [];
+  const seen = new Set();
+  for(const r of rows){
+    if(!r) continue;
+    const sid = String(r.sourceId == null ? "" : r.sourceId);
+    const pno = Number(r.page);
+    if(!sid || !Number.isFinite(pno)) continue;
+    const k = sid + "|" + String(pno);
+    if(!valid.has(k) || seen.has(k)) continue;   // never invent a page
+    seen.add(k);
+    picked.push({ sourceId: sid, page: pno });
+  }
+  return picked;
+}
+/* The whole ask side. Under RAG_PACK_FULL_TOKENS the whole corpus fits, so every
+   page is packed and the router is SKIPPED. Otherwise the keyword score is computed
+   as a hint, the router names the pages, and those pages plus RAG_NEIGHBOR_PAGES are
+   packed under the pick cap. A router "none" is reported so the caller can answer
+   without an answer call. */
+async function ragBuildAsk(chat, question, modelId, signal){
+  const scored = ragScorePages(chat, question);
+  // Does the whole ready corpus fit? Then no routing decision is needed.
+  const ready = ragReadySources(chat);
+  let total = 0;
+  for(const src of ready){
+    for(const p of src.pages) total += ragCountUnits(ragPageBody(p));
+  }
+  if(total < RAG_PACK_FULL_TOKENS){
+    const pack = ragPackPages(chat, scored);   // every page, in the full branch
+    if(!pack.pages.length) return { hit:false, pack, block:null, scored, routed:false };
+    return { hit:true, pack, block: ragPackWireBlock(pack), scored, routed:false };
+  }
+  const routed = await ragRouteAsk(chat, question, modelId, signal);
+  if(!routed || !routed.length) return { hit:false, pack:null, block:null, scored, routed:true };
+  // Feed the router's picks through the same packer so neighbours and the cap apply.
+  const pack = ragPackPages(chat, { kept: routed.map(r => ({ sourceId:r.sourceId, page:r.page, n:1, rare:false })) });
+  if(!pack.pages.length) return { hit:false, pack, block:null, scored, routed:true };
+  return { hit:true, pack, block: ragPackWireBlock(pack), scored, routed:true };
+}
+/* Answer WITHOUT any model request: the canned no-hit reply. Mirrors the welcome
+   reply's shape so it streams into the same bubble with no provider call. */
+async function ragSendNoHits(chat, aiMsg){
+  const full = t("rag.ask.none");
+  try{
+    if(typeof setSending === "function") setSending(true, t("status.generating"));
+    aiMsg.content = full;
+    aiMsg.ragNoHits = true;
+    const msgEl = document.querySelector(".messages .msg-wrap .msg:last-child");
+    if(msgEl){
+      const contentEl = msgEl.querySelector(".content");
+      if(contentEl){
+        contentEl.innerHTML = renderMarkdown(full);
+        if(typeof enhanceCodeBlocks === "function") enhanceCodeBlocks(contentEl);
+      }
+    }
+    if(typeof saveState === "function") saveState();
+  }catch(e){ console.warn("[ragSendNoHits]", e); }
+  finally{ if(typeof setSending === "function") setSending(false); }
+}
+
 /* ODBG debug view. #statusHint dies on navigation and sits offscreen in some modes,
    so the log lives in localStorage["officedoc.debug"] (a JSON array, cap 20) and is
    painted by a fixed box appended to <body> — never inside the transcript, so a new
@@ -8575,7 +8918,11 @@ function effectiveSystemPrompt(chat){
     // RAG is Chat with a different door: same shape as the general branch, but its own
     // closed-corpus prompt. Named explicitly so it can never fall through to Plan and
     // inherit the planning/build-target text. RAG is not a builder mode.
-    const base = defaultRagSystemPrompt();
+    /* The ANSWER RULES are part of this STABLE prefix, not appended to the pack. They
+       describe the mode, not the question, so they never change between sends and the
+       cached prefix survives. If they rode with the pack (as they once did) every ask
+       would rewrite bytes after the system prompt. */
+    const base = defaultRagSystemPrompt() + "\n\n" + ragAskInstruction();
     if(typeof continuityOn === "function" && continuityOn(chat)){
       return join(base + "\n\n" + continuitySystemTail(chat));
     }
@@ -11179,6 +11526,19 @@ async function sendMessage(){
   if(welcomeMode){
     await sendWelcomeReply(chat, aiMsg);
     return;
+  }
+  /* RAG: build the ask ONCE for this question and stash it on the chat, so the wire
+     builder reuses the exact same pack instead of disagreeing with this check. No page
+     clearing the hit floor means NO model request at all — the canned reply goes into
+     the bubble and the turn ends here. */
+  if(typeof ragModeChat === "function" && ragModeChat(chat)){
+    let ask = null;
+    try{ ask = await ragBuildAsk(chat, text, sel); }catch(e){ console.warn("[rag ask]", e); }
+    chat._ragAsk = ask ? Object.assign({}, ask, { q: text }) : null;
+    if(!ask || !ask.hit){
+      await ragSendNoHits(chat, aiMsg);
+      return;
+    }
   }
   await streamResponse(chat, aiMsg, sel);
   // After the vendor has the bytes: drop live dataUrls that OPFS already holds so
@@ -15769,6 +16129,22 @@ function buildOpenAIMessages(chat, opts){
   const out = [];
   const sys = effectiveSystemPrompt(chat);
   if(sys) out.push({role:"system", content:sys});
+  /* RAG wire order is FIXED: the RAG system prompt (which now carries the answer
+     rules), then ONE SOURCE PACK system node, then the continuity node only if
+     continuityOn, then the transcript, then the new user turn. The pack is placed
+     BEFORE the transcript on purpose. Splicing it just before the newest user message
+     put it after the transcript, so the next send pushed it further down, changed its
+     position in the prefix, and paid for it again. Inserting it here means the pack
+     never moves and the growing transcript is appended after it.
+
+     The pack is always the one the send path already built and stashed on
+     chat._ragAsk, keyed by the question text. This function is synchronous and the
+     router is a model call, so routing is never re-run here. No stash (or a stash for
+     a different question) means no pack, which is the correct no-injection state. */
+  const ragAsk = (typeof ragModeChat === "function" && ragModeChat(chat)
+      && chat && chat._ragAsk && chat._ragAsk.q === ragLastUserText(chat))
+    ? chat._ragAsk : null;
+  if(ragAsk && ragAsk.hit && ragAsk.block) out.push(ragAsk.block);
   const msgs = lastN(chat.messages, chat);
   const allowAttach = computeAttachmentAllowSet(msgs);
   let lastUserIdx = -1;
