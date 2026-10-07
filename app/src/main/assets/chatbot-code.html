@@ -48,6 +48,9 @@
      single stored hex per role (see textFromHexForBg). */
   --user-text:#3a3631;
   --ai-text:#3a3631;
+  /* RAG verify's default unit tint. One hue per page number is set inline at paint
+     time by verifyPageColor(); this is only the fallback. */
+  --vtag-bg:rgba(109,40,217,.14);
 }
 html[data-theme="dark"]{
   /* 深色：暖深灰 + 雾青点缀 — 替代纯黑 */
@@ -105,6 +108,7 @@ html[data-theme="dark"][data-app-mode="rag"]{
   --mode-border:#a78bfa;
   --mode-border-focus:#8b5cf6;
 }
+html[data-theme="dark"]{ --vtag-bg:rgba(167,139,250,.22); }
 html[data-theme="dark"][data-app-mode="code"]{
   --bg:#1a231e;
   --bg-2:#222c26;
@@ -649,6 +653,24 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
    Chat/general keeps --accent (the :root default of --mode-send). */
 html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-btn:disabled{background:var(--bg-3);color:var(--fg-2)}
 .stop-btn{background:var(--danger);color:#fff}
+/* RAG verify (post-mortem on a COPY of the assistant bubbles). Display only: the
+   middle column swaps #messages for the page view, and the send button turns into
+   the exit. The up-triangle is the same SVG rotated anticlockwise — no new icon. */
+html[data-app-mode="rag"].verify-on .send-btn svg{transform:rotate(-90deg)}
+.msg-wrap.verify-copy .vunit{cursor:pointer;border-radius:4px;padding:0 2px;margin:0 -2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.msg-wrap.verify-copy .vunit.vtagged{background:var(--vtag-bg)}
+.msg-wrap.verify-copy .vunit.vtagged:hover{filter:brightness(1.08)}
+.verify-page{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:20px 0;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.verify-page-inner{max-width:840px;margin:0 auto;padding:0 20px;box-sizing:border-box}
+.verify-page.hide{display:none !important}
+.verify-page-head{font-weight:600;margin-bottom:8px}
+.verify-page-body{white-space:pre-wrap;word-break:break-word;line-height:1.5}
+.verify-overlap-label{font-weight:600;opacity:.75}
+.verify-overlap{opacity:.7;font-style:italic}
+/* While verify is on, #messages is hidden INSIDE the chat column rather than
+   removed from it: the page view takes over the same flex slot so #chatView and
+   the column keep their box and the composer never moves. */
+html.verify-on .chat-view #messages.hide{display:none !important}
 
 /* Modal */
 .modal-mask{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;z-index:100}
@@ -1219,6 +1241,16 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
     <section class="chat-view" id="chatView">
       <div class="messages" id="messages"></div>
+
+      <!-- RAG verify page view. Occupies the middle column while verify is on:
+           #messages is hidden and this shows one page's transcript from
+           chat.sources[].pages[]. Painted from the source record, never stored. -->
+      <div class="verify-page hide" id="verifyPage">
+        <div class="verify-page-inner">
+          <div class="verify-page-head" id="verifyPageHead"></div>
+          <div class="verify-page-body" id="verifyPageBody"></div>
+        </div>
+      </div>
 
       <div class="composer-wrap">
         <button type="button" class="scroll-bottom-btn" id="scrollBottomBtn" data-i18n-title="scroll.bottom.title" data-i18n-aria="scroll.bottom.aria" title="Scroll to latest" aria-label="Scroll to latest">↓<span class="new-dot"></span></button>
@@ -2997,7 +3029,15 @@ const I18N = {
     "mode.plan":"Plan",
     "mode.code":"Code",
     "rag.source.title":"Source",
-    "rag.source.tap.stub":"Source vault comes later — long-press to open.",
+    "rag.source.tap.stub":"Verify needs a reply. Long-press Source to open the vault.",
+    "rag.verify.needReply":"Verify needs a reply. Long-press Source to open the vault.",
+    "rag.verify.leave":"Leave verify",
+    "rag.verify.pageTitle":"Page {0}",
+    "rag.verify.untagged":"No citation tag",
+    "rag.verify.missingPage":"Page {0} · not in the sources",
+    "rag.verify.pageAbsent":"{1} has no page {0}. Pages in this source: {2}",
+    "rag.verify.pageAbsentNoPages":"{1} has no page {0}, and no pages are stored for it.",
+    "rag.verify.overlapLabel":"Overlap from the previous page (context only)",
     "rag.vault.title":"Sources",
     "rag.vault.empty":"No sources yet.",
     "rag.vault.kind.file":"file",
@@ -3680,7 +3720,15 @@ const I18N = {
     "mode.plan":"规划",
     "mode.code":"代码",
     "rag.source.title":"来源",
-    "rag.source.tap.stub":"来源库稍后推出 —— 长按打开。",
+    "rag.source.tap.stub":"核对需要已有回复。长按“来源”打开来源库。",
+    "rag.verify.needReply":"核对需要已有回复。长按“来源”打开来源库。",
+    "rag.verify.leave":"退出核对",
+    "rag.verify.pageTitle":"第 {0} 页",
+    "rag.verify.untagged":"无引用标记",
+    "rag.verify.missingPage":"第 {0} 页 · 来源中没有",
+    "rag.verify.pageAbsent":"{1} 没有第 {0} 页。该来源现有页：{2}",
+    "rag.verify.pageAbsentNoPages":"{1} 没有第 {0} 页，且未存储任何页。",
+    "rag.verify.overlapLabel":"上一页的重叠部分（仅作上下文）",
     "rag.vault.title":"来源",
     "rag.vault.empty":"还没有来源。",
     "rag.vault.kind.file":"文件",
@@ -7587,6 +7635,406 @@ function ragEmptyVaultClose(){
   if(el) el.classList.add("hide");
 }
 
+/* ============================ RAG verify overlay ============================
+   A post-mortem on a DETACHED COPY of the assistant bubbles already in
+   #messages. Display only: chat.messages and chat.sources are never written and
+   saveState() is never called from here. verifyOn is module-level RAM of exactly
+   the same kind as appMode — never serialized, so it dies with the page and a
+   forced kill cannot reopen verify.
+
+   NO MODEL CALL lives on this path. The page body is a lookup, not a selection
+   story: verifyPageBody() reads the transcript the ingest already stored. Nothing
+   here explains WHY a page was quoted. */
+
+/* The one flag. RAM only — no field on state, no field on any chat record. */
+let verifyOn = false;
+/* Which page the middle column is showing, {sourceId, page}. RAM only. */
+let verifySel = null;
+
+/* A citation tag is (name, page N). It may close a unit OR introduce what follows:
+   a tag with a trailing colon is the common case ("… (doc.md, page 3):" then a
+   list). So the tag is matched at the END of a unit OR at the end of the unit
+   minus a trailing colon/dash. A tag buried mid-sentence is still not a tag.
+   Returns null when the unit carries no tag. */
+function verifyTagOf(text){
+  const m = String(text || "").match(/\(([^()]*?),\s*page\s+(\d+)\)\s*[.!?,;:：、，—–-]?\s*$/i);
+  if(!m) return null;
+  const n = parseInt(m[2], 10);
+  if(!isFinite(n) || n <= 0) return null;
+  return { name: String(m[1] || "").trim(), page: n };
+}
+/* One hue per page number, so the same page always takes the same color. Hue
+   only — the tint's alpha comes from --vtag-bg's family so both themes read. */
+function verifyPageColor(page){
+  const n = parseInt(page, 10);
+  const hue = (Number.isFinite(n) ? n * 47 : 0) % 360;
+  return "hsla(" + hue + ", 70%, 50%, .18)";
+}
+/* Split one assistant message into renderable units: one per sentence and one per
+   bullet, in order.
+   A tag does not only color the unit it closes. It opens a citation run that
+   carries FORWARD: the tagged unit and every following unit keep that page's
+   color until the next tag appears. That is what makes the sentence introducing
+   "(doc.md, page 3):" and each bullet under it take page 3 as well. Units before
+   the first tag stay plain. No top-line note, no bold, no underline, no mark. */
+function verifyUnits(content){
+  const text = String(content || "");
+  if(!text) return [];
+  const out = [];
+  /* Block level first, so a bullet list stays a list of units. */
+  const blocks = text.split(/\n+/);
+  for(const block of blocks){
+    const raw = block.trim();
+    if(!raw) continue;
+    const bullet = raw.match(/^\s*(?:[-*•]|\d+[.)])\s+/);
+    if(bullet){
+      out.push({ text: raw, tag: verifyTagOf(raw) });
+      continue;
+    }
+    /* Sentence split. Keeps the terminator on the sentence it closes. */
+    const parts = raw.split(/(?<=[.!?。！？])\s+/);
+    for(const p of parts){
+      const s = p.trim();
+      if(!s) continue;
+      out.push({ text: s, tag: verifyTagOf(s) });
+    }
+  }
+  /* Carry forward. `cur` is the citation run currently open, or null before the
+     first tag. A unit's OWN tag updates the run; every unit then takes the run. */
+  let cur = null;
+  for(const u of out){
+    if(u.tag) cur = u.tag;
+    u.color = cur;            /* null = plain; the paint only tints a truthy color */
+  }
+  return out;
+}
+/* Re-entrancy guard: a second enter/clear in the same tick must not double-paint. */
+function verifyEnter(){
+  if(verifyOn) return;
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat) return;
+  /* "At least one assistant bubble" — read-only test over the live transcript. */
+  const hasReply = (chat.messages || []).some(m => m && m.role === "assistant" && String(m.content || "").trim());
+  if(!hasReply){
+    /* Loud, not silent: the tap says why it did nothing. Chat unchanged. */
+    flashStatus(t("rag.verify.needReply"), 1800);
+    return;
+  }
+  verifyOn = true;
+  verifySel = null;
+  verifyPaintCopy();
+  applyVerifyUI();
+}
+/* Paint the colored copy. This REBUILDS #messages' contents from the same
+   messages array renderMessages reads — it never writes the array. */
+function verifyPaintCopy(){
+  const box = document.getElementById("messages");
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!box || !chat) return;
+  box.innerHTML = "";
+  const wrap = document.createElement("div");
+  wrap.className = "msg-wrap verify-copy";
+  for(let i = 0; i < (chat.messages || []).length; i++){
+    const m = chat.messages[i];
+    if(!m || m.role !== "assistant" || !String(m.content || "").trim()){
+      /* Non-assistant rows keep their ordinary rendering; the copy is of the
+         assistant bubbles, the rest is context. */
+      wrap.appendChild(renderMessageEl(m, i));
+      continue;
+    }
+    const units = verifyUnits(m.content);
+    const bubble = renderMessageEl(m, i);
+    const contentEl = bubble.querySelector(".content");
+    if(contentEl && units.length){
+      contentEl.innerHTML = "";
+      for(const u of units){
+        const span = document.createElement("span");
+        /* u.color is the open citation run, so a unit with no tag of its own is
+           still tinted and tappable while a run is open. */
+        span.className = u.color ? "vunit vtagged" : "vunit";
+        if(u.color){
+          span.style.background = verifyPageColor(u.color.page);
+          span.dataset.verifyPage = String(u.color.page);
+          span.dataset.verifyName = u.color.name;
+        }
+        span.textContent = u.text;
+        contentEl.appendChild(span);
+        /* Plain separating space so the units still read as prose. */
+        contentEl.appendChild(document.createTextNode(" "));
+      }
+    }
+    wrap.appendChild(bubble);
+  }
+  box.appendChild(wrap);
+}
+/* A tap on a colored unit: copy its text into the composer (display-only) and
+   show that page's transcript in the middle column. */
+function verifyUnitTap(span){
+  const ta = document.getElementById("input");
+  if(ta) ta.value = span.textContent || "";
+  const page = parseInt(span.dataset.verifyPage, 10);
+  const name = span.dataset.verifyName || "";
+  verifySel = { sourceId: null, name: name, page: page };
+  const list = document.getElementById("messages");
+  if(list) list.classList.add("hide");
+  verifyRenderPage();
+}
+/* The tag name may carry a packed suffix the source row does not: a cited
+   "(API_資料留存政策.md.bin, page 3)" must resolve to the row named
+   "API_資料留存政策.md". Strip ONE trailing .bin (case-insensitive). */
+function verifyStripBin(name){
+  return String(name || "").trim().replace(/\.bin$/i, "");
+}
+/* The ROW's own page number. The bag stores pages as a 1-based array whose
+   entries carry their number in `index` (ingest writes {index:i+1, text, overlap,
+   figure, transcript, situating}) — there is NO `page` field on a page object.
+   Read that field, and only fall back to position when a row truly has no number. */
+function verifyPageNumberOf(p, arrayIdx){
+  if(p){
+    const n = Number(p.index);
+    if(isFinite(n) && n > 0) return n;
+    for(const k of ["page","number","no","pageNo","n"]){
+      const v = Number(p[k]);
+      if(isFinite(v) && v > 0) return v;
+    }
+  }
+  /* Last resort only: a row with no number field at all is 1-based by position. */
+  return (typeof arrayIdx === "number") ? arrayIdx + 1 : null;
+}
+/* Every string a row can be known by: its name, its id, its src (URL), its
+   filename stem, and the stored file reference. Compared on .bin-stripped forms. */
+function verifyRowAliases(s){
+  const out = [];
+  const push = (v)=>{
+    const raw = String(v == null ? "" : v).trim();
+    if(!raw) return;
+    for(const form of [raw, verifyStripBin(raw)]){
+      if(form && out.indexOf(form) < 0) out.push(form);
+    }
+  };
+  push(s.name);
+  push(s.id);
+  push(s.title);
+  push(s.src);
+  push(s.fileRef);
+  push(s.savedPath);
+  /* Filename stem of the last path segment: "dir/API_資料留存政策.md" -> base. */
+  const base = String(s.name || s.fileRef || s.src || "").split(/[\\/]/).pop() || "";
+  if(base){
+    push(base);
+    const stem = verifyStripBin(base).replace(/\.[A-Za-z0-9]{1,8}$/, "");
+    push(stem);
+  }
+  return out;
+}
+/* Two names match when either equals the other, or either contains the other.
+   Containment is what lets a cited ".bin" tag meet a row stored without it (and
+   vice versa) once equality on the stripped forms has already been tried. */
+function verifyNameMatches(tagName, alias){
+  const a = verifyStripBin(tagName);
+  const b = verifyStripBin(alias);
+  if(!a || !b) return false;
+  if(a === b) return true;
+  const la = a.toLowerCase(), lb = b.toLowerCase();
+  if(la === lb) return true;
+  return la.indexOf(lb) >= 0 || lb.indexOf(la) >= 0;
+}
+/* Match the ROW first, then the page.
+   Pass 1: a row whose alias matches the tag name, carrying the wanted page number.
+   Pass 2: a row whose alias matches the tag name (no page) — reported back so the
+           caller can say WHICH pages that row really has, instead of the miss copy.
+   Pass 3: an unnamed tag falls back to the page number alone.
+   Never indexes the array for the page number: that is verifyPageNumberOf's job. */
+function verifyLookup(sel){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  const rows = (chat && Array.isArray(chat.sources)) ? chat.sources : [];
+  const tagName = (sel && sel.name) || "";
+  const wantPage = Number(sel && sel.page);
+  const findPage = (s)=>{
+    if(!s || !Array.isArray(s.pages)) return null;
+    for(let i = 0; i < s.pages.length; i++){
+      const p = s.pages[i];
+      if(!p) continue;
+      if(verifyPageNumberOf(p, i) === wantPage) return { src: s, page: p };
+    }
+    return null;
+  };
+  if(tagName){
+    let nameRow = null;
+    for(const s of rows){
+      if(!s) continue;
+      const aliases = verifyRowAliases(s);
+      if(aliases.some(a => verifyNameMatches(tagName, a))){
+        if(!nameRow) nameRow = s;
+        const hit = findPage(s);
+        if(hit) return { hit: hit, nameRow: s, wantPage: wantPage };
+      }
+    }
+    /* The row is here but that page is not: report the row and its real pages. */
+    if(nameRow){
+      return { hit: null, nameRow: nameRow, wantPage: wantPage,
+               pages: verifyRowPageNumbers(nameRow) };
+    }
+    return { hit: null, nameRow: null, wantPage: wantPage };
+  }
+  /* No source named in the tag: the page number alone is the only handle. */
+  for(const s of rows){
+    const hit = findPage(s);
+    if(hit) return { hit: hit, nameRow: s, wantPage: wantPage };
+  }
+  return { hit: null, nameRow: null, wantPage: wantPage };
+}
+/* The page numbers a row actually has, in order — used by the miss copy so a
+   name-hit/page-miss names the pages that exist instead of "not in the sources". */
+function verifyRowPageNumbers(s){
+  if(!s || !Array.isArray(s.pages)) return [];
+  const out = [];
+  for(let i = 0; i < s.pages.length; i++){
+    const n = verifyPageNumberOf(s.pages[i], i);
+    if(n != null) out.push(n);
+  }
+  return out;
+}
+/* Kept as the thin adapter the rest of the module already calls. */
+function verifyPageRecord(sel){
+  const r = verifyLookup(sel);
+  return r.hit;
+}
+/* The whole page body: the non-overlap text from ragPageBody() when it exists,
+   else the verbatim transcript (an image page's full body lives there). Never the
+   title, and never the miss copy. */
+function verifyPageBodyText(p){
+  if(!p) return "";
+  let body = "";
+  if(typeof ragPageBody === "function"){
+    try{ body = String(ragPageBody(p) || ""); }catch(_){ body = ""; }
+  }
+  if(!body) body = String(p.text || "");
+  if(!body) body = String(p.transcript || "");
+  return body;
+}
+function verifyRenderPage(){
+  const head = document.getElementById("verifyPageHead");
+  const body = document.getElementById("verifyPageBody");
+  const view = document.getElementById("verifyPage");
+  if(!head || !body || !view) return;
+  head.textContent = "";
+  body.textContent = "";
+  if(!verifySel){
+    view.classList.add("hide");
+    return;
+  }
+  const sel = verifySel;
+  const res = verifyLookup(sel);
+  const found = res.hit;
+  view.classList.remove("hide");
+  /* The header shows the ROW's real name once a row matched — never the raw .bin
+     tag as the only title. Only a no-row-at-all miss falls back to the tag. */
+  const rowName = res.nameRow ? String(res.nameRow.name || res.nameRow.src || res.nameRow.id || "") : "";
+  const shownName = rowName || (sel.name || "");
+  head.textContent = t("rag.verify.pageTitle", sel.page) + (shownName ? " · " + shownName : "");
+  if(!found){
+    if(res.nameRow){
+      /* The row matched on name but not on page: say which pages it really has.
+         This is deliberately NOT the "not in the sources" copy — the source IS in
+         the sources, this page number is not. */
+      const nos = (res.pages || []).join(", ");
+      body.textContent = nos
+        ? t("rag.verify.pageAbsent", sel.page, shownName, nos)
+        : t("rag.verify.pageAbsentNoPages", sel.page, shownName);
+      return;
+    }
+    /* No row matched at all: the tag is shown and there is no body. */
+    body.textContent = t("rag.verify.missingPage", sel.page);
+    return;
+  }
+  const p = found.page;
+  /* The overlap is shown AND labelled, then the rest of the page text — the WHOLE
+     page, not just the title. ragPageBody() gives the non-overlap body, which is
+     what the index and the packer treat as evidence. */
+  if(p.overlap){
+    const lab = document.createElement("span");
+    lab.className = "verify-overlap-label";
+    lab.textContent = t("rag.verify.overlapLabel") + "\n";
+    const ov = document.createElement("span");
+    ov.className = "verify-overlap";
+    ov.textContent = String(p.overlap);
+    body.appendChild(lab);
+    body.appendChild(ov);
+    body.appendChild(document.createTextNode("\n\n"));
+  }
+  const main = document.createElement("span");
+  const bodyText = verifyPageBodyText(p);
+  main.textContent = bodyText || (p.figure ? "FIGURE" : "");
+  body.appendChild(main);
+}
+/* The one clear. Idempotent: a second call is a no-op. Colors die, the composer
+   clears, the list returns, and the triangle points right again. */
+function verifyClear(){
+  const wasOn = verifyOn;
+  verifyOn = false;
+  verifySel = null;
+  const view = document.getElementById("verifyPage");
+  if(view) view.classList.add("hide");
+  const list = document.getElementById("messages");
+  if(list) list.classList.remove("hide");
+  const ta = document.getElementById("input");
+  if(ta){
+    ta.value = "";
+    ta.readOnly = false;
+    if(typeof autoresize === "function") autoresize(ta);
+  }
+  applyVerifyUI();
+  if(!wasOn) return;          /* already clear: no repaint, no churn */
+  /* Repaint the ordinary transcript only when we were actually in verify. */
+  if(typeof renderMessages === "function") renderMessages();
+}
+/* Everything that depends on the flag, in one place. The send button is pointed
+   at the clear here — syncComposerUI is deliberately NOT taught a verify mode,
+   because it rebinds the button to sendMessage on every stream transition. */
+function applyVerifyUI(){
+  const root = document.documentElement;
+  if(root) root.classList.toggle("verify-on", !!verifyOn);
+  const ta = document.getElementById("input");
+  if(ta){
+    ta.readOnly = !!verifyOn;
+    if(verifyOn) ta.setAttribute("aria-readonly", "true");
+    else ta.removeAttribute("aria-readonly");
+  }
+  const btn = document.getElementById("sendBtn");
+  if(!btn) return;
+  if(verifyOn){
+    /* Same triangle, rotated anticlockwise 90° by CSS to point up. */
+    btn.classList.add("verify-exit");
+    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3.2 20.8V13.2L15.1 12 3.2 10.8V3.2L22 12Z"/></svg>';
+    btn.title = t("rag.verify.leave");
+    btn.setAttribute("aria-label", t("rag.verify.leave"));
+    /* Never sendMessage. A press leaves. */
+    btn.onclick = (e)=>{ if(e) e.preventDefault(); verifyClear(); };
+  }else{
+    btn.classList.remove("verify-exit");
+    /* While streaming, syncComposerUI owns the button (abortStream). Do not
+       clobber Stop: only restore the plain send binding when idle. */
+    const streaming = (typeof activeStreams !== "undefined" && typeof state !== "undefined")
+      && activeStreams.has(state.activeChatId);
+    if(streaming){ if(typeof syncComposerUI === "function") syncComposerUI(); return; }
+    if(typeof syncComposerUI === "function") syncComposerUI();
+  }
+}
+/* The tap handler for colored units, bound once on #messages. */
+function verifyWireUnitTaps(){
+  const box = document.getElementById("messages");
+  if(!box || box.dataset.verifyTaps) return;
+  box.dataset.verifyTaps = "1";
+  box.addEventListener("click", (e)=>{
+    if(!verifyOn) return;
+    const span = e.target && e.target.closest ? e.target.closest(".vunit.vtagged") : null;
+    if(!span) return;
+    e.preventDefault(); e.stopPropagation();
+    verifyUnitTap(span);
+  });
+}
+
 /* ======================= RAG ingest (once per source) =======================
    Plain text winning over everything else: read bytes, split into pages, make a
    keyword index, and (for a page that carries an image) one vision pass that
@@ -11290,6 +11738,10 @@ async function sendMessage(){
      syncComposerUI, because that re-binds the button on every stream transition and
      would fight the Stop button while streaming. */
   if(typeof ragVaultBlockSend === "function" && ragVaultBlockSend()) return;
+  /* Verify is a display-only post-mortem: a press must never reach the wire. Same
+     one-line shape as the vault gate above, and above the empty-input return so it
+     holds even with text in the composer. */
+  if(typeof verifyOn !== "undefined" && verifyOn) return;
   if(!text && pendingAttachments.length===0) return;
   let chat = currentChat();
   if(!chat){ newChat(); chat = currentChat(); }
@@ -12372,6 +12824,9 @@ function setAppMode(mode){
   // Which chat was on screen before the switch — the debug overlay is kept open when the
   // switch lands back on this same chat (slice 6: a mode peek must not close the panel).
   const debugChatIdBeforeSwitch = state.activeChatId;
+  /* Any mode switch leaves verify by the same clear as the up-triangle. Chat,
+     Plan, Code and RAG-again all land here, so they share one exit. */
+  if(typeof verifyOn !== "undefined" && verifyOn) verifyClear();
   // Remember which session was active in the mode we leave
   setActiveIdForMode(currentModeKey(), state.activeChatId);
 
@@ -20477,6 +20932,10 @@ function chatDebugRender(){
 }
 function closeAllOverlays(except){
   const skip = except || "";
+  /* Verify rides this same stack: the host walks its overlays on system back, so
+     registering the clear here is what makes Back LEAVE verify rather than send.
+     The clear is idempotent, so a back press with verify off is a no-op. */
+  if(typeof verifyOn !== "undefined" && verifyOn && skip !== "verifyPage") verifyClear();
   const hide = (id)=>{
     if(skip === id) return;
     const el = document.getElementById(id);
@@ -20587,6 +21046,10 @@ function init(){
     else appMode = "general";
   }
   applyModeUI();
+  /* Verify's unit taps ride #messages by delegation, bound once. verifyOn is
+     module-level RAM that starts false on every load, so a relaunch — graceful or
+     forced — always opens normal RAG, never verify. */
+  if(typeof verifyWireUnitTaps === "function") verifyWireUnitTaps();
   renderChatList(); renderMessages(); updateTopBar();
   updateNewChatBtnLabel();
   renderSaveDebugPanel();
@@ -21153,9 +21616,11 @@ async function handoffPlanToCode(){
       if(msg) flashStatus(msg, 1800);
     };
     if(inRag){
-      /* RAG's Source door is a stub this slice: the tap must not arm search and must
-         not touch state.general.webSearch. Adding a source is the hold, below. */
-      flashStatus(t("rag.source.tap.stub"), 1800);
+      /* RAG's Source door: a short tap enters verify when the active chat already
+         has an assistant reply; with no reply it flashes why. It must never arm
+         search and must never touch state.general.webSearch. The hold (below) is
+         untouched and still opens the vault. */
+      verifyEnter();
       return;
     }
     if(inCode){
