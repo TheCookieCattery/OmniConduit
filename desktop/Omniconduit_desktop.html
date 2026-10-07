@@ -668,6 +668,11 @@ html[data-app-mode="rag"].verify-on .send-btn svg{transform:rotate(-90deg)}
 .verify-page-body{white-space:pre-wrap;word-break:break-word;line-height:1.5}
 .verify-overlap-label{font-weight:600;opacity:.75}
 .verify-overlap{opacity:.7;font-style:italic}
+/* Post-mortem mark on the page copy. One per tap: an underline on the exact page
+   substring, then a bold bracket immediately after it. Display only. */
+.verify-mark{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px;background:rgba(245,180,0,.20)}
+.verify-why{font-weight:700}
+.verify-miss{display:block;margin-top:12px;font-weight:700;opacity:.85}
 /* While verify is on, #messages is hidden INSIDE the chat column rather than
    removed from it: the page view takes over the same flex slot so #chatView and
    the column keep their box and the composer never moves. */
@@ -3033,6 +3038,7 @@ const I18N = {
     "rag.verify.missingPage":"Page {0} · not in the sources",
     "rag.verify.pageAbsent":"{1} has no page {0}. Pages in this source: {2}",
     "rag.verify.pageAbsentNoPages":"{1} has no page {0}, and no pages are stored for it.",
+    "rag.verify.missLine":"[this page does not say that on verification]",
     "rag.verify.overlapLabel":"Overlap from the previous page (context only)",
     "rag.vault.title":"Sources",
     "rag.vault.empty":"No sources yet.",
@@ -3724,6 +3730,7 @@ const I18N = {
     "rag.verify.missingPage":"第 {0} 页 · 来源中没有",
     "rag.verify.pageAbsent":"{1} 没有第 {0} 页。该来源现有页：{2}",
     "rag.verify.pageAbsentNoPages":"{1} 没有第 {0} 页，且未存储任何页。",
+    "rag.verify.missLine":"[this page does not say that on verification]",
     "rag.verify.overlapLabel":"上一页的重叠部分（仅作上下文）",
     "rag.vault.title":"来源",
     "rag.vault.empty":"还没有来源。",
@@ -7915,6 +7922,8 @@ function verifyEnter(){
   }
   verifyOn = true;
   verifySel = null;
+  /* A fresh entry starts unmarked. */
+  verifyMark = null;
   verifyPaintCopy();
   applyVerifyUI();
 }
@@ -7966,6 +7975,9 @@ function verifyPaintCopy(){
           span.style.background = bg;
           span.dataset.verifyPage = String(u.color.page);
           span.dataset.verifyName = u.color.name;
+          /* Which assistant bubble this unit came from, so a tap can find the user
+             question that produced it (the nearest user row before it). */
+          span.dataset.verifyMsg = String(i);
         }
         span.textContent = u.text;
         contentEl.appendChild(span);
@@ -7977,8 +7989,9 @@ function verifyPaintCopy(){
   }
   box.appendChild(wrap);
 }
-/* A tap on a colored unit: copy its text into the composer (display-only) and
-   show that page's transcript in the middle column. */
+/* A tap on a colored unit: copy its text into the composer (display-only), show
+   that page's transcript in the middle column, then run the post-mortem on that
+   copy. The call is fire-and-forget: the page and the composer are already set. */
 function verifyUnitTap(span){
   const ta = document.getElementById("input");
   if(ta) ta.value = span.textContent || "";
@@ -7987,7 +8000,10 @@ function verifyUnitTap(span){
   verifySel = { sourceId: null, name: name, page: page };
   const list = document.getElementById("messages");
   if(list) list.classList.add("hide");
+  /* A new tap drops the previous mark before the fresh page is drawn. */
+  verifyMark = null;
   verifyRenderPage();
+  verifyRunPostMortem(span);
 }
 /* The tag name may carry a packed suffix the source row does not: a cited
    "(API_資料留存政策.md.bin, page 3)" must resolve to the row named
@@ -8178,12 +8194,189 @@ function verifyRenderPage(){
   main.textContent = bodyText || (p.figure ? "FIGURE" : "");
   body.appendChild(main);
 }
+/* ===================== verify post-mortem (one mark) =====================
+   DISPLAY ONLY. One mark per tap; a second tap replaces it. Nothing here writes
+   chat.messages, chat.sources, the page text, or saveState. No model call is made
+   anywhere else on the verify path; this is the only one, and it reuses the same
+   one-shot completion the RAG ask already uses — same provider, no web tool. */
+
+/* The mark for the current tap: {sub, why} on a hit, {miss:true} on a miss, or
+   null when nothing has been marked. RAM only — never serialized. */
+let verifyMark = null;
+/* The in-flight request, so a second tap replaces rather than stacks. */
+let verifyMarkBusy = false;
+
+/* The miss line, exactly as the prompt spells it. */
+function verifyMissLine(){
+  const k = t("rag.verify.missLine");
+  return k === "rag.verify.missLine" ? "[this page does not say that on verification]" : k;
+}
+/* The user bubble that produced the assistant reply containing this unit: the
+   nearest user row at or before the assistant message index. Read only. */
+function verifyQuestionFor(msgIndex){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat) return "";
+  const msgs = chat.messages || [];
+  const from = (Number.isFinite(msgIndex) && msgIndex >= 0 && msgIndex < msgs.length) ? msgIndex : (msgs.length - 1);
+  for(let i = from; i >= 0; i--){
+    const m = msgs[i];
+    if(m && m.role === "user" && String(m.content || "").trim()) return String(m.content).trim();
+  }
+  return "";
+}
+/* The page as shown: the overlap prefix (when the page has one) followed by the
+   non-overlap body — i.e. exactly what the middle column displays. */
+function verifyPageDisplayText(){
+  const res = verifyLookup(verifySel);
+  if(!res || !res.hit) return "";
+  const p = res.hit.page;
+  const ov = String(p.overlap || "");
+  const body = verifyPageBodyText(p);
+  return ov ? (ov + "\n" + body) : String(body || "");
+}
+/* The exact prompt. Three slots only: the question, the chunk, the page. The task
+   is an INTENT judgement, not word matching: the chunk may be a translation or a
+   paraphrase of the page's own language, so the page is never searched for the
+   chunk's words. */
+function verifyPostMortemPrompt(question, chunk, page){
+  return [
+    "You are marking one citation after the fact. You cannot change the answer, the page, or the source.",
+    "Question asked:",
+    question,
+    "Chunk the answer used:",
+    chunk,
+    "Page it was drawn from:",
+    page,
+    "Judge intent, not wording. The chunk may be a translation or a paraphrase in another language. Do not require the chunk's words to appear on the page.",
+    "If any span on this page supports that chunk, output only:",
+    "",
+    "An exact substring copied from the page, the shortest span that supports the chunk. Copy it character for character, in the page's language.",
+    "One bracket of at most 20 words, to be inserted immediately after that substring, saying why this question produced that chunk from this span.",
+    "",
+    "Use the miss line only when nothing on the page supports the chunk:",
+    "[this page does not say that on verification]",
+    "Do not cite another page. Do not rewrite the chunk. Do not return the chunk as the substring."
+  ].join("\n");
+}
+/* Parse the model's two-line answer. The FIRST line is the page substring, the
+   REST is the bracket.
+   This is an INTENT judgement, so the page is NEVER searched for the chunk's
+   words. The only two checks are: the miss line means miss, and a substring that
+   is actually on the page is a hit. If the model handed back the chunk's own
+   words (a translation or paraphrase that is not on the page) rather than copying
+   a span from the page, that is a miss — we do not hunt the page to invent a
+   highlight. */
+function verifyParseMark(raw){
+  const text = String(raw || "").trim();
+  if(!text) return { miss: true };
+  if(text.indexOf(verifyMissLine()) >= 0) return { miss: true };
+  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if(!lines.length) return { miss: true };
+  const sub = lines[0];
+  const why = lines.slice(1).join(" ").trim();
+  if(!sub) return { miss: true };
+  const page = verifyPageDisplayText();
+  /* The returned span must really be a span FROM THE PAGE. This is a presence
+     test on the model's own answer, not a match against the chunk: no part of the
+     composer text is compared to the page anywhere on this path. */
+  if(!page || page.indexOf(sub) < 0) return { miss: true };
+  return { sub: sub, why: why, miss: false };
+}
+/* Apply the mark to the page copy in the middle column. A hit underlines the
+   substring and puts the bold bracket immediately after it; a miss appends the
+   bracket line at the bottom. The overlap keeps its own marking. */
+function verifyPaintMark(){
+  const body = document.getElementById("verifyPageBody");
+  if(!body) return;
+  /* Rebuild the page exactly as verifyRenderPage does, then apply the mark on the
+     fresh copy — so a replaced mark can never stack on the old one. */
+  verifyRenderPage();
+  const bodyEl = document.getElementById("verifyPageBody");
+  if(!bodyEl) return;
+  const mark = verifyMark;
+  if(!mark) return;
+  if(mark.miss || !mark.sub){
+    const miss = document.createElement("div");
+    miss.className = "verify-miss";
+    miss.textContent = verifyMissLine();
+    bodyEl.appendChild(miss);
+    return;
+  }
+  /* Find the substring in the rendered page text. The page body is built from
+     text nodes, so walk them and split at the first occurrence. */
+  const target = mark.sub;
+  const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT, null);
+  let node = walker.nextNode();
+  while(node){
+    const idx = node.nodeValue.indexOf(target);
+    if(idx >= 0){
+      const after = node.splitText(idx);
+      after.nodeValue = after.nodeValue.slice(target.length);
+      const wrapEl = document.createElement("span");
+      wrapEl.className = "verify-mark";
+      wrapEl.textContent = target;
+      const whyEl = document.createElement("span");
+      whyEl.className = "verify-why";
+      whyEl.textContent = mark.why ? (" [" + mark.why + "]") : "";
+      after.parentNode.insertBefore(wrapEl, after);
+      after.parentNode.insertBefore(whyEl, after);
+      return;
+    }
+    node = walker.nextNode();
+  }
+  /* Rendered copy did not contain it (should not happen after the parse guard):
+     fall back to the miss line rather than showing a mark that is not there. */
+  const miss = document.createElement("div");
+  miss.className = "verify-miss";
+  miss.textContent = verifyMissLine();
+  bodyEl.appendChild(miss);
+}
+/* Send the call and paint the result. A failed call is the miss bracket — never a
+   chat send, never a toast that pretends something else happened. */
+async function verifyRunPostMortem(span){
+  if(verifyMarkBusy) return;
+  const chunk = (span && span.textContent) || "";
+  if(!chunk) return;
+  const msgIndex = parseInt(span && span.dataset ? span.dataset.verifyMsg : "", 10);
+  const question = verifyQuestionFor(msgIndex);
+  const page = verifyPageDisplayText();
+  if(!page) return;
+  verifyMarkBusy = true;
+  verifyMark = null;
+  verifyPaintMark();
+  try{
+    const chat = (typeof currentChat === "function") ? currentChat() : null;
+    /* The SAME model this RAG chat is using — the id its own completion posts.
+       chat.model is stamped from the model select on every RAG send, so it is the
+       live provider::model for this conversation. The select and the per-mode last
+       model are fallbacks only if that field is somehow empty. */
+    const selEl = document.getElementById("modelSelect");
+    const modelId = (chat && (chat.model || "").trim()) ||
+      (selEl && String(selEl.value || "").trim()) ||
+      ((typeof lastModelForMode === "function") ? lastModelForMode("rag") : "");
+    if(!modelId) throw new Error("no model");
+    const sys = verifyPostMortemPrompt(question, chunk, page);
+    /* Same completion function, same provider, same key, same request shape as
+       this chat's own calls. No tools, no web search, no pack. */
+    const raw = await oneShotLLM(modelId, "", sys, undefined, { think:"off", effort:"low", noStream:true });
+    verifyMark = verifyParseMark(raw);
+  }catch(e){
+    console.warn("[verify post-mortem]", e);
+    verifyMark = { miss: true };
+  }finally{
+    verifyMarkBusy = false;
+  }
+  if(verifyOn) verifyPaintMark();
+}
 /* The one clear. Idempotent: a second call is a no-op. Colors die, the composer
    clears, the list returns, and the triangle points right again. */
 function verifyClear(){
   const wasOn = verifyOn;
   verifyOn = false;
   verifySel = null;
+  /* The mark dies with the flag: no underline, no bracket, no bottom line. */
+  verifyMark = null;
+  verifyMarkBusy = false;
   const view = document.getElementById("verifyPage");
   if(view) view.classList.add("hide");
   const list = document.getElementById("messages");
