@@ -24,6 +24,11 @@ import org.json.JSONObject
  * sanitized folder, which may carry one "/" for the two parents above and otherwise
  * collapses to a single segment. Names are always single segments. A one-shot migration
  * pulls legacy Android/data/.../files/htmlshell files into Download/OmniConduit.
+ *
+ * saveUserFile() is the SECOND, deliberate pipe: a micro-app's user-visible save writes
+ * MediaStore Downloads only (Download/OmniConduit/<slug>/ by default, or the Download
+ * root) and returns the relative path it really used. It never touches app-files, so it
+ * reports no Android/data path; readUserFile() reads it back from the same public tree.
  */
 class HtmlShellBridge(private val context: Context) {
 
@@ -98,6 +103,72 @@ class HtmlShellBridge(private val context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "saveFileToDownloads failed", e)
             fail(e.message ?: "unknown error")
+        }
+    }
+
+    /**
+     * JS API: window.HtmlShell.saveUserFile(name, base64, mime, dest, folder) -> String
+     * A USER-VISIBLE save for micro-apps, written to MediaStore Downloads and nowhere
+     * else. Unlike saveFile() this never touches Android/data app-files, so the path it
+     * returns is one the user can actually browse.
+     *
+     * dest: "subfolder" (or anything else) -> Download/OmniConduit/<folder>/
+     *       "root"                         -> Download/
+     * Returns {"ok":true, "relativePath":"Download/OmniConduit/<slug>", "name":..., ...}
+     * where relativePath is the RELATIVE_PATH actually written. On failure it returns
+     * {"ok":false,"error":...} and NO path — never an app-files fallback, never a guess.
+     */
+    @JavascriptInterface
+    fun saveUserFile(name: String?, base64: String?, mime: String?, dest: String?, folder: String?): String {
+        return try {
+            if (name.isNullOrBlank()) return fail("empty filename")
+            if (base64.isNullOrBlank()) return fail("empty content")
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            val mimeType = mime?.takeIf { it.isNotBlank() } ?: HtmlShellSaver.guessMime(name)
+            val target = HtmlShellSaver.parseUserSaveDest(dest)
+            val saved = HtmlShellSaver.saveUserFileToDownloads(
+                context, bytes, name, mimeType, target, folder
+            )
+            Log.i(TAG, "saveUserFile dest=$target rel=${saved.relativePath} (${bytes.size} bytes)")
+            JSONObject()
+                .put("ok", true)
+                .put("relativePath", saved.relativePath)
+                .put("name", saved.name)
+                .put("mime", saved.mime)
+                .put("size", saved.size)
+                .toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "saveUserFile failed", e)
+            fail(e.message ?: "unknown error")
+        }
+    }
+
+    /**
+     * JS API: window.HtmlShell.readUserFile(name, relativePath) -> String (JSON object)
+     * Read back ONE file by the relative path saveUserFile reported, from MediaStore
+     * Downloads ONLY. Deliberately does NOT consult app-files first (readFile does), so a
+     * public save is never shadowed by a stale app-files copy with the same slug+name.
+     */
+    @JavascriptInterface
+    fun readUserFile(name: String?, relativePath: String?): String {
+        return try {
+            val clean = validateFileName(name)
+                ?: return fail("invalid filename: single path segment only (no / \\ .. or control chars)")
+            val hit = HtmlShellSaver.readUserFileFromDownloads(context, clean, relativePath.orEmpty())
+                ?: return fail("not found: $clean in ${relativePath.orEmpty()}")
+            if (hit.size > MAX_READ_BYTES) return fail("file too large: ${hit.size} bytes exceeds $MAX_READ_BYTES")
+            val bytes = HtmlShellSaver.readBytes(context, hit) ?: return fail("read failed: $clean")
+            JSONObject()
+                .put("ok", true)
+                .put("name", hit.name)
+                .put("relativePath", relativePath.orEmpty())
+                .put("mime", hit.mime.ifEmpty { HtmlShellSaver.guessMime(hit.name) })
+                .put("size", bytes.size)
+                .put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                .toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "readUserFile failed", e)
+            fail(e.message ?: "read failed")
         }
     }
 

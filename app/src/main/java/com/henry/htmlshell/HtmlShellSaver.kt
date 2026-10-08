@@ -71,6 +71,9 @@ object HtmlShellSaver {
     /** MediaStore RELATIVE_PATH prefix, e.g. "Download/OmniConduit/". */
     private val RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/OmniConduit/"
 
+    /** MediaStore RELATIVE_PATH for the system Downloads ROOT, e.g. "Download/". */
+    private val RELATIVE_ROOT = Environment.DIRECTORY_DOWNLOADS + "/"
+
     /** Legacy prefix for files saved under the old htmlshell folder. Read-only fallback. */
     private val LEGACY_RELATIVE_BASE = Environment.DIRECTORY_DOWNLOADS + "/htmlshell/"
 
@@ -174,6 +177,102 @@ object HtmlShellSaver {
         out.parentFile?.mkdirs()
         out.writeBytes(bytes)
         return Result(out, out.absolutePath, "")
+    }
+
+    // ---------------- Public user-file saves (MicroApp.saveUserFile) ----------------
+    //
+    // A SECOND, DELIBERATE pipe beside save(). save() owns app-owned library writes and
+    // keeps its no-fallback throw; this one owns USER-VISIBLE saves and must never touch
+    // app-files, so a caller can promise the user a path they can browse. Two destinations:
+    //   "subfolder" (default) -> Download/OmniConduit/<slug>/   (reuses saveToDownloads)
+    //   "root"                -> Download/                       (reuses saveToSystemDownloads)
+    // The relative path returned is the one MediaStore was actually given, so a caller
+    // never has to compose (and therefore never has to lie about) the location.
+
+    /** Destination selector for saveUserFileToDownloads(). */
+    enum class UserSaveDest { SUBFOLDER, ROOT }
+
+    /** Parsed destination: unknown/blank input -> SUBFOLDER (the documented default). */
+    fun parseUserSaveDest(raw: String?): UserSaveDest =
+        if (raw?.trim().equals("root", ignoreCase = true)) UserSaveDest.ROOT else UserSaveDest.SUBFOLDER
+
+    /**
+     * A public save and the path it really used. relativePath is the MediaStore
+     * RELATIVE_PATH with its trailing "/" removed, e.g. "Download/OmniConduit/md-truncator"
+     * or "Download" — always the value handed to the store, never a recomposed guess.
+     */
+    data class UserSave(
+        val relativePath: String,
+        val name: String,
+        val mime: String,
+        val size: Long
+    )
+
+    /**
+     * MediaStore Downloads writer for MicroApp.saveUserFile(). Reuses the two existing
+     * writers rather than adding a third: saveToDownloads for the OmniConduit subfolder,
+     * saveToSystemDownloads for the Download root. Both already clear IS_PENDING and
+     * overwrite a same-folder+name row in place.
+     *
+     * Never falls back to app-files and never fabricates a path: on API 29+ a failed
+     * insert throws out of saveToDownloads()/saveToSystemDownloads() and the bridge turns
+     * that into {"ok":false,...}. Pre-Q writes the public Downloads dir directly (no
+     * MediaStore row), which is the same pre-Q behaviour the rest of the class has.
+     */
+    fun saveUserFileToDownloads(
+        context: Context,
+        bytes: ByteArray,
+        name: String,
+        mime: String,
+        dest: UserSaveDest,
+        folder: String?
+    ): UserSave {
+        val safeName = sanitizeName(name)
+        val mimeType = mime.ifBlank { guessMime(safeName) }
+        val slug = sanitizeSegment(folder.orEmpty()).ifBlank { DRAFTS_FOLDER }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return when (dest) {
+                UserSaveDest.ROOT -> {
+                    saveToSystemDownloads(context, bytes, safeName, mimeType)
+                    UserSave(RELATIVE_ROOT.trimEnd('/'), safeName, mimeType, bytes.size.toLong())
+                }
+                UserSaveDest.SUBFOLDER -> {
+                    saveToDownloads(context, bytes, safeName, mimeType, slug)
+                    UserSave((RELATIVE_BASE + slug).trimEnd('/'), safeName, mimeType, bytes.size.toLong())
+                }
+            }
+        }
+        // Pre-Q: public Downloads, real directories, no MediaStore row. No relative path is
+        // claimed because no MediaStore RELATIVE_PATH exists on this path.
+        val base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val dir = when (dest) {
+            UserSaveDest.ROOT -> base
+            UserSaveDest.SUBFOLDER -> File(base, "OmniConduit/$slug")
+        }
+        dir.mkdirs()
+        File(dir, safeName).writeBytes(bytes)
+        return UserSave("", safeName, mimeType, bytes.size.toLong())
+    }
+
+    /**
+     * Read back ONE file by the relative path a UserSave reported, from MediaStore
+     * Downloads ONLY. This is the deliberate counterpart to list()/find(): those try
+     * app-files first, which would shadow a public save that shares a name with a stale
+     * app-files copy of the same slug. Only saveUserFile callers use this.
+     *
+     * relPath is the exact string UserSave.relativePath returned, but it is still
+     * re-validated here (single "Download/..." prefix, no traversal) so a page cannot
+     * aim this at an arbitrary directory.
+     */
+    fun readUserFileFromDownloads(context: Context, name: String, relPath: String): StoredFile? {
+        val safeName = sanitizeName(name)
+        val rel = relPath.trim().trimEnd('/')
+        if (rel != RELATIVE_ROOT.trimEnd('/') && !rel.startsWith(RELATIVE_BASE.trimEnd('/') + "/")) return null
+        if (rel.contains("..") || rel.any { it < ' ' }) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        // folder "" -> the exact-match branch with base + "" + "/" == rel + "/", which is
+        // the RELATIVE_PATH UserSave reported. Passing null here would widen it to a LIKE.
+        return findFromDownloadsBase(context, safeName, "", rel + "/")
     }
 
     /** List files. On Q+: app-files root FIRST (Android/data/<pkg>/files/...), then the old
