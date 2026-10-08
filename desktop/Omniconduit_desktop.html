@@ -553,7 +553,17 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
   border-color:transparent;
   box-shadow:none;
 }
-.composer.glitter-press::after{
+/* The verify post-mortem reuses the SAME plan→code handoff glitter: the circling
+   sweep on the MIDDLE COLUMN FRAME, for the duration of the intent call only. No
+   new spinner — same keyframes, same conic sweep, same mask. The class goes on
+   #verifyFrame (the visible bordered box), never on the scrolling #verifyPage,
+   whose overflow would clip an ::after sitting at inset:-2px. */
+.verify-frame.glitter-press{
+  border-color:transparent;
+  box-shadow:none;
+}
+.composer.glitter-press::after,
+.verify-frame.glitter-press::after{
   content:"";
   position:absolute;
   inset:-2px;
@@ -593,6 +603,7 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
 @media (prefers-reduced-motion:reduce){
   .composer.glitter-press::after{ animation:none; background:#c26a12; }
   .composer.glitter-press.glitter-debug::after{ animation:none; background:#1d8f85; }
+  .verify-frame.glitter-press::after{ animation:none; background:#c26a12; }
 }
 /* Chat photo thumbnails: 550ms long-press to save. Same amber palette, same
    glitter-spin keyframes as the Plan→Code composer hold — do not fork.
@@ -661,18 +672,27 @@ html[data-app-mode="rag"].verify-on .send-btn svg{transform:rotate(-90deg)}
 .msg-wrap.verify-copy .vunit{cursor:pointer;border-radius:4px;padding:0 2px;margin:0 -2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .msg-wrap.verify-copy .vunit.vtagged{background:var(--vtag-bg)}
 .msg-wrap.verify-copy .vunit.vtagged:hover{filter:brightness(1.08)}
-.verify-page{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:20px 0;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+/* The visible middle-column frame. Same border treatment as .composer (border +
+   radius + relative) so the shared glitter sweep has an identical ring to run on.
+   The frame is the flex child; the scroller lives inside it.
+   overflow stays visible on purpose: the glitter ::after sits at inset:-2px and
+   would be clipped by a hidden/clipped overflow. */
+.verify-frame{flex:1;min-height:0;display:flex;flex-direction:column;margin:12px 16px;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;position:relative;overflow:visible}
+.verify-frame.hide{display:none !important}
+.verify-page{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:14px 0;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .verify-page-inner{max-width:840px;margin:0 auto;padding:0 20px;box-sizing:border-box}
-.verify-page.hide{display:none !important}
 .verify-page-head{font-weight:600;margin-bottom:8px}
 .verify-page-body{white-space:pre-wrap;word-break:break-word;line-height:1.5}
 .verify-overlap-label{font-weight:600;opacity:.75}
 .verify-overlap{opacity:.7;font-style:italic}
-/* Post-mortem mark on the page copy. One per tap: an underline on the exact page
-   substring, then a bold bracket immediately after it. Display only. */
-.verify-mark{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px;background:rgba(245,180,0,.20)}
-.verify-why{font-weight:700}
-.verify-miss{display:block;margin-top:12px;font-weight:700;opacity:.85}
+/* Post-mortem mark on the page copy. One per tap: a background highlight on the
+   exact page substring, then a bold bracket immediately after it. The highlight's
+   color is set INLINE from the tapped span (no fixed color here), and there is no
+   underline. The bracket and the miss line read as user text — the same color a
+   user bubble uses — not the span color and not a muted gray. */
+.verify-mark{border-radius:3px;padding:0 1px}
+.verify-why{font-weight:700;color:var(--user-text)}
+.verify-miss{display:block;margin-top:12px;font-weight:700;color:var(--user-text)}
 /* While verify is on, #messages is hidden INSIDE the chat column rather than
    removed from it: the page view takes over the same flex slot so #chatView and
    the column keep their box and the composer never moves. */
@@ -1245,11 +1265,17 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
       <!-- RAG verify page view. Occupies the middle column while verify is on:
            #messages is hidden and this shows one page's transcript from
-           chat.sources[].pages[]. Painted from the source record, never stored. -->
-      <div class="verify-page hide" id="verifyPage">
-        <div class="verify-page-inner">
-          <div class="verify-page-head" id="verifyPageHead"></div>
-          <div class="verify-page-body" id="verifyPageBody"></div>
+           chat.sources[].pages[]. Painted from the source record, never stored.
+           #verifyFrame is the visible bordered box (the middle column's frame).
+           It — not the scrolling #verifyPage — is what carries .glitter-press, so
+           the circling sweep has a ring to run on and is never clipped by the
+           scroller's overflow. -->
+      <div class="verify-frame hide" id="verifyFrame">
+        <div class="verify-page" id="verifyPage">
+          <div class="verify-page-inner">
+            <div class="verify-page-head" id="verifyPageHead"></div>
+            <div class="verify-page-body" id="verifyPageBody"></div>
+          </div>
         </div>
       </div>
 
@@ -3059,6 +3085,7 @@ const I18N = {
     "rag.status.ready":"ready",
     "rag.status.failed":"failed",
     "rag.ask.none":"not in the sources",
+    "rag.near.none":"nothing in the current sources is even close to this question.",
     "rag.vault.pages":"{0} page(s)",
     "rag.vault.figs":"{0} figure(s)",
     "mode.chat":"Plan",
@@ -3751,6 +3778,7 @@ const I18N = {
     "rag.status.ready":"就绪",
     "rag.status.failed":"失败",
     "rag.ask.none":"来源中没有这一条",
+    "rag.near.none":"当前来源里没有任何内容与这个问题接近。",
     "rag.vault.pages":"{0} 页",
     "rag.vault.figs":"{0} 图",
     "mode.chat":"规划",
@@ -7922,8 +7950,10 @@ function verifyEnter(){
   }
   verifyOn = true;
   verifySel = null;
-  /* A fresh entry starts unmarked. */
+  /* A fresh entry starts unmarked and unlit. */
   verifyMark = null;
+  verifyTapColor = "";
+  verifyGlitter(false);
   verifyPaintCopy();
   applyVerifyUI();
 }
@@ -7939,9 +7969,6 @@ function verifyPaintCopy(){
   /* The rotation cursor. It lives OUTSIDE the message loop so the cycle keeps
      running across assistant bubbles, top to bottom, in document order. */
   let colorStep = 0;
-  /* Runs already given a color, so every unit of one run reuses that exact color
-     and only a NEW run advances the cycle. */
-  const runPaint = new Map();
   for(let i = 0; i < (chat.messages || []).length; i++){
     const m = chat.messages[i];
     if(!m || m.role !== "assistant" || !String(m.content || "").trim()){
@@ -7959,20 +7986,18 @@ function verifyPaintCopy(){
         const span = document.createElement("span");
         /* u.color is the open citation run, so a unit with no tag of its own is
            still tinted and tappable while a run is open.
-           Exactly ONE color is spent per cited RUN, not per unit: a run's first
-           unit advances the rotation and every unit inheriting that run reuses the
-           color already handed out. Untagged units take no color and do not
-           advance the cycle at all. */
-        let bg = null;
-        if(u.color){
-          if(!runPaint.has(u.color)){
-            runPaint.set(u.color, verifyCycleColor(colorStep++));
-          }
-          bg = runPaint.get(u.color);
-        }
+           The cycle advances ONCE PER TAPPABLE SPAN, in document order — not once
+           per run. A sentence and the bullets that inherit its tag are separate
+           spans (each is separately tappable and ports its own text to the
+           composer), so each one takes the next color: four back-to-back tappable
+           spans are red, yellow, green, blue, and a fifth is red again.
+           Untagged text takes no color and does not advance the cycle. */
+        const bg = u.color ? verifyCycleColor(colorStep++) : null;
         span.className = u.color ? "vunit vtagged" : "vunit";
         if(u.color){
           span.style.background = bg;
+          /* The tap reads this back so the page mark can use the same color. */
+          span.dataset.verifyColor = bg;
           span.dataset.verifyPage = String(u.color.page);
           span.dataset.verifyName = u.color.name;
           /* Which assistant bubble this unit came from, so a tap can find the user
@@ -7997,6 +8022,9 @@ function verifyUnitTap(span){
   if(ta) ta.value = span.textContent || "";
   const page = parseInt(span.dataset.verifyPage, 10);
   const name = span.dataset.verifyName || "";
+  /* The color this very span was painted with. The page mark reuses it, so the
+     highlight behind the matched substring is the tapped span's own tint. */
+  verifyTapColor = span.dataset.verifyColor || "";
   verifySel = { sourceId: null, name: name, page: page };
   const list = document.getElementById("messages");
   if(list) list.classList.add("hide");
@@ -8142,7 +8170,7 @@ function verifyPageBodyText(p){
 function verifyRenderPage(){
   const head = document.getElementById("verifyPageHead");
   const body = document.getElementById("verifyPageBody");
-  const view = document.getElementById("verifyPage");
+  const view = document.getElementById("verifyFrame");
   if(!head || !body || !view) return;
   head.textContent = "";
   body.textContent = "";
@@ -8205,11 +8233,53 @@ function verifyRenderPage(){
 let verifyMark = null;
 /* The in-flight request, so a second tap replaces rather than stacks. */
 let verifyMarkBusy = false;
+/* The tapped span's own tint, so the page highlight matches the span. RAM only. */
+let verifyTapColor = "";
 
-/* The miss line, exactly as the prompt spells it. */
+/* The miss line, exactly as the prompt spells it. The bare form is the LAST
+   resort: it stands only when the reason follow-up also failed. */
 function verifyMissLine(){
   const k = t("rag.verify.missLine");
   return k === "rag.verify.missLine" ? "[this page does not say that on verification]" : k;
+}
+/* A REAL miss may carry the model's one-clause reason:
+   [this page does not say that on verification: {reason}]
+   The reason is paint only — it is never stored and never enters the chat record.
+   Capped at 50 words so a rambling answer cannot become the page footer. */
+function verifyMissText(mark){
+  const base = verifyMissLine();
+  const reason = String((mark && mark.reason) || "").trim();
+  if(!reason) return base;
+  const words = reason.split(/\s+/).filter(Boolean);
+  const capped = words.slice(0, 50).join(" ");
+  if(!capped) return base;
+  return base.slice(0, -1) + ": " + capped + "]";
+}
+/* Pull the reason out of a miss line the model returned, if it supplied one. The
+   line may arrive with or without the trailing bracket. */
+function verifyMissReasonOf(line){
+  const s = String(line || "").trim();
+  const m = s.match(/\[this page does not say that on verification\s*:\s*([\s\S]*?)\s*\]\s*$/i)
+    || s.match(/\[this page does not say that on verification\s*:\s*([\s\S]*)$/i);
+  if(!m) return "";
+  return String(m[1] || "").trim().replace(/\]\s*$/, "").trim();
+}
+/* The bracket that follows the highlighted span, as ONE pair of brackets.
+   The model often returns the bracket already wrapped — "[why]" or even
+   "[[why]]" — so the model's own brackets are stripped BEFORE the paint adds
+   its pair. Without this the page shows [[what the chunk asked about]].
+   Paint only: nothing here is stored. */
+function verifyBracketText(why){
+  let s = String(why == null ? "" : why).trim();
+  if(!s) return "";
+  /* Collapse a doubled [[ or ]] to one pair, then peel EVERY leading/trailing
+     bracket (a model may emit "[ [ … ] ]", whose inner brackets are separated by
+     spaces, so an anchored ^\[+ / \]+$ peel alone would leave a double pair). */
+  s = s.replace(/\[\[/g, "[").replace(/\]\]/g, "]");
+  s = s.replace(/^[\s\[]+/, "").replace(/[\s\]]+$/, "");
+  s = s.trim();
+  if(!s) return "";
+  return "[" + s + "]";
 }
 /* The user bubble that produced the assistant reply containing this unit: the
    nearest user row at or before the assistant message index. Read only. */
@@ -8248,13 +8318,15 @@ function verifyPostMortemPrompt(question, chunk, page){
     "Page it was drawn from:",
     page,
     "Judge intent, not wording. The chunk may be a translation or a paraphrase in another language. Do not require the chunk's words to appear on the page.",
+    "A chunk that only introduces a list still counts if the page names that subject and states the specifics. Highlight the first span that names the subject. Do not miss because the page lacks the wrapper words. Do not say the page lacks a subject it names. A miss is only when the subject and the claim are both absent.",
     "If any span on this page supports that chunk, output only:",
     "",
     "An exact substring copied from the page, the shortest span that supports the chunk. Copy it character for character, in the page's language.",
     "One bracket of at most 20 words, to be inserted immediately after that substring, saying why this question produced that chunk from this span.",
     "",
     "Use the miss line only when nothing on the page supports the chunk:",
-    "[this page does not say that on verification]",
+    "If nothing on this page supports the chunk, highlight nothing. Output only this line, to be placed at the bottom:",
+    "[this page does not say that on verification: one clause, at most 50 words, saying why this chunk does not map to this page]",
     "Do not cite another page. Do not rewrite the chunk. Do not return the chunk as the substring."
   ].join("\n");
 }
@@ -8269,7 +8341,10 @@ function verifyPostMortemPrompt(question, chunk, page){
 function verifyParseMark(raw){
   const text = String(raw || "").trim();
   if(!text) return { miss: true };
-  if(text.indexOf(verifyMissLine()) >= 0) return { miss: true };
+  /* A miss may carry the model's reason after the colon. */
+  if(text.indexOf(verifyMissLine()) >= 0){
+    return { miss: true, reason: verifyMissReasonOf(text) };
+  }
   const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   if(!lines.length) return { miss: true };
   const sub = lines[0];
@@ -8282,9 +8357,10 @@ function verifyParseMark(raw){
   if(!page || page.indexOf(sub) < 0) return { miss: true };
   return { sub: sub, why: why, miss: false };
 }
-/* Apply the mark to the page copy in the middle column. A hit underlines the
-   substring and puts the bold bracket immediately after it; a miss appends the
-   bracket line at the bottom. The overlap keeps its own marking. */
+/* Apply the mark to the page copy in the middle column. A hit highlights the
+   substring in the tapped span's own color and puts the bold bracket immediately
+   after it; a miss appends the bracket line at the bottom. The overlap keeps its
+   own marking. */
 function verifyPaintMark(){
   const body = document.getElementById("verifyPageBody");
   if(!body) return;
@@ -8298,7 +8374,9 @@ function verifyPaintMark(){
   if(mark.miss || !mark.sub){
     const miss = document.createElement("div");
     miss.className = "verify-miss";
-    miss.textContent = verifyMissLine();
+    /* A real miss carries the model's reason; a failed call does not and keeps the
+       fixed line. Paint only — nothing here is stored. */
+    miss.textContent = verifyMissText(mark);
     bodyEl.appendChild(miss);
     return;
   }
@@ -8314,10 +8392,14 @@ function verifyPaintMark(){
       after.nodeValue = after.nodeValue.slice(target.length);
       const wrapEl = document.createElement("span");
       wrapEl.className = "verify-mark";
+      /* The highlight is the TAPPED SPAN's own tint — not a fixed color. Set
+         inline so it always matches the unit the user pressed. */
+      if(verifyTapColor) wrapEl.style.background = verifyTapColor;
       wrapEl.textContent = target;
       const whyEl = document.createElement("span");
       whyEl.className = "verify-why";
-      whyEl.textContent = mark.why ? (" [" + mark.why + "]") : "";
+      /* One pair of brackets: the model's own are collapsed first. */
+      whyEl.textContent = mark.why ? (" " + verifyBracketText(mark.why)) : "";
       after.parentNode.insertBefore(wrapEl, after);
       after.parentNode.insertBefore(whyEl, after);
       return;
@@ -8328,11 +8410,49 @@ function verifyPaintMark(){
      fall back to the miss line rather than showing a mark that is not there. */
   const miss = document.createElement("div");
   miss.className = "verify-miss";
-  miss.textContent = verifyMissLine();
+  miss.textContent = verifyMissText(mark);
   bodyEl.appendChild(miss);
 }
+/* The flight glitter on the middle column. Reuses the plan→code handoff class
+   (.glitter-press) so the circling sweep is the existing animation, not a new
+   spinner. The page text stays put underneath; only the border effect changes. */
+function verifyGlitter(on){
+  /* The FRAME, not the scroller: the frame is the bordered box the user sees as
+     the middle column, and its overflow is visible so the sweep is not clipped. */
+  const view = document.getElementById("verifyFrame");
+  if(view) view.classList.toggle("glitter-press", !!on && verifyOn);
+}
+/* The one follow-up: reason only, same inputs, no tools. Used when the FIRST
+   reply landed on the miss line but supplied no reason. */
+function verifyReasonPrompt(question, chunk, page){
+  return [
+    "You already checked one citation and found that this page does not support the chunk.",
+    "Question asked:",
+    question,
+    "Chunk the answer used:",
+    chunk,
+    "Page it was drawn from:",
+    page,
+    "Say briefly why this chunk does not map to this page. One clause, at most 50 words.",
+    "Output ONLY the reason. No brackets, no labels, no preamble, no punctuation wrapper."
+  ].join("\n");
+}
+/* Strip any bracket/label the model wrapped the reason in, and cap it. */
+function verifyCleanReason(raw){
+  let s = String(raw || "").trim();
+  if(!s) return "";
+  /* Drop a leading/trailing miss literal if the model repeated it. */
+  s = s.replace(/^\s*\[?this page does not say that on verification\s*:?\s*/i, "").replace(/\]\s*$/, "").trim();
+  s = s.replace(/^reason\s*:\s*/i, "").trim();
+  if(!s) return "";
+  const words = s.split(/\s+/).filter(Boolean).slice(0, 50);
+  return words.join(" ");
+}
 /* Send the call and paint the result. A failed call is the miss bracket — never a
-   chat send, never a toast that pretends something else happened. */
+   chat send, never a toast that pretends something else happened.
+   ALL THREE fail paths explain: the model says the page does not support the
+   chunk, the returned substring is not on the page, or the call itself fails.
+   Only if the follow-up also fails does the bare line stand. */
 async function verifyRunPostMortem(span){
   if(verifyMarkBusy) return;
   const chunk = (span && span.textContent) || "";
@@ -8344,6 +8464,9 @@ async function verifyRunPostMortem(span){
   verifyMarkBusy = true;
   verifyMark = null;
   verifyPaintMark();
+  /* Glitter for the duration of THIS call only. */
+  verifyGlitter(true);
+  let modelId = "";
   try{
     const chat = (typeof currentChat === "function") ? currentChat() : null;
     /* The SAME model this RAG chat is using — the id its own completion posts.
@@ -8351,7 +8474,7 @@ async function verifyRunPostMortem(span){
        live provider::model for this conversation. The select and the per-mode last
        model are fallbacks only if that field is somehow empty. */
     const selEl = document.getElementById("modelSelect");
-    const modelId = (chat && (chat.model || "").trim()) ||
+    modelId = (chat && (chat.model || "").trim()) ||
       (selEl && String(selEl.value || "").trim()) ||
       ((typeof lastModelForMode === "function") ? lastModelForMode("rag") : "");
     if(!modelId) throw new Error("no model");
@@ -8362,9 +8485,26 @@ async function verifyRunPostMortem(span){
     verifyMark = verifyParseMark(raw);
   }catch(e){
     console.warn("[verify post-mortem]", e);
+    /* Path 3: the call failed. Still no highlight; the reason is asked for below. */
     verifyMark = { miss: true };
   }finally{
     verifyMarkBusy = false;
+    /* The sweep stops the moment the mark lands, or the call fails. */
+    verifyGlitter(false);
+  }
+  /* Every miss — model miss, off-page substring, or a failed call — tries ONCE for
+     a reason on the same RAG model. Same inputs, reason only, no tools. A follow-up
+     that also fails leaves the bare line. */
+  if(verifyMark && verifyMark.miss && !verifyMark.reason && modelId){
+    try{
+      const rsys = verifyReasonPrompt(question, chunk, page);
+      const rraw = await oneShotLLM(modelId, "", rsys, undefined, { think:"off", effort:"low", noStream:true });
+      const reason = verifyCleanReason(rraw);
+      if(reason) verifyMark = { miss: true, reason: reason };
+    }catch(e){
+      console.warn("[verify post-mortem reason]", e);
+      /* Leave the bare line: a follow-up that also fails keeps it. */
+    }
   }
   if(verifyOn) verifyPaintMark();
 }
@@ -8374,10 +8514,13 @@ function verifyClear(){
   const wasOn = verifyOn;
   verifyOn = false;
   verifySel = null;
-  /* The mark dies with the flag: no underline, no bracket, no bottom line. */
+  /* The mark dies with the flag: no highlight, no bracket, no bottom line. */
   verifyMark = null;
   verifyMarkBusy = false;
-  const view = document.getElementById("verifyPage");
+  verifyTapColor = "";
+  /* An in-flight sweep must not outlive verify. */
+  verifyGlitter(false);
+  const view = document.getElementById("verifyFrame");
   if(view) view.classList.add("hide");
   const list = document.getElementById("messages");
   if(list) list.classList.remove("hide");
@@ -9232,12 +9375,133 @@ async function ragBuildAsk(chat, question, modelId, signal){
   if(!pack.pages.length) return { hit:false, pack, block:null, scored, routed:true };
   return { hit:true, pack, block: ragPackWireBlock(pack), scored, routed:true };
 }
+/* The near-miss clause for a not-in-sources reply. ONE short call on the same RAG
+   model, no tools. Inputs are enough to NAME a near miss: each ready source's gloss
+   and the situating line of each of its pages, plus the text of any page that
+   contains a token from the question. A near miss still means not in the sources:
+   this only says what a reader might have mistaken for an answer. It may not invent
+   a place, a page number, or a fact that text does not contain. Returns "" when
+   there is nothing to say, and the caller then falls back to the bare line. */
+async function ragNearMissClause(chat, question, modelId){
+  try{
+    const ready = ragReadySources(chat);
+    if(!ready.length) return "";
+    /* Tokens from the question, using the same tokenizer the index uses. */
+    const terms = (typeof ragQueryTerms === "function") ? ragQueryTerms(question) : [];
+    const lines = [];
+    let supplied = 0;
+    for(const src of ready){
+      const g = String(src.gloss || "").trim();
+      if(g){
+        lines.push("SOURCE: " + String(src.name || src.src || "(unnamed)") + " — about: " + g);
+        supplied++;
+      }
+      const pages = Array.isArray(src.pages) ? src.pages : [];
+      for(const p of pages){
+        if(!p) continue;
+        /* The situating line says where this page sits in the document. */
+        const sit = String(p.situating || "").trim();
+        if(sit){
+          lines.push("  page " + p.index + " sits: " + sit);
+          supplied++;
+        }
+        /* Page text, but ONLY when it contains a question token — enough to see a
+           near miss without shipping the whole bag. */
+        const body = (typeof ragPageBody === "function") ? ragPageBody(p) : String(p.text || "");
+        if(terms.length && body){
+          const low = body.toLowerCase();
+          const near = terms.some(tm => low.indexOf(String(tm).toLowerCase()) >= 0);
+          if(near){
+            lines.push("  page " + p.index + " text (contains a term from the question): " + body.slice(0, 1200));
+            supplied++;
+          }
+        }
+      }
+    }
+    /* Nothing in the bag to describe: say so honestly rather than letting the model
+       guess, and make no call. */
+    if(!supplied) return t("rag.near.none");
+    const sys = [
+      "A reader asked a question that the provided sources do NOT answer.",
+      "You are given what each source is about, where each page sits, and the text of pages that contain a term from the question.",
+      "In ONE clause of at most 50 words, say what these sources DO contain that the reader might have mistaken for an answer.",
+      "Rules: the answer is still not in the sources — do not claim it is.",
+      "Use ONLY the text you were given. Do not invent a place, a page number, a section, or any fact that text does not contain.",
+      "If nothing here is even close to the question, say exactly that in the same 50 words.",
+      "Output ONLY the clause. No labels, no preamble, no brackets."
+    ].join("\n");
+    const usr = [
+      "Question:",
+      String(question || ""),
+      "What the sources contain:",
+      lines.join("\n")
+    ].join("\n");
+    const raw = await oneShotLLM(modelId, sys, usr, undefined, { think:"off", effort:"low", noStream:true });
+    return ragCleanClause(raw);
+  }catch(e){
+    console.warn("[ragNearMissClause]", e);
+    return "";
+  }
+}
+/* One clause, at most 50 words, unwrapped. */
+function ragCleanClause(raw){
+  let s = String(raw || "").trim();
+  if(!s) return "";
+  s = s.replace(/^["'\[\(]+/, "").replace(/["'\]\)]+$/, "").trim();
+  s = s.replace(/^(near miss|clause|answer)\s*:\s*/i, "").trim();
+  if(!s) return "";
+  const words = s.split(/\s+/).filter(Boolean).slice(0, 50);
+  return words.join(" ");
+}
+/* Is this reply text the canned not-in-sources line? Read-only test on a string. */
+function ragIsNoHitsText(text){
+  const s = String(text || "").trim();
+  if(!s) return false;
+  const bare = t("rag.ask.none");
+  if(s === bare) return true;
+  /* Tolerate a trailing period and the em-dash clause form. */
+  return s.replace(/[。.]$/, "") === bare.replace(/[。.]$/, "");
+}
+/* The RAG model for the active chat: chat.model first (the id its own completion
+   posts), then the select, then the per-mode last model. */
+function ragResolveModelId(chat){
+  const selEl = document.getElementById("modelSelect");
+  return (chat && (chat.model || "").trim()) ||
+    (selEl && String(selEl.value || "").trim()) ||
+    ((typeof lastModelForMode === "function") ? lastModelForMode("rag") : "");
+}
+/* The ONE writer of the near-miss line. Both writers of the canned reply call this
+   immediately BEFORE they paint, so the painted reply is
+   "not in the sources — {clause}". The clause is reply text, not a new store.
+   A failure anywhere leaves the bare line. */
+async function ragAppendNearMissClause(chat, text){
+  const bare = t("rag.ask.none");
+  const base = String(text || "").trim();
+  if(!ragIsNoHitsText(base)) return base;
+  /* Already carries a clause: never append twice. */
+  if(base.length > bare.length) return base;
+  try{
+    const modelId = ragResolveModelId(chat);
+    if(!modelId) return base;
+    const clause = await ragNearMissClause(chat, ragLastUserText(chat), modelId);
+    if(!clause) return base;
+    if(clause === bare) return base;
+    return bare + " — " + clause;
+  }catch(e){
+    console.warn("[ragAppendNearMissClause]", e);
+    return base;
+  }
+}
 /* Answer WITHOUT any model request: the canned no-hit reply. Mirrors the welcome
    reply's shape so it streams into the same bubble with no provider call. */
 async function ragSendNoHits(chat, aiMsg){
-  const full = t("rag.ask.none");
+  const base = t("rag.ask.none");
+  let full = base;
   try{
     if(typeof setSending === "function") setSending(true, t("status.generating"));
+    /* Writer 1 of the canned line. The clause is appended BEFORE the paint by the
+       one shared helper, so this path and the model's own canned reply agree. */
+    full = await ragAppendNearMissClause(chat, base);
     aiMsg.content = full;
     aiMsg.ragNoHits = true;
     const msgEl = document.querySelector(".messages .msg-wrap .msg:last-child");
@@ -12682,6 +12946,16 @@ async function streamResponse(chat, aiMsg, modelId){
   }
   // 只有思考、没有正文：明确说明，而不是留个空气泡或误报"空响应"。
   if(!aiMsg.content.trim() && aiMsg.reasoning.trim()) aiMsg.content = t("msg.thinkingOnly");
+  /* Writer 2 of the canned line: the model itself obeyed the RAG answer rule and
+     replied exactly "not in the sources". That reply arrives as normal streamed
+     content, so ragSendNoHits never ran. Append the near-miss clause HERE, before
+     the final render below paints the bubble. A failed call keeps the bare line. */
+  try{
+    if(typeof ragModeChat === "function" && ragModeChat(chat) && ragIsNoHitsText(aiMsg.content)){
+      aiMsg.content = await ragAppendNearMissClause(chat, aiMsg.content);
+      aiMsg.ragNoHits = true;
+    }
+  }catch(e){ console.warn("[streamResponse near-miss]", e); }
   // Editor harness turns (harness ON): if the model dumped a full HTML doc into the
   // bubble instead of editing via tools, capture it as a write_file fallback and
   // summarize the bubble. Must run BEFORE the final render below so the DOM shows
@@ -22084,10 +22358,17 @@ async function handoffPlanToCode(){
       if(msg) flashStatus(msg, 1800);
     };
     if(inRag){
-      /* RAG's Source door: a short tap enters verify when the active chat already
-         has an assistant reply; with no reply it flashes why. It must never arm
-         search and must never touch state.general.webSearch. The hold (below) is
-         untouched and still opens the vault. */
+      /* RAG's Source door. While verify is ARMED this same tap is the exit: it runs
+         the identical clear as the up-triangle (colors die, composer clears, the
+         list returns, the triangle points right) and must never call sendMessage.
+         With verify off it still enters verify — no reply yet just flashes why.
+         It must never arm search and must never touch state.general.webSearch.
+         The hold (below) is untouched and still opens the vault; bindLongPress
+         eats the click only when the 550 ms timer actually fired. */
+      if(typeof verifyOn !== "undefined" && verifyOn){
+        verifyClear();
+        return;
+      }
       verifyEnter();
       return;
     }
