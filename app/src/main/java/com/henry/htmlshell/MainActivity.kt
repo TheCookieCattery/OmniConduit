@@ -74,7 +74,16 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             val cb = chooserState.pendingCallback
             chooserState.pendingCallback = null
-            cb?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+            /* The picker hands back content:// URIs and the WebView builds its File from the
+               size the provider advertises. Some providers (print-to-PDF, wiki-to-txt tools)
+               report 0, so the page then reads an empty File even though the stream has bytes.
+               Copy every URI's real bytes into our own cache and hand back a URI WebView can
+               open, so the length it sees is the byte count we actually wrote. Nothing here
+               consults OpenableColumns.SIZE, MediaStore size or getStatSize. Bytes are never
+               routed through saveFile / Download/OmniConduit, and the original picker URI is
+               never persisted (only read once, here). */
+            val readable = uris.mapNotNull { materializePickedFile(it) }
+            cb?.onReceiveValue(if (readable.isEmpty()) null else readable.toTypedArray())
         }
 
     private val captureLauncher =
@@ -354,6 +363,55 @@ class MainActivity : ComponentActivity() {
         captureLauncher.launch(chooser)
     }
 
+    /**
+     * Copy one picked content:// URI into cacheDir/picked/ and return a FileProvider URI for
+     * the copy, so the WebView reads OUR file (length == bytes written) instead of trusting a
+     * provider-reported size that may be 0. Returns null when the URIs bytes are unusable:
+     * a null stream, a throwing stream, or a genuinely empty file — all of which must pass
+     * nothing to onReceiveValue. The display name is only a hint for the cache filename; it is
+     * sanitized to a single segment, and the byte count — never a declared size — decides.
+     */
+    private fun materializePickedFile(uri: Uri): Uri? {
+        val dir = File(cacheDir, "picked")
+        if (!dir.exists() && !dir.mkdirs()) return null
+        val name = pickedDisplayName(uri) ?: "picked_${System.currentTimeMillis()}"
+        val safeName = File(name).name.replace('/', '_').replace('\\', '_').trim()
+        val out = File(dir, safeName.ifBlank { "picked_${System.currentTimeMillis()}" })
+        val written = try {
+            // Read to EOF: the stream's end, not a declared size, is what bounds this.
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(out).use { sink -> input.copyTo(sink) }
+            } ?: return null
+        } catch (e: Exception) {
+            Log.w(TAG_PICKED, "pick read failed: $uri", e)
+            return null
+        }
+        // A stream that ended with no bytes is an empty file: pass nothing for it.
+        if (!out.isFile || out.length() <= 0L) {
+            out.delete()
+            return null
+        }
+        return try {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", out)
+        } catch (e: Exception) {
+            Log.w(TAG_PICKED, "pick uri failed (bytes=$written): $uri", e)
+            null
+        }
+    }
+
+    /** DISPLAY_NAME for a picked URI. Metadata only — never used as a size. */
+    private fun pickedDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(
+                uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+            )?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** MIUI-style fallback: camera returned only a thumbnail → persist it to the target file. */
     private fun writeBitmapToFile(bitmap: Bitmap, file: File): Boolean {
         return try {
@@ -557,5 +615,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_OC_ENTRY = "oc_entry"
         private const val TAG_PORTS = "HtmlShellPorts"
+        private const val TAG_PICKED = "HtmlShellPicked"
     }
 }
