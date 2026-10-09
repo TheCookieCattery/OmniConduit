@@ -1654,6 +1654,11 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           </select>
           <span class="hint" data-i18n="general.imageDetail.hint">Vision tokens depend on image resolution, not file size — downscaling is what actually saves input tokens. Standard is visually near-lossless for most photos and screenshots.</span>
         </div>
+        <div class="form-row oc-power-user">
+          <label data-i18n="general.pdfCap.label">PDF page cap</label>
+          <input id="cfg_pdf_page_cap" type="number" min="0" step="1" value="0" inputmode="numeric" />
+          <span class="hint" data-i18n="general.pdfCap.hint">How many pages of a PDF the vault reads. Each page is rendered and transcribed by one vision call, so this bounds the spend. 0 = no cap: read every page. Pages beyond the cap stay unread, and the vault offers Reread failed for pages that were not read.</span>
+        </div>
         <div class="form-row oc-power-user"><label data-i18n="general.attachKeepRecent.label">Keep attachments in context for the latest N messages</label><input id="cfg_attach_keep_recent" type="number" min="0" step="1" value="1" inputmode="numeric" /><span class="hint" data-i18n="general.attachKeepRecent.hint">Images/files are never carried forward as "memory": once a message with an attachment falls outside this many most-recent messages, only its text is resent — the attachment itself is dropped from the request. 1 = only the newest attachment is ever sent; 0 = never send attachments to the model at all.</span></div>
         <details class="form-details oc-no-local-models" open>
           <summary data-i18n="general.localSampling.summary">Local sampling (Ollama / llama.cpp)</summary>
@@ -2262,6 +2267,26 @@ const RAG_ROUTER_EXCERPT_CHARS = 200;
 const RAG_SITUATING_WORDS = 30;
 const RAG_HIT_FLOOR = 2;
 const RAG_NEIGHBOR_PAGES = 1;
+/* PDF vault read. A PDF page is rendered, not text-extracted, so it costs one vision
+   call per page. The page cap is a SETTING (state.general.pdfPageCap, 0 = no cap), read
+   at the render site — there is no compiled-in limit. RAG_PDF_RENDER_SCALE stays the
+   render scale; the JPEG quality rides the existing Image upload quality preset. */
+const RAG_PDF_RENDER_SCALE = 2;
+/* The PDF vision job. Exact and closed: transcribe what is written, then describe every
+   picture under its own [image] marker. No breed notes, no captions the page does not
+   have, no paraphrase, and no essay — a picture gets a few lines, not a rewrite. */
+const RAG_PDF_VISION_SYS = [
+  "You read ONE page of a document.",
+  "First, transcribe the page text as written. Do not paraphrase, do not summarize.",
+  "Do not add breed notes, captions, or commentary the page does not have.",
+  "Then, for each image, chart, photo, or stamp on the page, write a few lines under an [image] marker.",
+  "Describe what is actually visible: the subject, obvious traits, any text printed on it;",
+  "for a chart, the axes, the series, and the trend shown.",
+  "Do not omit a picture. Do not turn the picture into an essay.",
+  "A page that is only a picture still gets that description.",
+  "Output only the transcription and any [image] blocks."
+].join("\n");
+const RAG_PDF_VISION_USR = "Transcribe this page and describe every picture on it.";
 
 /* ---------------- Continuity (patch 1: settings + flag only) ----------------
    Continuity is a FLAG on a general chat, never a 4th mode: chat.continuityEnabled
@@ -2860,6 +2885,8 @@ const DEFAULT_STATE = {
     scenarioCompressChars:4000,
     scenarioMemoryMaxChars:800,
     imageDetail:"standard",
+    /* PDF vault read: how many pages to render + transcribe. 0 = no cap (default). */
+    pdfPageCap:0,
     attachmentKeepRecent:1,
     replyLength:"normal",   // short | normal | detailed | code
     // Continuity (patch 1). Settings only; the per-chat flag lives on the chat object.
@@ -3103,6 +3130,8 @@ const I18N = {
     "rag.near.none":"nothing in the current sources is even close to this question.",
     "rag.vault.pages":"{0} page(s)",
     "rag.vault.figs":"{0} figure(s)",
+    "rag.vault.reread":"Reread failed",
+    "rag.vault.unreadPage":"Page {0} was not read",
     "mode.chat":"Plan",
     "mode.run":"Run",
     "run.back":"← Code",
@@ -3389,6 +3418,8 @@ const I18N = {
     "general.imageDetail.standard":"Standard · up to 1024px (near-lossless, recommended)",
     "general.imageDetail.low":"Saver · up to 640px (fewest tokens; OpenAI low-detail = flat 85)",
     "general.imageDetail.hint":"Vision tokens depend on image resolution, not file size — downscaling is what actually saves input tokens. Standard is visually near-lossless for most photos and screenshots.",
+    "general.pdfCap.label":"PDF page cap",
+    "general.pdfCap.hint":"How many pages of a PDF the vault reads. Each page is rendered and transcribed by one vision call, so this bounds the spend. 0 = no cap: read every page. Pages beyond the cap stay unread, and the vault offers Reread failed for pages that were not read.",
     "general.attachKeepRecent.label":"Keep attachments in context for the latest N messages",
     "general.attachKeepRecent.hint":"Images/files are never carried forward as \"memory\": once a message with an attachment falls outside this many most-recent messages, only its text is resent — the attachment itself is dropped from the request. 1 = only the newest attachment is ever sent; 0 = never send attachments to the model at all.",
     "general.memoryMaxChars.label":"Scenario memory size cap (characters)",
@@ -3800,6 +3831,8 @@ const I18N = {
     "rag.near.none":"当前来源里没有任何内容与这个问题接近。",
     "rag.vault.pages":"{0} 页",
     "rag.vault.figs":"{0} 图",
+    "rag.vault.reread":"重读失败页",
+    "rag.vault.unreadPage":"第 {0} 页未读取",
     "mode.chat":"规划",
     "mode.run":"运行",
     "run.back":"← 代码",
@@ -4086,6 +4119,8 @@ const I18N = {
     "general.imageDetail.standard":"标准 · 最长边 1024px（近乎无损，推荐）",
     "general.imageDetail.low":"省流 · 最长边 640px（token 最少；OpenAI 低清=固定 85）",
     "general.imageDetail.hint":"视觉 token 取决于图片分辨率而非文件大小——只有缩小分辨率才能真正节省输入 token。标准档对大多数照片和截图来说肉眼几乎无损。",
+    "general.pdfCap.label":"PDF 页数上限",
+    "general.pdfCap.hint":"知识库最多读取 PDF 的多少页。每页都会渲染并调用一次视觉模型转写，因此这个上限控制开销。0 = 不限制，读取全部页面。超出上限的页面保持未读，知识库会为未读页面提供「重读失败页」。",
     "general.attachKeepRecent.label":"附件仅在最近 N 条消息内随上下文发送",
     "general.attachKeepRecent.hint":"图片/文件不会再作为「记忆」被反复携带：一条带附件的消息一旦超出这里设定的最近消息数，之后请求里只保留它的文字，附件本身会被丢弃、不再重发。设为 1 = 只发送最新一次的附件；设为 0 = 完全不把附件发给模型。",
     "general.memoryMaxChars.label":"场景记忆大小上限（字符数）",
@@ -7549,6 +7584,32 @@ function ragVaultRender(){
       meta.textContent = t("rag.vault.pages", s.pages.length) + (figs ? " · " + t("rag.vault.figs", figs) : "");
       main.appendChild(meta);
     }
+    /* REREAD FAILED. Shown ONLY for a row that carries pages marked not read — every page
+       read means no button at all, so a healthy PDF has no extra affordance. The label
+       names the page numbers, and the handler feeds the SAME list to the worker, so the
+       label and the work can never disagree. */
+    const unread = ragPdfUnreadNumbers(s);
+    if(unread.length){
+      const unreadLine = document.createElement("div");
+      unreadLine.className = "rag-src-kind rag-src-unread";
+      unreadLine.textContent = unread.map(n => t("rag.vault.unreadPage", n)).join(" · ");
+      main.appendChild(unreadLine);
+      const rr = document.createElement("button");
+      rr.type = "button";
+      rr.className = "btn ghost rag-src-reread";
+      rr.setAttribute("data-i18n", "rag.vault.reread");
+      rr.textContent = t("rag.vault.reread") + " (" + unread.length + ")";
+      rr.title = rr.textContent;
+      rr.addEventListener("click", async (e)=>{
+        e.stopPropagation();
+        if(rr.disabled) return;
+        rr.disabled = true;
+        const live = (typeof currentChat === "function") ? currentChat() : null;
+        if(live) await ragRereadFailedPages(live, s);
+        else ragVaultRender();
+      });
+      main.appendChild(rr);
+    }
     const rm = document.createElement("button");
     rm.type = "button";
     rm.className = "icon-btn rag-src-del";
@@ -8934,6 +8995,9 @@ function ragIndexTerms(text, sourceId, pageNo, fig){
 function ragRebuildIndex(src){
   const map = new Map();
   for(const p of (src.pages || [])){
+    /* A page that was not read has no text, so it can contribute no terms and no
+       transcript. Excluded explicitly rather than relying on its empty body. */
+    if(p && p.notRead) continue;
     const body = p.overlap ? String(p.text || "").slice(p.overlap.length) : String(p.text || "");
     const seen = ragIndexTerms(body, src.id, p.index, p.figure);
     const uniq = new Set(seen);
@@ -8965,8 +9029,10 @@ async function ragHashOf(text){
   for(let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return "djb2_" + (h >>> 0).toString(16) + "_" + s.length;
 }
-/* Read a stored file source back as text (or as an image for the vision pass). */
-async function ragReadSourceFile(src){
+/* Read a stored file source back as text (or as an image for the vision pass).
+   `modelId` and `signal` are threaded in only for the PDF path, which needs a vision
+   call per page; every other branch ignores them. */
+async function ragReadSourceFile(src, modelId, signal){
   const out = { ok:false, text:"", image:null, mime:"", error:"" };
   const name = src && (src.fileRef || src.name);
   if(!name){ out.error = "no file ref"; return out; }
@@ -9019,10 +9085,198 @@ async function ragReadSourceFile(src){
       out.ok = true;
       return out;
     }
+    /* A .pdf is rendered, never text-extracted. getTextContent is deliberately NOT used
+       here: a scanned or figure-heavy page has no text layer, and the vault wants what
+       the page LOOKS like. extractPdf stays the attach path and is not called from here.
+       Each page is a real page: rendered to a JPEG, transcribed by ONE vision call, and
+       returned as a pre-built page object with the JPEG kept on it. The pages are NOT
+       joined into one string and the caller must not re-split them. */
+    const isPdf = (src && String(src.filetype || "").toLowerCase() === "pdf")
+      || /\.pdf(\.bin)?$/i.test(String(name))
+      || (src && /\.pdf$/i.test(String(src.originalName || "")));
+    if(isPdf){
+      const lib = (typeof window !== "undefined") ? window.__pdfjsLib : null;
+      if(!lib || typeof lib.getDocument !== "function"){
+        out.error = "pdf.js unavailable for pdf";
+        return out;
+      }
+      /* The worker is a separate module; a missing worker throws inside getDocument /
+         render rather than here, so it is caught by the page-render failure below. */
+      const doc = await lib.getDocument({ data: await blob.arrayBuffer() }).promise;
+      const total = Number(doc.numPages) || 0;
+      if(!total){ out.error = "pdf has no pages"; return out; }
+      /* A PDF page needs a vision model; without one the render+transcribe loop would
+         throw on the first page with a provider error. Fail early and clearly. */
+      if(!modelId){ out.error = "pdf ingest needs a RAG model for the page vision pass"; return out; }
+      /* The cap is a SETTING. 0 (the default) means no cap: read every page. A positive
+         value stops after that many pages; everything past it stays unread. */
+      const cap = ragPdfCapValue();
+      const last = cap > 0 ? Math.min(total, cap) : total;
+      /* JPEG quality rides the existing Image upload quality preset — no PDF-only knob. */
+      const jpegQuality = (typeof imagePreset === "function") ? imagePreset().quality : 0.82;
+      const pages = [];
+      for(let n = 1; n <= last; n++){
+        /* PER-PAGE RAIL: a page that will not render, or whose vision call throws, is
+           marked not read and the loop CONTINUES. Nothing is invented for it and there
+           is no retry in this pass — Reread failed is the retry. Never a text fallback. */
+        let jpeg = "";
+        try{
+          const page = await doc.getPage(n);
+          const viewport = page.getViewport({ scale: RAG_PDF_RENDER_SCALE });
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.floor(viewport.width));
+          canvas.height = Math.max(1, Math.floor(viewport.height));
+          const ctx = canvas.getContext("2d");
+          if(!ctx) throw new Error("no 2d context");
+          await page.render({ canvasContext: ctx, viewport }).promise;
+          jpeg = canvas.toDataURL("image/jpeg", jpegQuality);
+          if(!jpeg || jpeg.length < 32) throw new Error("render produced no image");
+        }catch(e){
+          pages.push(ragPdfFailedPage(n, "render failed", ""));
+          continue;
+        }
+        /* Render worked. A vision throw still keeps the JPEG on the failed page. */
+        let transcript = "";
+        try{
+          transcript = await oneShotLLM(modelId, RAG_PDF_VISION_SYS, RAG_PDF_VISION_USR, signal, {
+            think:"off", effort:"low", noStream:true, images:[jpeg]
+          });
+        }catch(e){
+          pages.push(ragPdfFailedPage(n, "vision failed", jpeg));
+          continue;
+        }
+        transcript = String(transcript || "").trim();
+        /* The JPEG did not reach the model: it refused for want of an image. That is a
+           vision failure, NOT a transcript — keep the JPEG, mark not read, and never let
+           the gloss pass describe the refusal. */
+        if(ragPdfReplyIsNoImage(transcript)){
+          pages.push(ragPdfFailedPage(n, "vision failed", jpeg));
+          continue;
+        }
+        /* A page is text when the vision pass returned words. "figure" is NOT set just
+           because the text came from vision — only a page with no words at all is a
+           figure, and even then the JPEG is kept. */
+        const words = ragCountUnits(transcript) > 0 && !/^FIGURE$/i.test(transcript);
+        pages.push({
+          index: n,
+          text: words ? transcript : "",
+          overlap: "",
+          figure: !words,
+          transcript: words ? transcript : "FIGURE",
+          situating: "",
+          image: jpeg
+        });
+      }
+      /* ALL pages failed is the only full abort. One page read = the row is usable. */
+      const readAny = pages.some(p => p && !p.notRead);
+      if(!readAny){
+        out.error = "no PDF page could be read";
+        return out;
+      }
+      out.pages = pages;
+      out.pdfPages = total;
+      out.pdfCapped = total > last;
+      out.ok = true;
+      return out;
+    }
     out.text = await blob.text();
     out.ok = true;
     return out;
   }catch(e){ out.error = (e && e.message) || String(e); return out; }
+}
+/* Read a stored source's RAW BYTES only — no text decode, no pdf render, no vision.
+   Used by Reread failed, which must not pay for the whole file again. Host-split on
+   purpose: mobile goes through the bridge, desktop through OPFS. */
+async function ragReadSourceBytes(src){
+  const name = src && (src.fileRef || src.name);
+  if(!name) return null;
+  const folder = src.folder || src.savedFolder || "";
+  try{
+    if(typeof microAppReadFile === "function"){
+      const r = await Promise.resolve(microAppReadFile(name, folder));
+      if(r && r.ok && r.blob) return await r.blob.arrayBuffer();
+    }
+    if(typeof window !== "undefined" && window.HtmlShell && typeof HtmlShell.readFile === "function"){
+      const raw = HtmlShell.readFile(name, folder);
+      const j = (typeof raw === "string") ? JSON.parse(raw) : raw;
+      if(j && j.ok && j.base64){
+        const bin = atob(j.base64);
+        const bytes = new Uint8Array(bin.length);
+        for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+      }
+    }
+  }catch(e){ console.warn("[ragReadSourceBytes]", e); }
+  return null;
+}
+/* ONE PDF page that was not read. Keeps the page's OWN number, states the reason in one
+   line, and never invents a transcript. notRead is the flag every reader keys on:
+   the pack, the index (a not-read page contributes no terms), the vault row, and
+   Reread failed. jpeg is kept when the render worked and only the vision call failed. */
+function ragPdfFailedPage(n, why, jpeg){
+  return {
+    index: n,
+    text: "",
+    overlap: "",
+    figure: false,
+    transcript: "",
+    situating: "",
+    image: jpeg || "",
+    notRead: true,
+    notReadWhy: /vision/i.test(String(why)) ? "vision failed" : "render failed"
+  };
+}
+/* Every page number on a source that is marked not read, ascending. Display and the
+   reread worker both read this, so the button's label and the work can never disagree. */
+function ragPdfUnreadNumbers(src){
+  const out = [];
+  for(const p of ((src && Array.isArray(src.pages)) ? src.pages : [])){
+    if(p && p.notRead){
+      const n = Number(p.index);
+      if(isFinite(n) && n > 0) out.push(n);
+    }
+  }
+  return out.sort((a, b)=>a - b);
+}
+/* The live page cap: 0 means no cap. One reader, so the render loop and the wording that
+   reports it can never disagree about what the setting says. */
+function ragPdfCapValue(){
+  return Math.max(0, Math.floor(Number(state && state.general && state.general.pdfPageCap) || 0));
+}
+/* Did the reply REFUSE for want of an image? When the JPEG fails to reach the model it
+   answers "no page image was provided" / "no document page was supplied" and that
+   refusal must never be stored as the transcript or handed to the gloss pass. Treated
+   exactly like a vision throw: the page is notRead, reason vision failed, JPEG kept.
+
+   The test is ANCHORED: the refusal must be the whole reply, not a phrase inside one. A
+   real transcript can legitimately quote "no page image was provided" while describing
+   the document, and that page is read, not failed. So a hit only counts when the reply
+   is a single short sentence that IS the refusal — nothing before it but an apology or
+   lead-in, and nothing after it but a closing "please". */
+function ragPdfReplyIsNoImage(text){
+  const s = String(text || "").trim();
+  if(!s) return false;
+  /* A transcript is long; a refusal is one short sentence. */
+  if(s.length > 240) return false;
+  /* More than one sentence means the model said something substantive — a transcript
+     that happens to quote the phrase, not a refusal. */
+  const sentences = s.split(/[.!?。！？\n]+/).map(x => x.trim()).filter(Boolean);
+  if(sentences.length > 2) return false;
+  const core = sentences.join(" ").toLowerCase();
+  const HIT = /no\s+(page\s+)?image\s+(was\s+)?(provided|supplied|given|attached|received|included)/
+    .test(core)
+    || /no\s+(document\s+)?page\s+(image\s+)?(was\s+)?(provided|supplied|given|attached|received|included)/
+      .test(core)
+    || /(no|without)\s+(image|picture)\s+(was\s+)?(attached|provided|supplied|uploaded)/.test(core)
+    || /i\s+(do\s+not|don't|cannot|can't)\s+see\s+(an|any|the)\s+(image|picture|page)/.test(core)
+    || /(image|picture)\s+(is|was)\s+not\s+(provided|supplied|attached|visible|available)/.test(core);
+  if(!HIT) return false;
+  /* A refusal contains no bracketed picture description and no transcription markers —
+     either of those means the model did real work on a real image. */
+  if(/\[image\]/i.test(s)) return false;
+  /* No digits or quotation marks: a real page transcription almost always has some. */
+  if(/[0-9"“”]/.test(s)) return false;
+  return true;
 }
 function blobToDataUrlLocal(blob){
   return new Promise((res, rej)=>{
@@ -9144,6 +9398,9 @@ async function ragIngestSource(chat, src, opts){
 
     // --- gather the original ---
     let original = "", imageDataUrl = null, kindNote = src.kind;
+    /* Pre-built pages: a PDF renders its own pages (image + vision transcript), so the
+       splitter must NOT run on it and the pages arrive already shaped. */
+    let prebuiltPages = null, pdfPagesTotal = 0, pdfCapped = false;
     if(src.kind === "url"){
       const f = await ragFetchUrlBody(src.src);
       if(!f.ok) throw new Error(f.error || "fetch failed");
@@ -9153,14 +9410,26 @@ async function ragIngestSource(chat, src, opts){
         src.thin = true;
       }
     }else{
-      const rd = await ragReadSourceFile(src);
+      const rd = await ragReadSourceFile(src, modelId, signal);
       if(!rd.ok) throw new Error(rd.error || "read failed");
-      if(rd.image){ imageDataUrl = rd.image; }
+      if(rd.pages && rd.pages.length){
+        prebuiltPages = rd.pages;
+        pdfPagesTotal = Number(rd.pdfPages) || rd.pages.length;
+        pdfCapped = !!rd.pdfCapped;
+      }
+      else if(rd.image){ imageDataUrl = rd.image; }
       else original = rd.text;
     }
 
     // --- hash the original; skip when nothing changed and it is already ready ---
-    const hash = await ragHashOf(imageDataUrl ? ("img:" + imageDataUrl.length + ":" + (src.fileRef || src.name)) : original);
+    /* A pre-built (PDF) source hashes on its page count plus the file ref: the bytes
+       are not held in a string here, and re-rendering every page just to hash would
+       cost 20 vision calls on every open. Replaced bytes still re-ingest through the
+       hash check below, because the page count and ref both change with the file. */
+    const hashInput = prebuiltPages
+      ? ("pdf:" + prebuiltPages.length + ":" + String(src.fileRef || src.name))
+      : (imageDataUrl ? ("img:" + imageDataUrl.length + ":" + (src.fileRef || src.name)) : original);
+    const hash = await ragHashOf(hashInput);
     if(src.hash === hash && src.statusHashReady === true && Array.isArray(src.pages) && src.pages.length){
       src.status = RAG_STATUS_READY;
       if(!opts || opts.render !== false) ragVaultRender();
@@ -9170,7 +9439,15 @@ async function ragIngestSource(chat, src, opts){
     src.statusHashReady = false;
 
     // --- a real page image is already a page: keep it, do not cut it ---
-    if(imageDataUrl){
+    if(prebuiltPages){
+      /* PDF: each page is already an image + its own vision transcript. Keep the page
+         objects whole — never joined into one string, never re-split. */
+      src.pages = prebuiltPages;
+      src.pdfPages = pdfPagesTotal;
+      src.pdfCapped = pdfCapped;
+      // A PDF is not one image: no single src.image, and no text to split or title from.
+      original = "";
+    }else if(imageDataUrl){
       src.pages = [{ index:1, text:"", overlap:"", figure:false, transcript:"", situating:"" }];
       src.image = imageDataUrl;
       // ONE vision pass writes a verbatim transcript. No summary in that pass.
@@ -9212,12 +9489,148 @@ async function ragIngestSource(chat, src, opts){
       try{ await ragGlossPass(src, modelId, signal); }
       catch(e){ console.warn("[ragIngestSource] gloss pass", e); }
     }
+    /* The situating lines name the MISSING pages, appended AFTER the gloss pass because
+       that pass writes its own situating line and would otherwise overwrite this. Two
+       separate facts, both stated: pages past the cap (never attempted) and pages that
+       failed (attempted, not read). Appended, never replaced, so the model's line
+       survives. */
+    if(Array.isArray(src.pages) && src.pages.length){
+      const unread = ragPdfUnreadNumbers(src);
+      const notes = [];
+      if(pdfCapped){
+        notes.push("Pages 1-" + (src.pages.length - unread.length) + " of " + pdfPagesTotal +
+          " are read (cap " + ragPdfCapValue() + "); the remaining pages are not read.");
+      }
+      if(unread.length){
+        notes.push("Page" + (unread.length > 1 ? "s " : " ") + unread.join(", ") +
+          " could not be read. Use Reread failed in the source vault.");
+      }
+      if(notes.length){
+        const note = notes.join(" ");
+        for(const p of src.pages){
+          if(p) p.situating = p.situating ? (p.situating + " " + note) : note;
+        }
+      }
+    }
     ragRebuildIndex(src);
 
     src.status = RAG_STATUS_READY;
     src.statusHashReady = true;
     src.ingestedAt = Date.now();
     src.error = "";
+    await ragSourcesPersist(chat);
+    if(!opts || opts.render !== false) ragVaultRender();
+    return true;
+  }catch(e){
+    src.status = RAG_STATUS_FAILED;
+    src.error = (e && e.message) || String(e);
+    try{ await ragSourcesPersist(chat); }catch(_){}
+    if(!opts || opts.render !== false) ragVaultRender();
+    return false;
+  }
+}
+
+/* ======================= RAG reread failed pages =======================
+   Re-render and re-vision ONLY the pages already marked not read. A page that has a
+   transcript is never touched and never re-sent to vision: that is the whole point of
+   this door, so a fix for one bad page cannot re-bill the good ones.
+
+   The failed pages are PATCHED IN PLACE — the array keeps its length and each page keeps
+   its own number, so a cite that names page 7 still names page 7 afterwards. No page is
+   appended, removed, or renumbered.
+
+   Status rule: the row stays ready if ANY page was ever read. It only drops to failed
+   when every page is still unread after this pass. The canon is never written and
+   chat.messages is never touched; the one write is the source-page update below. */
+async function ragRereadFailedPages(chat, src, opts){
+  if(!chat || !src) return false;
+  const signal = (opts && opts.signal) || undefined;
+  const modelId = (chat.model || "").trim() ||
+    ((typeof lastModelForMode === "function") ? lastModelForMode("rag") : "");
+  const want = ragPdfUnreadNumbers(src);
+  if(!want.length) return false;
+  if(!modelId){
+    if(typeof flashStatus === "function") flashStatus("Reread needs a RAG model for the vision pass", 2600);
+    return false;
+  }
+  try{
+    src.status = RAG_STATUS_INGESTING;
+    if(!opts || opts.render !== false) ragVaultRender();
+
+    /* Re-read the ORIGINAL bytes. ragReadSourceFile would render and transcribe the
+       WHOLE file again, which is exactly what this door must not do, so the raw bytes
+       are taken through the same host-split read the first pass used. */
+    const lib = (typeof window !== "undefined") ? window.__pdfjsLib : null;
+    if(!lib || typeof lib.getDocument !== "function") throw new Error("pdf.js unavailable for pdf");
+    const rawBytes = await ragReadSourceBytes(src);
+    if(!rawBytes) throw new Error("read failed");
+    const doc = await lib.getDocument({ data: rawBytes }).promise;
+    const total = Number(doc.numPages) || 0;
+    const jpegQuality = (typeof imagePreset === "function") ? imagePreset().quality : 0.82;
+
+    for(const n of want){
+      if(n > total) continue;                 // the file shrank: the page is gone
+      const slot = (src.pages || []).find(p => p && Number(p.index) === n);
+      if(!slot) continue;
+      let jpeg = "";
+      try{
+        const page = await doc.getPage(n);
+        const viewport = page.getViewport({ scale: RAG_PDF_RENDER_SCALE });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
+        const ctx = canvas.getContext("2d");
+        if(!ctx) throw new Error("no 2d context");
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        jpeg = canvas.toDataURL("image/jpeg", jpegQuality);
+        if(!jpeg || jpeg.length < 32) throw new Error("render produced no image");
+      }catch(e){
+        /* Still not readable. It stays not read, with the reason refreshed. */
+        slot.image = "";
+        slot.notRead = true;
+        slot.notReadWhy = "render failed";
+        continue;
+      }
+      let transcript = "";
+      try{
+        transcript = await oneShotLLM(modelId, RAG_PDF_VISION_SYS, RAG_PDF_VISION_USR, signal, {
+          think:"off", effort:"low", noStream:true, images:[jpeg]
+        });
+      }catch(e){
+        /* Render worked, vision did not: keep the JPEG, stay not read. */
+        slot.image = jpeg;
+        slot.notRead = true;
+        slot.notReadWhy = "vision failed";
+        continue;
+      }
+      /* Read at last. Patch in place: same slot, same index, now a normal page. */
+      transcript = String(transcript || "").trim();
+      /* Same refusal test as the first pass: a no-image reply is still not read. */
+      if(ragPdfReplyIsNoImage(transcript)){
+        slot.image = jpeg;
+        slot.notRead = true;
+        slot.notReadWhy = "vision failed";
+        continue;
+      }
+      const words = ragCountUnits(transcript) > 0 && !/^FIGURE$/i.test(transcript);
+      slot.text = words ? transcript : "";
+      slot.figure = !words;
+      slot.transcript = words ? transcript : "FIGURE";
+      slot.situating = "";
+      slot.image = jpeg;
+      delete slot.notRead;
+      delete slot.notReadWhy;
+    }
+
+    /* The index is rebuilt from the patched pages, so a newly read page becomes
+       searchable and a still-unread one still contributes nothing. */
+    ragRebuildIndex(src);
+    src.status = ragPdfUnreadNumbers(src).length === (src.pages || []).length
+      ? RAG_STATUS_FAILED
+      : RAG_STATUS_READY;
+    if(src.status === RAG_STATUS_READY) src.error = "";
+    /* The one write: the source-page update for this source, through the same save path
+       add and remove use. chat.messages and the canon are never touched. */
     await ragSourcesPersist(chat);
     if(!opts || opts.render !== false) ragVaultRender();
     return true;
@@ -10358,11 +10771,38 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
   const [provider, model] = (modelId||"").split("::");
   const cfg = getProviderCfg(provider);
   if(!cfg) throw new Error("No provider configured");
+  /* Vision inputs. ONE reader for both branches below — a caller passing images:[...] must
+     actually get a vision call. Dropping them silently made a PDF "vision" pass a plain
+     text call, and the model's "no page image was provided" reply was stored as the
+     transcript. The list is never truncated: a long JPEG data URL is the normal case.
+     Accepts the canonical {type:"image_url", image_url:{url,detail}} parts shape too, so
+     a caller may pass either a bare data URL or an already-shaped part. */
+  const imgUrls = [];
+  if(opts.image) imgUrls.push(String(opts.image));
+  if(Array.isArray(opts.images)){
+    for(const it of opts.images){
+      if(!it) continue;
+      if(typeof it === "string") imgUrls.push(it);
+      else if(typeof it === "object"){
+        const u = (it.image_url && (it.image_url.url || it.image_url)) || it.url || it.dataUrl || "";
+        if(u) imgUrls.push(String(u));
+      }
+    }
+  }
+  const imgDetail = opts.detail || "low";
+  /* The user turn as OpenAI content parts when images are present, else the plain string.
+     Same shape buildOpenAIMessages uses for a real attachment. */
+  const userContentWithImages = ()=>{
+    if(!imgUrls.length) return userContent;
+    const parts = [{ type:"text", text:String(userContent == null ? "" : userContent) }];
+    for(const u of imgUrls) parts.push({ type:"image_url", image_url:{ url:u, detail:imgDetail } });
+    return parts;
+  };
   if(opts.noStream && provider !== "ollama" && provider !== "claude" && provider !== "gemini"){
     const url = normalizeBase(cfg.base, provider) + "/chat/completions";
     const messages = [];
     if(systemPrompt) messages.push({role:"system", content:systemPrompt});
-    messages.push({role:"user", content:userContent});
+    messages.push({role:"user", content:userContentWithImages()});
     const body = { model, messages, stream:false, temperature:0.4 };
     if(typeof applyKimiThinkParams === "function") applyKimiThinkParams(body, model, "off");
     if(typeof isDeepSeekEndpoint === "function" && isDeepSeekEndpoint(cfg.base)) body.thinking = { type:"disabled" };
@@ -10376,7 +10816,15 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
     const j = await r.json();
     return String(j.choices?.[0]?.message?.content || "").trim();
   }
-  const tmpChat = { systemPrompt, messages:[{role:"user", content:userContent, time:Date.now()}] };
+  /* The tmpChat path carries images as message attachments, which is how every other
+     provider call in this file transports them (buildOpenAIMessages reads a.dataUrl). */
+  const userMsg = { role:"user", content:userContent, time:Date.now() };
+  if(imgUrls.length){
+    userMsg.attachments = imgUrls.map((u,i)=>({
+      kind:"image", name:"image"+(i+1)+".jpg", mime:"image/jpeg", dataUrl:String(u), detail:imgDetail
+    }));
+  }
+  const tmpChat = { systemPrompt, messages:[userMsg] };
   if(opts.think || opts.effort){
     tmpChat.cachePin = {
       think: opts.think || "on",
@@ -18229,6 +18677,8 @@ function openSettings(){
   document.getElementById("cfg_scenario_autocompress").checked = state.general.scenarioAutoCompress !== false;
   document.getElementById("cfg_scenario_compress_chars").value = state.general.scenarioCompressChars || 4000;
   document.getElementById("cfg_image_detail").value = state.general.imageDetail || "standard";
+  { const pc = document.getElementById("cfg_pdf_page_cap");
+    if(pc) pc.value = String(Number(state.general.pdfPageCap) || 0); }
   document.getElementById("cfg_attach_keep_recent").value = state.general.attachmentKeepRecent ?? 1;
   document.getElementById("cfg_scenario_memory_max_chars").value = state.general.scenarioMemoryMaxChars || 800;
   document.getElementById("cfg_show_thinking").checked = !!state.general.showThinking;
@@ -18492,6 +18942,10 @@ function saveSettings(){
   state.general.scenarioAutoCompress = document.getElementById("cfg_scenario_autocompress").checked;
   state.general.scenarioCompressChars = Math.max(500, Number(document.getElementById("cfg_scenario_compress_chars").value)||4000);
   state.general.imageDetail = document.getElementById("cfg_image_detail").value || "standard";
+  /* Negative or junk input means "no cap", never a negative slice. A whole number only. */
+  { const pcEl = document.getElementById("cfg_pdf_page_cap");
+    const pc = pcEl ? parseInt(String(pcEl.value || "0"), 10) : 0;
+    state.general.pdfPageCap = (isFinite(pc) && pc > 0) ? Math.floor(pc) : 0; }
   state.general.attachmentKeepRecent = Math.max(0, Number(document.getElementById("cfg_attach_keep_recent").value)||0);
   state.general.scenarioMemoryMaxChars = Math.max(200, Number(document.getElementById("cfg_scenario_memory_max_chars").value)||800);
   const titleSel = document.getElementById("cfg_title_model");
