@@ -8942,7 +8942,14 @@ function ragRebuildIndex(src){
       map.get(t).push({ sourceId: src.id, page: p.index });
     }
   }
-  src.index = Array.from(map.entries()).map(([term, postings]) => ({ term, postings }));
+  /* Document-frequency prune: a term sitting on MORE THAN HALF the pages of its own
+     source carries no routing signal (in a 5-page source, all 5 is furniture and 2 is
+     not). Skipped entirely under 3 pages, where "more than half" is 1 page or less and
+     the rule could only delete everything. Postings are already one per page. */
+  const pageTotal = (src.pages || []).length;
+  src.index = Array.from(map.entries())
+    .filter(([, postings]) => pageTotal < 3 || postings.length * 2 <= pageTotal)
+    .map(([term, postings]) => ({ term, postings }));
   return src.index;
 }
 /* Content hash of the ORIGINAL bytes / URL. Same hash + ready => skip. */
