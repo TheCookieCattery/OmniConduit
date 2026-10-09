@@ -9207,27 +9207,56 @@ function blobToDataUrlLocal(blob){
     r.readAsDataURL(blob);
   });
 }
-/* URL body text only. No search, no crawl, no link following. Vision is used only
-   when the fetched text is empty or under RAG_URL_THIN_CHARS. */
+/* URL body text via Tavily Extract (advanced, markdown). One URL, no images. The
+   returned raw_content IS the document text — ragIngestSource treats it exactly like an
+   uploaded .md, so there is no second ingest path here.
+
+   No plain fetch and no regex tag-strip: a page that Tavily cannot extract must fail the
+   ingest, never degrade into scraped markup. The stored body is this extract, not a live
+   link, so a later reload of the chat reads the same bytes without re-fetching.
+
+   Key comes from the existing Settings field (state.general.tavilyKey) — never a literal.
+   This hits the same api.tavily.com/extract endpoint runTavilyExtract uses; that helper
+   is not reused because it flattens results[0].raw_content into a formatted string and
+   substitutes a "Failed to fetch: ..." body on failed_results, which must be a FAILURE
+   here, not document text. */
 async function ragFetchUrlBody(url){
   const out = { ok:false, text:"", image:null, error:"" };
   try{
-    const r = await fetch(url, { method:"GET", redirect:"follow", headers:{ "Accept":"text/html,text/plain,*/*" } });
-    if(!r.ok){ out.error = "HTTP " + r.status; return out; }
+    const u = String(url == null ? "" : url).trim();
+    if(!u){ out.error = "empty url"; return out; }
+    if(!(state.general.tavilyKey || "").trim()){
+      out.error = "Tavily key not set — add it in Settings to ingest a URL.";
+      return out;
+    }
+    const r = await fetch("https://api.tavily.com/extract", {
+      method:"POST",
+      headers:{ "Content-Type":"application/json" },
+      body: JSON.stringify({
+        api_key: state.general.tavilyKey,
+        urls: [u],
+        extract_depth: "advanced",
+        format: "markdown",
+        include_images: false
+      })
+    });
     const raw = await r.text();
-    // Strip anything that is not body text. No script/style, no tags, no links followed.
-    const text = String(raw)
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/gi, " ")
-      .replace(/&amp;/gi, "&")
-      .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"')
-      .replace(/[ \t]+/g, " ")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
-    out.text = text;
+    // Never echo the body on error: it may reflect the request and leak the key.
+    if(!r.ok){ out.error = "Tavily extract failed: HTTP " + r.status; return out; }
+    let data = null;
+    try{ data = JSON.parse(raw); }catch(_){ data = null; }
+    if(!data || typeof data !== "object"){ out.error = "Tavily extract: bad response"; return out; }
+    // An explicit failed_results is a hard failure, not text.
+    if(Array.isArray(data.failed_results) && data.failed_results.length){
+      const f = data.failed_results[0];
+      const why = (f && (f.error || f.url)) ? String(f.error || f.url) : "extract failed";
+      out.error = "Tavily extract failed for this URL: " + why;
+      return out;
+    }
+    const first = Array.isArray(data.results) ? data.results[0] : null;
+    const body = (first && typeof first.raw_content === "string") ? first.raw_content.trim() : "";
+    if(!body){ out.error = "Tavily extract returned no content for this URL."; return out; }
+    out.text = body;
     out.ok = true;
     return out;
   }catch(e){ out.error = (e && e.message) || String(e); return out; }
