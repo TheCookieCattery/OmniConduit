@@ -9817,6 +9817,46 @@ async function ragBuildAsk(chat, question, modelId, signal){
   if(!pack.pages.length) return { hit:false, pack, block:null, scored, routed:true };
   return { hit:true, pack, block: ragPackWireBlock(pack), scored, routed:true };
 }
+/* The page-id set of an ask, as ONE sortable string: "sourceId|page" joined by ",".
+   This is the identity the pin compares. It is the set the router + term pick actually
+   requested, sorted, so two asks that name the same pages agree byte for byte no matter
+   what order the router listed them in. */
+function ragAskPageIdSet(ask){
+  try{
+    const pages = (ask && ask.pack && Array.isArray(ask.pack.pages)) ? ask.pack.pages : [];
+    const keys = [];
+    for(const r of pages){
+      if(!r) continue;
+      keys.push(String(r.sourceId == null ? "" : r.sourceId) + "|" + String(Number(r.page && r.page.index)));
+    }
+    return Array.from(new Set(keys)).sort().join(",");
+  }catch(_){ return ""; }
+}
+/* PIN — the answer-call prefix stabiliser. After an answer call whose ragAsk.hit is
+   true we remember the exact pack block and the page-id set it was built from. On the
+   next answer send, when the routed page-id set is EQUAL to the pinned set, node 1 is
+   the pinned block verbatim: it is NOT rebuilt from chromeKey, ragChromeAsked, the
+   term-pick union, or neighbour skipKeys. Those are all per-question inputs, so
+   rebuilding an identical page set could still emit different bytes and break the
+   cached prefix. Routing is recorded on the ask so the wire line says which happened.
+   The pin lives on the chat record and is only ever read here and written by
+   ragBuildAsk; it never enters chat.canon and never touches a source record. */
+function ragPinBlockFor(chat, setId){
+  try{
+    const pin = chat && chat._ragPin;
+    if(!pin || !pin.block || !setId) return null;
+    if(String(pin.set || "") !== String(setId)) return null;
+    return pin.block;
+  }catch(_){ return null; }
+}
+function ragPinStore(chat, ask){
+  try{
+    if(!chat) return;
+    const setId = ragAskPageIdSet(ask);
+    if(!setId || !ask || !ask.block){ chat._ragPin = null; return; }
+    chat._ragPin = { set: setId, block: ask.block };
+  }catch(_){ chat._ragPin = null; }
+}
 
 /* ODBG debug view. #statusHint dies on navigation and sits offscreen in some modes,
    so the log lives in localStorage["officedoc.debug"] (a JSON array, cap 20) and is
@@ -17355,6 +17395,20 @@ function buildOpenAIMessages(chat, opts){
   const ragAsk = (typeof ragModeChat === "function" && ragModeChat(chat)
       && chat && chat._ragAsk && chat._ragAsk.q === ragLastUserText(chat))
     ? chat._ragAsk : null;
+  /* Node 1 is the PINNED block when this ask's page-id set equals the set the pin was
+     stored for. The pin is the bytes the previous answer call already sent, so reusing
+     it keeps node 1 byte-identical and the cached prefix survives; the fresh block would
+     be rebuilt from per-question inputs (chromeKey, ragChromeAsked, term-pick union,
+     neighbour skipKeys) and could differ even for the same page set. The routing line
+     below records pin-reuse vs rebuild and the ids, so a debug read never has to guess. */
+  if(ragAsk && ragAsk.hit){
+    const setId = (typeof ragAskPageIdSet === "function") ? ragAskPageIdSet(ragAsk) : "";
+    const pinned = (typeof ragPinBlockFor === "function") ? ragPinBlockFor(chat, setId) : null;
+    ragAsk.block = pinned || ragAsk.block;
+    ragAsk.route = pinned ? "pin-reuse" : "rebuild";
+    ragAsk.pageIds = setId;
+    if(typeof ragPinStore === "function") ragPinStore(chat, ragAsk);
+  }
   if(ragAsk && ragAsk.hit && ragAsk.block) out.push(ragAsk.block);
   const msgs = lastN(chat.messages, chat);
   const allowAttach = computeAttachmentAllowSet(msgs);
