@@ -669,8 +669,10 @@ html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-b
    middle column swaps #messages for the page view, and the send button turns into
    the exit. The up-triangle is the same SVG rotated anticlockwise — no new icon. */
 html[data-app-mode="rag"].verify-on .send-btn svg{transform:rotate(-90deg)}
-.msg-wrap.verify-copy .vunit{cursor:pointer;border-radius:4px;padding:0 2px;margin:0 -2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
-.msg-wrap.verify-copy .vunit.vtagged{background:var(--vtag-bg)}
+/* Untagged text is NOT interactive: no pointer cursor, so nothing invites a tap
+   that verifyWireUnitTaps would refuse (.vunit.vtagged is the only tap target). */
+.msg-wrap.verify-copy .vunit{border-radius:4px;padding:0 2px;margin:0 -2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.msg-wrap.verify-copy .vunit.vtagged{cursor:pointer;background:var(--vtag-bg)}
 .msg-wrap.verify-copy .vunit.vtagged:hover{filter:brightness(1.08)}
 /* The visible middle-column frame. Same border treatment as .composer (border +
    radius + relative) so the shared glitter sweep has an identical ring to run on.
@@ -683,6 +685,11 @@ html[data-app-mode="rag"].verify-on .send-btn svg{transform:rotate(-90deg)}
 .verify-page-inner{max-width:840px;margin:0 auto;padding:0 20px;box-sizing:border-box}
 .verify-page-head{font-weight:600;margin-bottom:8px}
 .verify-page-body{white-space:pre-wrap;word-break:break-word;line-height:1.5}
+/* One block per cited page. Every block is an independent judgment, so they stack
+   with a separator; the count is whatever the unit cited, never a fixed two. */
+.verify-page-block{margin:0 0 18px 0;padding:0 0 14px 0;border-bottom:1px solid var(--border)}
+.verify-page-block:last-of-type{border-bottom:0}
+.verify-bottom{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-weight:600}
 .verify-overlap-label{font-weight:600;opacity:.75}
 .verify-overlap{opacity:.7;font-style:italic}
 /* Post-mortem mark on the page copy. One per tap: a background highlight on the
@@ -692,7 +699,6 @@ html[data-app-mode="rag"].verify-on .send-btn svg{transform:rotate(-90deg)}
    user bubble uses — not the span color and not a muted gray. */
 .verify-mark{border-radius:3px;padding:0 1px}
 .verify-why{font-weight:700;color:var(--user-text)}
-.verify-miss{display:block;margin-top:12px;font-weight:700;color:var(--user-text)}
 /* While verify is on, #messages is hidden INSIDE the chat column rather than
    removed from it: the page view takes over the same flex slot so #chatView and
    the column keep their box and the composer never moves. */
@@ -3069,8 +3075,10 @@ const I18N = {
     "rag.verify.missingPage":"Page {0} · not in the sources",
     "rag.verify.pageAbsent":"{1} has no page {0}. Pages in this source: {2}",
     "rag.verify.pageAbsentNoPages":"{1} has no page {0}, and no pages are stored for it.",
-    "rag.verify.missLine":"[this page does not say that on verification]",
     "rag.verify.overlapLabel":"Overlap from the previous page (context only)",
+    "rag.verify.bottom.compare":"Comparison across the cited pages.",
+    "rag.verify.bottom.compareEmpty":"Comparison across the cited pages; {0} cited page(s) had nothing to mark",
+    "rag.verify.bottom.empty":"{0} cited page(s) had nothing to mark",
     "rag.vault.title":"Sources",
     "rag.vault.empty":"No sources yet.",
     "rag.vault.kind.file":"file",
@@ -3161,6 +3169,7 @@ const I18N = {
     "composer.input.placeholder.code":"Code mode — include “Would you kindly” to edit the generated micro-app. Long-press empty send to run.",
     "composer.input.placeholder.general":"Chat mode — ask anything. 🔍 for Tavily search. Long-press empty send on a fresh session to enter Continuity mode.",
     "composer.input.placeholder.general.used":"Chat mode — ask anything. 🔍 for Tavily search.",
+    "composer.input.placeholder.rag":"RAG mode — answers come only from your sources. Long-press 📚 to open the vault.",
     "effort.off":"off",
     "effort.group":"Thinking mode",
     "effort.low":"low",
@@ -3762,8 +3771,10 @@ const I18N = {
     "rag.verify.missingPage":"第 {0} 页 · 来源中没有",
     "rag.verify.pageAbsent":"{1} 没有第 {0} 页。该来源现有页：{2}",
     "rag.verify.pageAbsentNoPages":"{1} 没有第 {0} 页，且未存储任何页。",
-    "rag.verify.missLine":"[this page does not say that on verification]",
     "rag.verify.overlapLabel":"上一页的重叠部分（仅作上下文）",
+    "rag.verify.bottom.compare":"所引页面之间存在对比。",
+    "rag.verify.bottom.compareEmpty":"所引页面之间存在对比；有 {0} 个所引页面没有可标记的内容",
+    "rag.verify.bottom.empty":"有 {0} 个所引页面没有可标记的内容",
     "rag.vault.title":"来源",
     "rag.vault.empty":"还没有来源。",
     "rag.vault.kind.file":"文件",
@@ -3854,6 +3865,7 @@ const I18N = {
     "composer.input.placeholder.code":"代码模式 —— 写上「Would you kindly」即可修改已生成的微应用。长按空发送运行。",
     "composer.input.placeholder.general":"对话模式 —— 随便问。🔍 使用 Tavily 搜索。全新会话长按空发送可进入续接模式。",
     "composer.input.placeholder.general.used":"对话模式 —— 随便问。🔍 使用 Tavily 搜索。",
+    "composer.input.placeholder.rag":"RAG 模式 —— 只根据你的来源作答。长按 📚 打开来源库。",
     "effort.off":"关",
     "effort.group":"思考模式",
     "effort.low":"低",
@@ -7686,18 +7698,49 @@ function ragEmptyVaultClose(){
 let verifyOn = false;
 /* Which page the middle column is showing, {sourceId, page}. RAM only. */
 let verifySel = null;
+/* EVERY cite on the tapped unit, in order: [{sourceId, page}, …]. One cite stays
+   one page, so this is length 1 for the common case. RAM only. */
+let verifySels = null;
 
-/* A citation tag is (name, page N). It may close a unit OR introduce what follows:
-   a tag with a trailing colon is the common case ("… (doc.md, page 3):" then a
-   list). So the tag is matched at the END of a unit OR at the end of the unit
+/* A citation tag is (source id, page N). It may close a unit OR introduce what
+   follows: a tag with a trailing colon is the common case ("… (s_ab12, page 3):"
+   then a list). So the tag is matched at the END of a unit OR at the end of the unit
    minus a trailing colon/dash. A tag buried mid-sentence is still not a tag.
+   The id shape is enforced here: no whitespace, no path separators, no dot-suffix
+   filename look. An upload NAME therefore does not parse as a tag at all, so the old
+   (name, page) form cannot be matched by accident — it is not accepted, not loosened.
    Returns null when the unit carries no tag. */
 function verifyTagOf(text){
-  const m = String(text || "").match(/\(([^()]*?),\s*page\s+(\d+)\)\s*[.!?,;:：、，—–-]?\s*$/i);
+  const m = String(text || "").match(/\(([^()\s]{1,120}),\s*page\s+(\d+)\)\s*[.!?,;:：、，—–-]?\s*$/i);
   if(!m) return null;
   const n = parseInt(m[2], 10);
   if(!isFinite(n) || n <= 0) return null;
-  return { name: String(m[1] || "").trim(), page: n };
+  const id = String(m[1] || "").trim();
+  /* A filename is not an id: reject anything carrying a path or a file extension. */
+  if(/[\\/]/.test(id) || /\.[A-Za-z0-9]{1,8}$/.test(id)) return null;
+  return { sourceId: id, page: n };
+}
+/* EVERY cite on one unit, in document order, deduped by id+page.
+   verifyTagOf is anchored to the END of a unit, so a unit carrying two cites
+   ("… (a, page 1) and … (b, page 2)") only ever exposed the TRAILING one. This
+   scans the whole unit with the same shape rules, so nothing is dropped.
+   Order is the order the cites appear; a duplicate cite to the same id and page is
+   ONE page, not two. The list is never capped. */
+function verifyTagsOf(text){
+  const out = [];
+  const s = String(text || "");
+  const re = /\(([^()\s]{1,120}),\s*page\s+(\d+)\)/gi;
+  let m;
+  while((m = re.exec(s))){
+    const n = parseInt(m[2], 10);
+    if(!isFinite(n) || n <= 0) continue;
+    const id = String(m[1] || "").trim();
+    /* Same id shape rule as verifyTagOf: a filename is not an id. */
+    if(!id || /[\\/]/.test(id) || /\.[A-Za-z0-9]{1,8}$/.test(id)) continue;
+    if(out.some(c => c.sourceId === id && c.page === n)) continue;   // one page, not two
+    out.push({ sourceId: id, page: n });
+  }
+  return out;
 }
 /* The citation color rotation: four colors on a cycle, assigned in DOCUMENT
    ORDER across the cited runs (not keyed on the page number). Two runs that both
@@ -7733,7 +7776,7 @@ function verifyUnits(content){
     if(!raw) continue;
     const bullet = raw.match(/^\s*(?:[-*•]|\d+[.)])\s+/);
     if(bullet){
-      out.push({ text: raw, tag: verifyTagOf(raw) });
+      out.push({ text: raw, tag: verifyTagOf(raw), cites: verifyTagsOf(raw) });
       continue;
     }
     /* Sentence split. Keeps the terminator on the sentence it closes. */
@@ -7741,17 +7784,29 @@ function verifyUnits(content){
     for(const p of parts){
       const s = p.trim();
       if(!s) continue;
-      out.push({ text: s, tag: verifyTagOf(s) });
+      out.push({ text: s, tag: verifyTagOf(s), cites: verifyTagsOf(s) });
     }
   }
   /* Carry forward. `cur` is the citation run currently open, or null before the
      first tag. A unit's OWN tag updates the run; every unit then takes the run.
      Each run is a distinct object so the paint can tell "same run, next unit"
-     from "new run" — that is what makes one color per run, not per unit. */
+     from "new run" — that is what makes one color per run, not per unit.
+     The run carries the tag's SOURCE ID (verifyTagOf returns {sourceId, page}), so
+     BOTH the tagged unit and every carried-forward unit can hand the paint a real
+     source id. Reading a `name` here left this undefined and the span then carried
+     the literal string "undefined". */
   let cur = null;
   for(const u of out){
-    if(u.tag) cur = { name: u.tag.name, page: u.tag.page };
+    if(u.tag) cur = { sourceId: u.tag.sourceId, page: u.tag.page };
     u.color = cur;            /* null = plain; the paint only tints a truthy color */
+  }
+  /* The cite LIST rides its own carry-forward, independent of the color run, so a
+     unit's own cites replace the set while a unit with none inherits the open set.
+     A unit with two cites keeps both; the next unit inherits both. */
+  let curCites = [];
+  for(const u of out){
+    if(u.cites && u.cites.length) curCites = u.cites;
+    u.cites = curCites;
   }
   return out;
 }
@@ -7769,8 +7824,10 @@ function verifyEnter(){
   }
   verifyOn = true;
   verifySel = null;
+  verifySels = null;
+  verifyEmptyPages = [];
+  verifyCompared = false;
   /* A fresh entry starts unmarked and unlit. */
-  verifyMark = null;
   verifyTapColor = "";
   verifyGlitter(false);
   verifyPaintCopy();
@@ -7817,8 +7874,14 @@ function verifyPaintCopy(){
           span.style.background = bg;
           /* The tap reads this back so the page mark can use the same color. */
           span.dataset.verifyColor = bg;
+          /* The FIRST cite still feeds the single-page dataset the older readers use. */
+          const cites = (u.cites && u.cites.length) ? u.cites : (u.color ? [{ sourceId: u.color.sourceId, page: u.color.page }] : []);
           span.dataset.verifyPage = String(u.color.page);
-          span.dataset.verifyName = u.color.name;
+          /* The token verifyTagOf parsed, which is a SOURCE ID, never an upload name. */
+          span.dataset.verifySourceId = u.color.sourceId;
+          /* EVERY cite on this unit, in order: [{sourceId, page}, …]. One cite stays
+             one page; a duplicate id+page is already collapsed by verifyTagsOf. */
+          span.dataset.verifyCites = JSON.stringify(cites);
           /* Which assistant bubble this unit came from, so a tap can find the user
              question that produced it (the nearest user row before it). */
           span.dataset.verifyMsg = String(i);
@@ -7840,15 +7903,48 @@ function verifyUnitTap(span){
   const ta = document.getElementById("input");
   if(ta) ta.value = span.textContent || "";
   const page = parseInt(span.dataset.verifyPage, 10);
-  const name = span.dataset.verifyName || "";
+  /* The id verifyTagOf parsed off the cite, carried on the span by verifyPaintCopy.
+     It belongs in sourceId, and it is NOT a name: verifyTagOf accepts only an
+     id-shaped token, so this field is never an upload name.
+     A span with no id dataset is not verifiable: do NOT build verifySel and do NOT
+     call verifyLookup. Bailing here is what keeps an "undefined" id from ever
+     reaching the lookup as if it were a real source. */
+  const sourceId = span.dataset.verifySourceId;
+  if(!sourceId || sourceId === "undefined"){
+    if(typeof flashStatus === "function") flashStatus(t("rag.verify.untagged"), 1800);
+    return;
+  }
   /* The color this very span was painted with. The page mark reuses it, so the
      highlight behind the matched substring is the tapped span's own tint. */
   verifyTapColor = span.dataset.verifyColor || "";
-  verifySel = { sourceId: null, name: name, page: page };
+  /* EVERY cite on this unit, in cite order. The dataset is the list verifyPaintCopy
+     wrote; a span painted before the list existed still has the single id/page pair,
+     so that is the fallback. One cite stays one page. */
+  let cites = [];
+  try{
+    const raw = span.dataset.verifyCites;
+    if(raw){
+      const arr = JSON.parse(raw);
+      if(Array.isArray(arr)){
+        for(const c of arr){
+          if(!c) continue;
+          const cid = String(c.sourceId == null ? "" : c.sourceId);
+          const cpg = Number(c.page);
+          if(!cid || cid === "undefined" || !isFinite(cpg) || cpg <= 0) continue;
+          if(cites.some(x => x.sourceId === cid && x.page === cpg)) continue;   // one page, not two
+          cites.push({ sourceId: cid, page: cpg });
+        }
+      }
+    }
+  }catch(_){ cites = []; }
+  if(!cites.length) cites = [{ sourceId: sourceId, page: page }];
+  verifySels = cites;
+  verifySel = cites[0];      /* the single-cite readers keep working */
   const list = document.getElementById("messages");
   if(list) list.classList.add("hide");
-  /* A new tap drops the previous mark before the fresh page is drawn. */
-  verifyMark = null;
+  /* A new tap clears the previous results before the fresh pages are drawn. */
+  verifyEmptyPages = [];
+  verifyCompared = false;
   verifyRenderPage();
   verifyRunPostMortem(span);
 }
@@ -7921,7 +8017,7 @@ function verifyNameMatches(tagName, alias){
 function verifyLookup(sel){
   const chat = (typeof currentChat === "function") ? currentChat() : null;
   const rows = (chat && Array.isArray(chat.sources)) ? chat.sources : [];
-  const tagName = (sel && sel.name) || "";
+  const tagId = (sel && sel.sourceId) || "";
   const wantPage = Number(sel && sel.page);
   const findPage = (s)=>{
     if(!s || !Array.isArray(s.pages)) return null;
@@ -7932,21 +8028,25 @@ function verifyLookup(sel){
     }
     return null;
   };
-  if(tagName){
-    let nameRow = null;
+  if(tagId){
+    let idRow = null;
     for(const s of rows){
       if(!s) continue;
-      const aliases = verifyRowAliases(s);
-      if(aliases.some(a => verifyNameMatches(tagName, a))){
-        if(!nameRow) nameRow = s;
-        const hit = findPage(s);
-        if(hit) return { hit: hit, nameRow: s, wantPage: wantPage };
-      }
+      /* PASS 1 is an EXACT source-id match, and nothing else. The upload name is
+         never compared here — no substring test, no case fold — so two uploads with
+         overlapping names can never be confused for one another. A name overlap that
+         happens to carry the right page number is therefore a MISS, not a hit: it
+         falls through to the blunt copy below. */
+      if(String(s.id == null ? "" : s.id) !== tagId) continue;
+      idRow = s;
+      const hit = findPage(s);
+      if(hit) return { hit: hit, nameRow: s, wantPage: wantPage };
+      break;
     }
     /* The row is here but that page is not: report the row and its real pages. */
-    if(nameRow){
-      return { hit: null, nameRow: nameRow, wantPage: wantPage,
-               pages: verifyRowPageNumbers(nameRow) };
+    if(idRow){
+      return { hit: null, nameRow: idRow, wantPage: wantPage,
+               pages: verifyRowPageNumbers(idRow) };
     }
     return { hit: null, nameRow: null, wantPage: wantPage };
   }
@@ -7986,25 +8086,30 @@ function verifyPageBodyText(p){
   if(!body) body = String(p.transcript || "");
   return body;
 }
-function verifyRenderPage(){
-  const head = document.getElementById("verifyPageHead");
-  const body = document.getElementById("verifyPageBody");
-  const view = document.getElementById("verifyFrame");
-  if(!head || !body || !view) return;
-  head.textContent = "";
-  body.textContent = "";
-  if(!verifySel){
-    view.classList.add("hide");
-    return;
-  }
-  const sel = verifySel;
+/* One rendered page block for ONE cite. Returns the info the caller needs to drive
+   the per-page post-mortem. This is the old single-page render, kept per-cite so a
+   unit with several cites draws several blocks instead of one. */
+function verifyRenderOnePage(container, sel){
+  const block = document.createElement("div");
+  block.className = "verify-page-block";
+  if(sel && sel.sourceId) block.dataset.verifySourceId = String(sel.sourceId);
+  if(sel && sel.page) block.dataset.verifyPage = String(sel.page);
+  const head = document.createElement("div");
+  head.className = "verify-page-head";
+  const body = document.createElement("div");
+  body.className = "verify-page-body";
+  block.appendChild(head);
+  block.appendChild(body);
+  container.appendChild(block);
+
   const res = verifyLookup(sel);
   const found = res.hit;
-  view.classList.remove("hide");
-  /* The header shows the ROW's real name once a row matched — never the raw .bin
-     tag as the only title. Only a no-row-at-all miss falls back to the tag. */
-  const rowName = res.nameRow ? String(res.nameRow.name || res.nameRow.src || res.nameRow.id || "") : "";
-  const shownName = rowName || (sel.name || "");
+  /* The header shows the matched ROW's upload name. A row with no name prints its
+     id instead. Never "undefined": every branch yields a real string or "". */
+  const rowName = res.nameRow
+    ? String(res.nameRow.name || res.nameRow.src || res.nameRow.id || "")
+    : "";
+  const shownName = rowName || String(sel.sourceId || "");
   head.textContent = t("rag.verify.pageTitle", sel.page) + (shownName ? " · " + shownName : "");
   if(!found){
     if(res.nameRow){
@@ -8015,11 +8120,11 @@ function verifyRenderPage(){
       body.textContent = nos
         ? t("rag.verify.pageAbsent", sel.page, shownName, nos)
         : t("rag.verify.pageAbsentNoPages", sel.page, shownName);
-      return;
+      return { block: block, body: body, hit: false, nameRow: res.nameRow, sourceId: sel.sourceId, page: sel.page };
     }
     /* No row matched at all: the tag is shown and there is no body. */
     body.textContent = t("rag.verify.missingPage", sel.page);
-    return;
+    return { block: block, body: body, hit: false, nameRow: null, sourceId: sel.sourceId, page: sel.page };
   }
   const p = found.page;
   /* The overlap is shown AND labelled, then the rest of the page text — the WHOLE
@@ -8040,49 +8145,59 @@ function verifyRenderPage(){
   const bodyText = verifyPageBodyText(p);
   main.textContent = bodyText || (p.figure ? "FIGURE" : "");
   body.appendChild(main);
+  return { block: block, body: body, hit: true, nameRow: res.nameRow, sourceId: sel.sourceId, page: sel.page, pageRec: p };
 }
-/* ===================== verify post-mortem (one mark) =====================
-   DISPLAY ONLY. One mark per tap; a second tap replaces it. Nothing here writes
+/* One cite, one page: draw one block per cited page, in cite order. A unit with a
+   single cite renders exactly one block, as before. A cited page with nothing to mark
+   is named at the bottom; it does not fail the chunk. */
+function verifyRenderPage(){
+  const head = document.getElementById("verifyPageHead");
+  const body = document.getElementById("verifyPageBody");
+  const view = document.getElementById("verifyFrame");
+  if(!head || !body || !view) return;
+  head.textContent = "";
+  body.textContent = "";
+  verifyPageBlocks = [];
+  const sels = (verifySels && verifySels.length)
+    ? verifySels
+    : (verifySel ? [verifySel] : []);
+  if(!sels.length){
+    view.classList.add("hide");
+    return;
+  }
+  view.classList.remove("hide");
+  /* A single cite keeps the existing single-head layout. Several cites get one
+     block each, so nothing is merged into one judgment. */
+  if(sels.length === 1){
+    const info = verifyRenderOnePage(body, sels[0]);
+    head.textContent = "";
+    const h = info.block.querySelector(".verify-page-head");
+    if(h) head.textContent = h.textContent;
+    info.block.removeChild(info.block.querySelector(".verify-page-head"));
+    head.style.display = "";
+    verifyPageBlocks.push(info);
+    return;
+  }
+  head.style.display = "none";
+  for(const s of sels){
+    verifyPageBlocks.push(verifyRenderOnePage(body, s));
+  }
+}
+/* Each rendered cite block, in order: [{block, body, hit, sourceId, page, …}].
+   RAM only — never serialized. */
+let verifyPageBlocks = [];
+
+/* ===================== verify marking (per cited page) =====================
+   DISPLAY ONLY. Highlights are marks, never pass/fail. Nothing here writes
    chat.messages, chat.sources, the page text, or saveState. No model call is made
-   anywhere else on the verify path; this is the only one, and it reuses the same
+   anywhere else on the verify path; these are the only ones, and they reuse the same
    one-shot completion the RAG ask already uses — same provider, no web tool. */
 
-/* The mark for the current tap: {sub, why} on a hit, {miss:true} on a miss, or
-   null when nothing has been marked. RAM only — never serialized. */
-let verifyMark = null;
 /* The in-flight request, so a second tap replaces rather than stacks. */
 let verifyMarkBusy = false;
 /* The tapped span's own tint, so the page highlight matches the span. RAM only. */
 let verifyTapColor = "";
 
-/* The miss line, exactly as the prompt spells it. The bare form is the LAST
-   resort: it stands only when the reason follow-up also failed. */
-function verifyMissLine(){
-  const k = t("rag.verify.missLine");
-  return k === "rag.verify.missLine" ? "[this page does not say that on verification]" : k;
-}
-/* A REAL miss may carry the model's one-clause reason:
-   [this page does not say that on verification: {reason}]
-   The reason is paint only — it is never stored and never enters the chat record.
-   Capped at 50 words so a rambling answer cannot become the page footer. */
-function verifyMissText(mark){
-  const base = verifyMissLine();
-  const reason = String((mark && mark.reason) || "").trim();
-  if(!reason) return base;
-  const words = reason.split(/\s+/).filter(Boolean);
-  const capped = words.slice(0, 50).join(" ");
-  if(!capped) return base;
-  return base.slice(0, -1) + ": " + capped + "]";
-}
-/* Pull the reason out of a miss line the model returned, if it supplied one. The
-   line may arrive with or without the trailing bracket. */
-function verifyMissReasonOf(line){
-  const s = String(line || "").trim();
-  const m = s.match(/\[this page does not say that on verification\s*:\s*([\s\S]*?)\s*\]\s*$/i)
-    || s.match(/\[this page does not say that on verification\s*:\s*([\s\S]*)$/i);
-  if(!m) return "";
-  return String(m[1] || "").trim().replace(/\]\s*$/, "").trim();
-}
 /* The bracket that follows the highlighted span, as ONE pair of brackets.
    The model often returns the bracket already wrapped — "[why]" or even
    "[[why]]" — so the model's own brackets are stripped BEFORE the paint adds
@@ -8113,124 +8228,165 @@ function verifyQuestionFor(msgIndex){
   }
   return "";
 }
-/* The page as shown: the overlap prefix (when the page has one) followed by the
-   non-overlap body — i.e. exactly what the middle column displays. */
-function verifyPageDisplayText(){
-  const res = verifyLookup(verifySel);
+/* The ONE bottom pass, and only when it is needed: the chunk compares, or a cited
+   page had nothing to mark. It reports the count and names the empty pages. It is not
+   a pass/fail verdict and it never re-grades a highlight.
+   Reply is one of:
+     COMPARE    - the chunk contrasts or relates the cited pages
+     NOCOMPARE  - it does not
+   The empty-page list is written by the PAGE, not by the model, so it always names
+   exactly the cited pages that produced no highlight. */
+function verifyComparePrompt(question, chunk, pages){
+  const list = (pages || []).map(p => "- " + String(p.sourceId || "(none)") + " / page " + p.page).join("\n");
+  return [
+    "You are classifying one answer chunk, not grading any page.",
+    "Question asked:",
+    question,
+    "The chunk the answer used:",
+    chunk,
+    "The pages this unit cited, and NO other page:",
+    list,
+    "Decide ONLY whether the chunk COMPARES these pages — that is, whether it contrasts, relates, or sets them against each other.",
+    "If the chunk compares them, reply with exactly:",
+    "COMPARE",
+    "If it does not compare them, reply with exactly:",
+    "NOCOMPARE",
+    "Say nothing else. Do not mention a page, a highlight, or a verdict. Do not name a source id or page number."
+  ].join("\n");
+}
+/* Parse the compare classification. Only "COMPARE" turns the bottom line on; anything
+   else is treated as no contrast. */
+function verifyParseCompare(raw){
+  const head = String(raw || "").trim().split(/\r?\n/)[0].trim().toUpperCase();
+  return head.indexOf("COMPARE") === 0 && head.indexOf("NOCOMPARE") !== 0 ? "compare" : "nocompare";
+}
+/* The page as shown for ONE sel: the overlap prefix (when the page has one)
+   followed by the non-overlap body — i.e. exactly what that block displays. */
+function verifyPageDisplayTextFor(sel){
+  const res = verifyLookup(sel);
   if(!res || !res.hit) return "";
   const p = res.hit.page;
   const ov = String(p.overlap || "");
   const body = verifyPageBodyText(p);
   return ov ? (ov + "\n" + body) : String(body || "");
 }
-/* The exact prompt. Three slots only: the question, the chunk, the page. The task
-   is an INTENT judgement, not word matching: the chunk may be a translation or a
-   paraphrase of the page's own language, so the page is never searched for the
-   chunk's words. */
+/* The page as shown: the overlap prefix (when the page has one) followed by the
+   non-overlap body — i.e. exactly what the middle column displays. */
+function verifyPageDisplayText(){
+  return verifyPageDisplayTextFor(verifySel);
+}
+/* The exact prompt. Three slots only: the question, the chunk, the page. The task is
+   to MARK, not to judge: the page is copied and every span that bears on the chunk is
+   highlighted. There is no pass and no fail here. The page slot is the WHOLE page body
+   the middle column showed, and the chunk slot is the WHOLE chunk the unit used. */
 function verifyPostMortemPrompt(question, chunk, page){
   return [
-    "You are marking one citation after the fact. You cannot change the answer, the page, or the source.",
+    "You are marking one cited page against the chunk an answer used. You cannot change the answer, the page, or the source.",
     "Question asked:",
     question,
     "Chunk the answer used:",
     chunk,
-    "Page it was drawn from:",
+    "Full page body (this is the whole page, shown in the page's own language):",
     page,
+    "Highlight EVERY span on this page that bears on the chunk. Do not stop at one.",
+    "A span bears on the chunk if it states, supports, qualifies, contradicts, or gives any item, figure or term the chunk uses or contrasts. List them all, in the order they appear on the page.",
+    "This is NOT a pass or a fail. Finding nothing to mark is not a failure of the chunk, and finding several spans is not a problem.",
     "Judge intent, not wording. The chunk may be a translation or a paraphrase in another language. Do not require the chunk's words to appear on the page.",
-    "A chunk that only introduces a list still counts if the page names that subject and states the specifics. Highlight the first span that names the subject. Do not miss because the page lacks the wrapper words. Do not say the page lacks a subject it names. A miss is only when the subject and the claim are both absent.",
-    "If any span on this page supports that chunk, output only:",
-    "",
-    "An exact substring copied from the page, the shortest span that supports the chunk. Copy it character for character, in the page's language.",
-    "One bracket of at most 20 words, to be inserted immediately after that substring, saying why this question produced that chunk from this span.",
-    "",
-    "Use the miss line only when nothing on the page supports the chunk:",
-    "If nothing on this page supports the chunk, highlight nothing. Output only this line, to be placed at the bottom:",
-    "[this page does not say that on verification: one clause, at most 50 words, saying why this chunk does not map to this page]",
-    "Do not cite another page. Do not rewrite the chunk. Do not return the chunk as the substring."
+    "If the page lists the same items the chunk lists, in another language, those items are spans to highlight. A different language is not a reason to skip.",
+    "Output ONLY lines in exactly this form, one per highlighted span, in page order:",
+    "SPAN: <an exact substring copied from the page, character for character, in the page's language>",
+    "WHY: <one bracket of at most 20 words saying why this span bears on the chunk>",
+    "Repeat the SPAN:/WHY: pair for every bearing span. Copy each span from the page.",
+    "If nothing on this page bears on the chunk, output exactly:",
+    "NOTHING",
+    "Do not cite another page. Do not rewrite the chunk. Do not put the chunk's own wording in a SPAN line unless that exact text is on the page."
   ].join("\n");
 }
-/* Parse the model's two-line answer. The FIRST line is the page substring, the
-   REST is the bracket.
-   This is an INTENT judgement, so the page is NEVER searched for the chunk's
-   words. The only two checks are: the miss line means miss, and a substring that
-   is actually on the page is a hit. If the model handed back the chunk's own
-   words (a translation or paraphrase that is not on the page) rather than copying
-   a span from the page, that is a miss — we do not hunt the page to invent a
-   highlight. */
-function verifyParseMark(raw){
-  const text = String(raw || "").trim();
-  if(!text) return { miss: true };
-  /* A miss may carry the model's reason after the colon. */
-  if(text.indexOf(verifyMissLine()) >= 0){
-    return { miss: true, reason: verifyMissReasonOf(text) };
-  }
+/* Parse the marking reply into a LIST of highlights — never a single mark, never a
+   pass/fail. Each highlight is {sub, why}. A span the page does not actually contain
+   is dropped (the model cannot invent page text). "NOTHING", an empty reply, or a
+   reply with no usable span all yield an empty list, which means "this page had
+   nothing to mark" — that is a named empty page, not a failed chunk. */
+function verifyParseHighlights(raw, pageText){
+  const out = [];
+  const text = String(raw || "");
+  const page = String(pageText == null ? "" : pageText);
   const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  if(!lines.length) return { miss: true };
-  const sub = lines[0];
-  const why = lines.slice(1).join(" ").trim();
-  if(!sub) return { miss: true };
-  const page = verifyPageDisplayText();
-  /* The returned span must really be a span FROM THE PAGE. This is a presence
-     test on the model's own answer, not a match against the chunk: no part of the
-     composer text is compared to the page anywhere on this path. */
-  if(!page || page.indexOf(sub) < 0) return { miss: true };
-  return { sub: sub, why: why, miss: false };
+  let pending = null;
+  const flush = ()=>{
+    if(!pending) return;
+    const sub = String(pending.sub || "").trim();
+    const why = String(pending.why || "").trim();
+    pending = null;
+    if(!sub) return;
+    /* The span must really be on the page: this is a presence test on page text. */
+    if(!page || page.indexOf(sub) < 0) return;
+    if(out.some(h => h.sub === sub)) return;      // one highlight per span
+    out.push({ sub: sub, why: why });
+  };
+  for(const line of lines){
+    const ms = line.match(/^SPAN\s*:\s*([\s\S]*)$/i);
+    if(ms){ flush(); pending = { sub: ms[1] }; continue; }
+    const mw = line.match(/^WHY\s*:\s*([\s\S]*)$/i);
+    if(mw && pending){ pending.why = mw[1]; continue; }
+    /* A bare line with no label: treat a leading pair as a span if nothing is open. */
+    if(!pending && out.length === 0 && !/^NOTHING\b/i.test(line)){ pending = { sub: line }; }
+  }
+  flush();
+  return out;
 }
-/* Apply the mark to the page copy in the middle column. A hit highlights the
-   substring in the tapped span's own color and puts the bold bracket immediately
-   after it; a miss appends the bracket line at the bottom. The overlap keeps its
-   own marking. */
-function verifyPaintMark(){
-  const body = document.getElementById("verifyPageBody");
-  if(!body) return;
-  /* Rebuild the page exactly as verifyRenderPage does, then apply the mark on the
-     fresh copy — so a replaced mark can never stack on the old one. */
-  verifyRenderPage();
-  const bodyEl = document.getElementById("verifyPageBody");
-  if(!bodyEl) return;
-  const mark = verifyMark;
-  if(!mark) return;
-  if(mark.miss || !mark.sub){
-    const miss = document.createElement("div");
-    miss.className = "verify-miss";
-    /* A real miss carries the model's reason; a failed call does not and keeps the
-       fixed line. Paint only — nothing here is stored. */
-    miss.textContent = verifyMissText(mark);
-    bodyEl.appendChild(miss);
-    return;
-  }
-  /* Find the substring in the rendered page text. The page body is built from
-     text nodes, so walk them and split at the first occurrence. */
-  const target = mark.sub;
-  const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT, null);
-  let node = walker.nextNode();
-  while(node){
-    const idx = node.nodeValue.indexOf(target);
-    if(idx >= 0){
-      const after = node.splitText(idx);
-      after.nodeValue = after.nodeValue.slice(target.length);
-      const wrapEl = document.createElement("span");
-      wrapEl.className = "verify-mark";
-      /* The highlight is the TAPPED SPAN's own tint — not a fixed color. Set
-         inline so it always matches the unit the user pressed. */
-      if(verifyTapColor) wrapEl.style.background = verifyTapColor;
-      wrapEl.textContent = target;
-      const whyEl = document.createElement("span");
-      whyEl.className = "verify-why";
-      /* One pair of brackets: the model's own are collapsed first. */
-      whyEl.textContent = mark.why ? (" " + verifyBracketText(mark.why)) : "";
-      after.parentNode.insertBefore(wrapEl, after);
-      after.parentNode.insertBefore(whyEl, after);
-      return;
+/* Apply EVERY highlight to ONE page block — never just the first. Each highlight is
+   an exact substring of the page, so it is found in the rendered text nodes and
+   wrapped in place with its bracket. A highlight is NOT a pass or a fail: it is a
+   mark. Walks the spans in order and keeps going after each one, so a page can carry
+   as many highlights as it has bearing spans. */
+function verifyPaintHighlightsOn(block, highlights){
+  if(!block || !block.body) return;
+  const list = Array.isArray(highlights) ? highlights : [];
+  if(!list.length) return;
+  const bodyEl = block.body;
+  let painted = 0;
+  for(const h of list){
+    const target = String((h && h.sub) || "");
+    if(!target) continue;
+    /* Re-walk for every span: earlier wraps split text nodes, so a stale walker
+       would miss a later span that shares a node. */
+    const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT, null);
+    let node = walker.nextNode();
+    let placed = false;
+    while(node){
+      const idx = node.nodeValue.indexOf(target);
+      if(idx >= 0){
+        const after = node.splitText(idx);
+        after.nodeValue = after.nodeValue.slice(target.length);
+        const wrapEl = document.createElement("span");
+        wrapEl.className = "verify-mark";
+        /* The highlight is the TAPPED SPAN's own tint — not a fixed color. Set
+           inline so it always matches the unit the user pressed. */
+        if(verifyTapColor) wrapEl.style.background = verifyTapColor;
+        wrapEl.textContent = target;
+        const whyEl = document.createElement("span");
+        whyEl.className = "verify-why";
+        /* One pair of brackets: the model's own are collapsed first. */
+        whyEl.textContent = h.why ? (" " + verifyBracketText(h.why)) : "";
+        after.parentNode.insertBefore(wrapEl, after);
+        after.parentNode.insertBefore(whyEl, after);
+        placed = true;
+        painted++;
+        break;
+      }
+      node = walker.nextNode();
     }
-    node = walker.nextNode();
+    if(!placed){
+      /* The parse guard already proved this span is on the page, so this should not
+         happen; skip it rather than showing a mark that is not there. Never stop the
+         loop: one unplaceable span must not suppress the rest. */
+      continue;
+    }
   }
-  /* Rendered copy did not contain it (should not happen after the parse guard):
-     fall back to the miss line rather than showing a mark that is not there. */
-  const miss = document.createElement("div");
-  miss.className = "verify-miss";
-  miss.textContent = verifyMissText(mark);
-  bodyEl.appendChild(miss);
+  if(painted) return;
+  /* Nothing to mark on this page. That is a named empty page at the bottom, NOT a
+     failed chunk — no per-page miss line is written here. */
 }
 /* The flight glitter on the middle column. Reuses the plan→code handoff class
    (.glitter-press) so the circling sweep is the existing animation, not a new
@@ -8241,51 +8397,25 @@ function verifyGlitter(on){
   const view = document.getElementById("verifyFrame");
   if(view) view.classList.toggle("glitter-press", !!on && verifyOn);
 }
-/* The one follow-up: reason only, same inputs, no tools. Used when the FIRST
-   reply landed on the miss line but supplied no reason. */
-function verifyReasonPrompt(question, chunk, page){
-  return [
-    "You already checked one citation and found that this page does not support the chunk.",
-    "Question asked:",
-    question,
-    "Chunk the answer used:",
-    chunk,
-    "Page it was drawn from:",
-    page,
-    "Say briefly why this chunk does not map to this page. One clause, at most 50 words.",
-    "Output ONLY the reason. No brackets, no labels, no preamble, no punctuation wrapper."
-  ].join("\n");
-}
-/* Strip any bracket/label the model wrapped the reason in, and cap it. */
-function verifyCleanReason(raw){
-  let s = String(raw || "").trim();
-  if(!s) return "";
-  /* Drop a leading/trailing miss literal if the model repeated it. */
-  s = s.replace(/^\s*\[?this page does not say that on verification\s*:?\s*/i, "").replace(/\]\s*$/, "").trim();
-  s = s.replace(/^reason\s*:\s*/i, "").trim();
-  if(!s) return "";
-  const words = s.split(/\s+/).filter(Boolean).slice(0, 50);
-  return words.join(" ");
-}
-/* Send the call and paint the result. A failed call is the miss bracket — never a
-   chat send, never a toast that pretends something else happened.
-   ALL THREE fail paths explain: the model says the page does not support the
-   chunk, the returned substring is not on the page, or the call itself fails.
-   Only if the follow-up also fails does the bare line stand. */
+/* Send the calls and paint the highlights. A page with nothing to mark is named at
+   the bottom and does NOT fail the chunk — there is no per-page pass or fail here. */
 async function verifyRunPostMortem(span){
   if(verifyMarkBusy) return;
   const chunk = (span && span.textContent) || "";
   if(!chunk) return;
-  const msgIndex = parseInt(span && span.dataset ? span.dataset.verifyMsg : "", 10);
-  const question = verifyQuestionFor(msgIndex);
-  const page = verifyPageDisplayText();
-  if(!page) return;
+  const blocks = (verifyPageBlocks && verifyPageBlocks.length)
+    ? verifyPageBlocks
+    : [{ body: document.getElementById("verifyPageBody"), hit: false, sourceId: verifySel && verifySel.sourceId, page: verifySel && verifySel.page }];
+  if(!blocks.length) return;
   verifyMarkBusy = true;
-  verifyMark = null;
-  verifyPaintMark();
-  /* Glitter for the duration of THIS call only. */
+  verifyMarks = [];
+  /* Glitter for the duration of THIS run only. */
   verifyGlitter(true);
   let modelId = "";
+  /* Cited pages that produced no highlight are NAMED at the bottom. They do not fail
+     the chunk: an empty page is reported, nothing more. */
+  const emptyPages = [];
+  let compared = false;
   try{
     const chat = (typeof currentChat === "function") ? currentChat() : null;
     /* The SAME model this RAG chat is using — the id its own completion posts.
@@ -8297,35 +8427,100 @@ async function verifyRunPostMortem(span){
       (selEl && String(selEl.value || "").trim()) ||
       ((typeof lastModelForMode === "function") ? lastModelForMode("rag") : "");
     if(!modelId) throw new Error("no model");
-    const sys = verifyPostMortemPrompt(question, chunk, page);
-    /* Same completion function, same provider, same key, same request shape as
-       this chat's own calls. No tools, no web search, no pack. */
-    const raw = await oneShotLLM(modelId, "", sys, undefined, { think:"off", effort:"low", noStream:true });
-    verifyMark = verifyParseMark(raw);
+    /* The question is read once. EVERY cited page is marked against the WHOLE chunk —
+       there is no per-page half and no pass/fail. */
+    const question = verifyQuestionFor(parseInt(span && span.dataset ? span.dataset.verifyMsg : "", 10));
+    for(const blk of blocks){
+      if(!verifyOn) break;
+      /* That page's OWN body — pages are never merged, and a source the unit did not
+         cite is never opened. */
+      const pageText = verifyPageDisplayTextFor({ sourceId: blk.sourceId, page: blk.page });
+      let highlights = [];
+      if(blk.hit && pageText){
+        try{
+          const sys = verifyPostMortemPrompt(question, chunk, pageText);
+          /* Same completion function, same provider, same key, same request shape as
+             this chat's own calls. No tools, no web search, no pack. */
+          const raw = await oneShotLLM(modelId, "", sys, undefined, { think:"off", effort:"low", noStream:true });
+          highlights = verifyParseHighlights(raw, pageText);
+        }catch(e){
+          console.warn("[verify post-mortem]", e);
+          highlights = [];
+        }
+      }
+      verifyMarks.push({ highlights: highlights, block: blk });
+      if(highlights.length){
+        /* Highlight EVERY bearing span on this page, not just the first. A highlight
+           is a mark, never a pass or a fail. */
+        verifyPaintHighlightsOn(blk, highlights);
+      }else{
+        /* Nothing to mark on this cited page: name it at the bottom by id and page.
+           This is not a failure of the chunk. */
+        emptyPages.push({ sourceId: blk.sourceId, page: blk.page });
+      }
+    }
+    /* The bottom line runs ONLY when it has something to say: the chunk compares, or
+       a cited page had nothing to mark. One cite stays one page: no bottom line. */
+    if(verifyOn && blocks.length > 1 && emptyPages.length === 0){
+      try{
+        const cited = blocks.map(b => ({ sourceId: b.sourceId, page: b.page }));
+        const csys = verifyComparePrompt(question, chunk, cited);
+        const craw = await oneShotLLM(modelId, "", csys, undefined, { think:"off", effort:"low", noStream:true });
+        compared = verifyParseCompare(craw) === "compare";
+      }catch(e){
+        console.warn("[verify compare]", e);
+        compared = false;
+      }
+    }
   }catch(e){
     console.warn("[verify post-mortem]", e);
-    /* Path 3: the call failed. Still no highlight; the reason is asked for below. */
-    verifyMark = { miss: true };
   }finally{
     verifyMarkBusy = false;
-    /* The sweep stops the moment the mark lands, or the call fails. */
+    /* The sweep stops the moment the run lands, or the call fails. */
     verifyGlitter(false);
   }
-  /* Every miss — model miss, off-page substring, or a failed call — tries ONCE for
-     a reason on the same RAG model. Same inputs, reason only, no tools. A follow-up
-     that also fails leaves the bare line. */
-  if(verifyMark && verifyMark.miss && !verifyMark.reason && modelId){
-    try{
-      const rsys = verifyReasonPrompt(question, chunk, page);
-      const rraw = await oneShotLLM(modelId, "", rsys, undefined, { think:"off", effort:"low", noStream:true });
-      const reason = verifyCleanReason(rraw);
-      if(reason) verifyMark = { miss: true, reason: reason };
-    }catch(e){
-      console.warn("[verify post-mortem reason]", e);
-      /* Leave the bare line: a follow-up that also fails keeps it. */
-    }
+  verifyEmptyPages = emptyPages;
+  verifyCompared = compared;
+  if(verifyOn) verifyAppendBottomLine();
+}
+/* Cited pages that carried nothing to mark, in cite order: [{sourceId, page}, …].
+   RAM only — never serialized. */
+let verifyEmptyPages = [];
+/* Whether the chunk compares the cited pages. RAM only — never serialized. */
+let verifyCompared = false;
+/* Every marking result this tap produced, in cite order: [{highlights, block}, …].
+   RAM only — never serialized. */
+let verifyMarks = [];
+/* The bottom line, written after the page results. It runs ONLY when it has something
+   to say: the chunk compares, or a cited page had nothing to mark. No contrast and no
+   empty page means no bottom line at all. One cite stays one page: no bottom line.
+   It reports the count and names the empty pages; every name is written by the PAGE
+   from the cited list, never by the model. It never re-grades a highlight. */
+function verifyAppendBottomLine(){
+  const body = document.getElementById("verifyPageBody");
+  if(!body) return;
+  /* One cite stays one page and has no bottom line. */
+  const citedCount = (verifyPageBlocks && verifyPageBlocks.length) ? verifyPageBlocks.length : 1;
+  if(citedCount <= 1) return;
+  const empty = verifyEmptyPages || [];
+  const hasCompare = !!verifyCompared;
+  if(!hasCompare && !empty.length) return;    /* nothing to report */
+  const wrap = document.createElement("div");
+  wrap.className = "verify-bottom";
+  wrap.dataset.verifyBottomKind = hasCompare ? "compare" : "empty";
+  wrap.dataset.verifyEmptyCount = String(empty.length);
+  const names = empty.map(p => String(p.sourceId || "(none)") + " / page " + p.page).join(", ");
+  let text = "";
+  if(hasCompare){
+    text = empty.length
+      ? t("rag.verify.bottom.compareEmpty", empty.length) + " — " + names
+      : t("rag.verify.bottom.compare");
+  }else{
+    text = t("rag.verify.bottom.empty", empty.length) + " — " + names;
   }
-  if(verifyOn) verifyPaintMark();
+  if(!text) return;
+  wrap.textContent = text;
+  body.appendChild(wrap);
 }
 /* The one clear. Idempotent: a second call is a no-op. Colors die, the composer
    clears, the list returns, and the triangle points right again. */
@@ -8333,8 +8528,13 @@ function verifyClear(){
   const wasOn = verifyOn;
   verifyOn = false;
   verifySel = null;
-  /* The mark dies with the flag: no highlight, no bracket, no bottom line. */
-  verifyMark = null;
+  /* The whole cite list and its per-page results die with the flag. */
+  verifySels = null;
+  verifyPageBlocks = [];
+  verifyMarks = [];
+  verifyEmptyPages = [];
+  verifyCompared = false;
+  /* The highlights die with the flag: no marks, no brackets, no bottom line. */
   verifyMarkBusy = false;
   verifyTapColor = "";
   /* An in-flight sweep must not outlive verify. */
@@ -8456,6 +8656,22 @@ function ragParagraphs(text){
 function ragIsHeading(par){
   const first = String(par || "").split("\n")[0].trim();
   return /^#{1,6}\s+\S/.test(first) || /^[^\n]+\n[=-]{3,}\s*$/.test(par);
+}
+/* The FIRST line the document itself marks as a heading, or "" when it has none.
+   Only a line ragIsHeading already accepts counts, so the rule stays in one place.
+   A setext block is a two-line unit: its title is the text, not the underline.
+   The caller passes the ORIGINAL text, never a page's overhang, so a repeated
+   overlap line can never be mistaken for the document's own title. */
+function ragSourceTitleFrom(text){
+  try{
+    for(const par of ragParagraphs(text)){
+      if(!ragIsHeading(par)) continue;
+      const lines = String(par).split("\n");
+      const title = String(lines[0] || "").trim().replace(/^#{1,6}\s+/, "").trim();
+      if(title) return title;
+    }
+  }catch(_){}
+  return "";
 }
 /* Cut ONE oversized paragraph on a sentence end, so a page never splits mid-sentence
    unless the paragraph is a single unbroken run. Returns [head, tail].
@@ -8863,6 +9079,15 @@ async function ragIngestSource(chat, src, opts){
       src.pages = ragSplitPages(original, { kind: src.kind });
     }
 
+    // --- the document's own title: set ONCE, only when the row has none yet ---
+    // Read from the ORIGINAL text, before the image branch below can replace it.
+    // A row that already carries a title is never overwritten, and a document with
+    // no heading simply keeps no title: nothing is invented from the filename.
+    if(!src.title && original){
+      const t0 = ragSourceTitleFrom(original);
+      if(t0) src.title = t0;
+    }
+
     // --- one gloss pass, then the code-built index ---
     if(modelId && src.pages.length){
       try{ await ragGlossPass(src, modelId, signal); }
@@ -9018,8 +9243,10 @@ function ragPackPages(chat, scored){
   return { pages: ordered, mode: "pick", total };
 }
 /* The pack as ONE system node. Gloss lines go in FRONT and are marked routing, not
-   evidence. Each page is labeled source name / page number, then the transcript;
-   the overlap is marked as overlap. */
+   evidence. A page-written line lists the source ids actually packed, then each
+   source's pages sit together under one header per source (id, name, and title only
+   when the document has a heading). Each page carries its own page number, then the
+   transcript; the overlap is marked as overlap. */
 function ragPackWireBlock(pack){
   if(!pack || !pack.pages.length) return null;
   const lines = [];
@@ -9037,10 +9264,38 @@ function ragPackWireBlock(pack){
     if(!src || !src.gloss) continue;
     lines.push("ROUTING (not evidence) | " + (src.name || src.src || "") + " | " + String(src.gloss));
   }
+  // Page-written: the ids actually packed. Rides before any model text.
+  const packedIds = [];
+  for(const r of pack.pages){
+    const key = String(r.sourceId == null ? "" : r.sourceId);
+    if(packedIds.indexOf(key) < 0) packedIds.push(key);
+  }
+  lines.push("PACKED SOURCE IDS: " + (packedIds.length ? packedIds.join(", ") : "(none)"));
+  // Group pages under one header per source. The sort put a source's pages together,
+  // so a header is written when the source id CHANGES, not once per page.
+  let headerFor = null;
   for(const r of pack.pages){
     const p = r.page;
+    const idKey = String(r.sourceId == null ? "" : r.sourceId);
+    if(idKey !== headerFor){
+      headerFor = idKey;
+      const srcRow = ragSourceById(r.sourceId);
+      const srcTitle = String((srcRow && srcRow.title) || "").trim();
+      lines.push("");
+      /* Id, name and title are THREE separate fields on their own lines, never
+         concatenated: two uploads may share a name, and only the id tells them apart. */
+      lines.push("SOURCE ID: " + (idKey === "" ? "(none)" : idKey));
+      lines.push("SOURCE NAME: " + (r.sourceName || "(unnamed)"));
+      /* TITLE only when the document actually carried a heading. Never invented. */
+      if(srcTitle) lines.push("TITLE: " + srcTitle);
+    }
+    /* The page keeps its own number line under the source header. */
     lines.push("");
-    lines.push("SOURCE: " + (r.sourceName || "(unnamed)") + " / page " + p.index + (p.figure ? " (figure, no words)" : ""));
+    lines.push("PAGE: " + p.index + (p.figure ? " (figure, no words)" : ""));
+    /* Page-written and copyable: this exact string is what the answer must contain
+       when it cites this page. Built from THIS page's id and index, in the one shape
+       verifyTagOf parses, so a verbatim copy always tags. */
+    lines.push("CITABLE: (" + (idKey === "" ? "(none)" : idKey) + ", page " + p.index + ")");
     if(p.situating) lines.push("ROUTING (not evidence): " + p.situating);
     const ov = String(p.overlap || "");
     if(ov) lines.push("[overlap from the previous page, context only] " + ov);
@@ -9224,7 +9479,10 @@ function ragAskInstruction(){
   return [
     "RAG ANSWER RULES:",
     "- Answer ONLY from the SOURCE PACK. Routing lines are not evidence.",
-    "- Cite every fact you use as (source name, page number). Cite the PAGE, not the chat.",
+    "- Cite every fact you use as (source id, page number). Cite the PAGE, not the chat.",
+    "- The cite is literal: an opening parenthesis, the source id, a comma, a space, the word page, a space, the page number, a closing parenthesis.",
+    "- Copy the id verbatim from the value after SOURCE ID: on that page's header. The upload name is not a cite.",
+    "- The cite must be the LAST tokens of the sentence, followed by at most one punctuation mark. Never write \"p.\" and never place a cite in the middle of a sentence.",
     "- Text marked overlap is context repeated from the previous page. It is not new evidence.",
     "- If the SOURCE PACK does not contain the fact, reply exactly: not in the sources",
     "- The CANON is discussion state, never evidence: it can never satisfy a citation.",
@@ -13382,7 +13640,9 @@ function setAppMode(mode){
    gesture that continuityHoldOk() would refuse. The gate mirrors the send-button
    long-press exactly — general appMode, a general chat, no active stream, and a
    blank session (no user/assistant rows; a seeded Continuity system-note does not
-   count against it). Used Chat keeps the shorter, hint-free line. */
+   count against it). Used Chat keeps the shorter, hint-free line.
+   RAG is its own mode with its own line and NO fresh/used split: it has no Continuity
+   hold and no search lens, so the Chat copy must never stand in for it. */
 function updateComposerPlaceholder(){
   const ta = document.getElementById("input");
   if(!ta) return;
@@ -13390,7 +13650,9 @@ function updateComposerPlaceholder(){
   let key;
   if(mode === "code"){
     key = "composer.input.placeholder.code";
-  }else if(mode === "general" || mode === "rag"){
+  }else if(mode === "rag"){
+    key = "composer.input.placeholder.rag";
+  }else if(mode === "general"){
     key = composerChatIsFresh() ? "composer.input.placeholder.general"
                                : "composer.input.placeholder.general.used";
   }else{
