@@ -9786,6 +9786,38 @@ async function ragRouteAsk(chat, question, modelId, signal){
   }
   return picked;
 }
+/* Non-AI page pick: cut the QUESTION with the same ragIndexTerms rules the drawer
+   uses (+ and # included), and for every question term that EXACTLY equals an index
+   term, open that term's posting pages. ONE hit is enough: there is no hit floor, no
+   rare-token test, and the situating line is never consulted. This runs BESIDE the
+   router, never instead of it — ragBuildAsk unions the two. Reads src.index only;
+   never rebuilds it and never touches the pack. */
+function ragTermPickPages(chat){
+  const picked = [];
+  try{
+    const terms = ragIndexTerms(String(ragLastUserText(chat) || ""));
+    if(!terms.length) return picked;
+    const want = new Set(terms);
+    const seen = new Set();
+    for(const src of ragReadySources(chat)){
+      const idx = Array.isArray(src.index) ? src.index : [];
+      for(const entry of idx){
+        if(!entry || !entry.term) continue;
+        if(!want.has(String(entry.term))) continue;
+        for(const post of (entry.postings || [])){
+          if(!post) continue;
+          const pno = Number(post.page);
+          if(!Number.isFinite(pno)) continue;
+          const k = String(post.sourceId == null ? src.id : post.sourceId) + "|" + String(pno);
+          if(seen.has(k)) continue;
+          seen.add(k);
+          picked.push({ sourceId: String(post.sourceId == null ? src.id : post.sourceId), page: pno });
+        }
+      }
+    }
+  }catch(e){ console.warn("[ragTermPickPages]", e); }
+  return picked;
+}
 /* The whole ask side. The router ALWAYS runs: a corpus that fits under
    RAG_PACK_FULL_TOKENS is not the same as a corpus whose every page is evidence, and
    packing the whole bag on a fit is how navbox and footer chrome rode in as evidence.
@@ -9796,7 +9828,22 @@ async function ragRouteAsk(chat, question, modelId, signal){
 async function ragBuildAsk(chat, question, modelId, signal){
   const scored = ragScorePages(chat, question);
   const routed = await ragRouteAsk(chat, question, modelId, signal);
-  if(!routed || !routed.length) return { hit:false, pack:null, block:null, scored, routed:true };
+  /* UNION, never replace: the router's picks plus the non-AI term pick. The router can
+     return [] or null; the term pick can be empty too. Both empty is the no-hit refusal
+     below, unchanged. */
+  const merged = [];
+  const mergedSeen = new Set();
+  for(const r of ((routed || []).concat(ragTermPickPages(chat)))){
+    if(!r) continue;
+    const sid = String(r.sourceId == null ? "" : r.sourceId);
+    const pno = Number(r.page);
+    if(!sid || !Number.isFinite(pno)) continue;
+    const k = sid + "|" + String(pno);
+    if(mergedSeen.has(k)) continue;
+    mergedSeen.add(k);
+    merged.push({ sourceId: sid, page: pno });
+  }
+  if(!merged.length) return { hit:false, pack:null, block:null, scored, routed:true };
   /* Drop chrome again AFTER the router — it can name one anyway, and the neighbour
      radius would otherwise walk it straight back in. The chrome test is applied at
      the packer's entrance so a neighbour can never re-add a page the router lost. */
@@ -9807,7 +9854,7 @@ async function ragBuildAsk(chat, question, modelId, signal){
       if(ragIsChromePage(p) && !ragChromeAsked(p, question)) chromeKey.add(String(src.id) + "|" + String(Number(p.index)));
     }
   }
-  const keptPick = routed.filter(r => !chromeKey.has(String(r.sourceId) + "|" + String(Number(r.page))));
+  const keptPick = merged.filter(r => !chromeKey.has(String(r.sourceId) + "|" + String(Number(r.page))));
   if(!keptPick.length) return { hit:false, pack:null, block:null, scored, routed:true };
   // Feed the router's picks through the same packer so neighbours and the cap apply.
   const pack = ragPackPages(chat, { kept: keptPick.map(r => ({ sourceId:r.sourceId, page:r.page, n:1, rare:false })) }, chromeKey);
