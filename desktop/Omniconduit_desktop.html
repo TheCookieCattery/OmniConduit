@@ -9170,6 +9170,30 @@ async function ragReadSourceFile(src){
       out.ok = true;
       return out;
     }
+    /* A .docx is a zip: blob.text() would hand the splitter compressed bytes. Read it
+       as an ArrayBuffer and let the SAME mammoth call the attach path already uses do
+       the unzip. A missing mammoth is a hard ingest failure — never a text fallback.
+
+       The test must tolerate the saved name. ragSourcePersistBytes writes through
+       sanitizeFilename(stem, "bin"), so fileRef is "Report.docx.bin" and `name`
+       resolves to it — a bare /\.docx$/ never matches. src.filetype is the extension
+       verifyVaultNameFromFile stripped from the ORIGINAL name, and it survives the
+       save, so it is the reliable signal. The .docx.bin tail is still accepted for a
+       row that carries no filetype. */
+    const isDocx = (src && String(src.filetype || "").toLowerCase() === "docx")
+      || /\.docx(\.bin)?$/i.test(String(name))
+      || (src && /\.docx$/i.test(String(src.originalName || "")));
+    if(isDocx){
+      if(typeof mammoth === "undefined" || !mammoth || typeof mammoth.extractRawText !== "function"){
+        out.error = "mammoth unavailable for docx";
+        return out;
+      }
+      const buf = await blob.arrayBuffer();
+      const r = await mammoth.extractRawText({ arrayBuffer: buf });
+      out.text = String((r && r.value) || "");
+      out.ok = true;
+      return out;
+    }
     out.text = await blob.text();
     out.ok = true;
     return out;
@@ -13895,6 +13919,13 @@ function setAppMode(mode){
   /* Any mode switch leaves verify by the same clear as the up-triangle. Chat,
      Plan, Code and RAG-again all land here, so they share one exit. */
   if(typeof verifyOn !== "undefined" && verifyOn) verifyClear();
+  /* The office stage occupies the transcript + composer hole; leaving it open on a
+     mode swap paints it over the mode the user just chose. Close it here, before any
+     mode paint, so all four tabs share one exit. Stage ownership is unchanged:
+     officeStageOpen and the Cancel message. */
+  if(typeof officeStageIsOpen === "function" && officeStageIsOpen()){
+    if(typeof officeStageClose === "function") officeStageClose();
+  }
   // Remember which session was active in the mode we leave
   setActiveIdForMode(currentModeKey(), state.activeChatId);
 
