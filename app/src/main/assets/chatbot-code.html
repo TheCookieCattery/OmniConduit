@@ -867,6 +867,7 @@ html.verify-on .chat-view #messages.hide{display:none !important}
 .cdb-sec{margin:0 0 14px;border:1px solid var(--border);border-radius:10px;background:var(--bg-2);overflow:hidden}
 .cdb-sec-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border);font-size:12px;font-weight:600;color:var(--fg-2);cursor:pointer}
 .cdb-sec-head .cdb-copy{margin-left:auto;font-weight:400;font-size:11px;color:var(--accent)}
+.cdb-sec-head .cdb-copy-terms{margin-left:8px;font-weight:400;font-size:11px;color:var(--accent)}
 .cdb-sec-body{padding:8px 12px}
 .cdb-kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px}
 .cdb-kv .k{color:var(--fg-2)}
@@ -3475,6 +3476,7 @@ const I18N = {
     "chatdebug.sec.prefix":"Cacheable prefix",
     "chatdebug.sec.diff":"Diff",
     "chatdebug.copy":"Tap to copy",
+    "chatdebug.copyTerms":"Copy index terms",
     "chatdebug.kv.time":"Time",
     "chatdebug.kv.chat":"Chat",
     "chatdebug.kv.provider":"Provider",
@@ -4171,6 +4173,7 @@ const I18N = {
     "chatdebug.sec.prefix":"可缓存前缀",
     "chatdebug.sec.diff":"差异对比",
     "chatdebug.copy":"点击复制",
+    "chatdebug.copyTerms":"复制索引词",
     "chatdebug.kv.time":"时间",
     "chatdebug.kv.chat":"会话",
     "chatdebug.kv.provider":"服务商",
@@ -8918,7 +8921,7 @@ function ragIndexTerms(text, sourceId, pageNo, fig){
   const terms = [];
   if(fig) return terms;
   const s = String(text || "");
-  const re = /[\p{L}\p{N}][\p{L}\p{N}\-]*/gu;
+  const re = /[\p{L}\p{N}][\p{L}\p{N}\-+#]*/gu;
   let m;
   while((m = re.exec(s))){
     const t = m[0].toLowerCase();
@@ -9296,17 +9299,18 @@ function ragReadySources(chat){
    Otherwise: take the top-scoring pages, add RAG_NEIGHBOR_PAGES on each side,
    dedupe, and stop at RAG_PACK_PICK_TOKENS units. A page that would cross the cap
    is left out. */
-function ragPackPages(chat, scored){
+function ragPackPages(chat, scored, skipKeys){
   const ready = ragReadySources(chat);
   const flat = [];
   for(const src of ready){
     for(const p of src.pages){
       if(!p) continue;
+      /* Chrome the ask already dropped stays dropped: a neighbour must not re-add it. */
+      if(skipKeys && skipKeys.has(String(src.id) + "|" + String(Number(p.index)))) continue;
       flat.push({ sourceId: src.id, sourceName: src.name || src.src || "", page: p, units: ragCountUnits(ragPageBody(p)) });
     }
   }
   const total = flat.reduce((n, r) => n + r.units, 0);
-  if(total < RAG_PACK_FULL_TOKENS) return { pages: flat, mode: "full", total };
 
   // Pick mode: top pages plus their neighbours, deduped, capped.
   const keyOf = (sid, pno) => String(sid) + "|" + String(pno);
@@ -9364,14 +9368,29 @@ function ragPackWireBlock(pack){
      which is what keeps this node inside the cached prefix across sends. */
   lines.push("SOURCE PACK. Routing lines are not evidence. Text marked overlap is context repeated from the previous page, not new evidence.");
   // Gloss lines go FIRST, one per source that contributed a page, marked as routing.
+  // Page-written from the pack ALONE — the vault name and the page numbers actually
+  // packed, never the question. Still routing, never evidence.
+  const routePagesFor = (sid)=>{
+    const nos = [];
+    for(const r of pack.pages){
+      if(String(r.sourceId) !== String(sid)) continue;
+      const n = Number(r.page && r.page.index);
+      if(Number.isFinite(n) && nos.indexOf(n) < 0) nos.push(n);
+    }
+    return nos.sort((a, b) => a - b);
+  };
   const glossed = new Set();
   for(const r of pack.pages){
     const key = String(r.sourceId);
     if(glossed.has(key)) continue;
     glossed.add(key);
     const src = ragSourceById(r.sourceId);
-    if(!src || !src.gloss) continue;
-    lines.push("ROUTING (not evidence) | " + (src.name || src.src || "") + " | " + String(src.gloss));
+    const pagesTxt = routePagesFor(key).join(", ");
+    if(!src || !src.gloss){
+      lines.push("ROUTING (not evidence) | " + (r.sourceName || "(unnamed)") + " | pages " + (pagesTxt || "(none)"));
+      continue;
+    }
+    lines.push("ROUTING (not evidence) | " + (src.name || src.src || "") + " | pages " + (pagesTxt || "(none)") + " | " + String(src.gloss));
   }
   // Page-written: the vault names actually packed. Rides before any model text.
   const packedIds = [];
@@ -9609,11 +9628,36 @@ function ragAskInstruction(){
    the question, each ready source's gloss, and a SHORT excerpt per page, then names
    the pages worth packing — or none. It gets no web tool and never sees the full
    transcript. */
-function ragRouterPages(chat){
+/* Chrome = a situated line that says the page is furniture, not prose. Only the
+   SITUATING LINE is read — the page body is never scanned for chrome. */
+const RAG_CHROME_MARKS = ["navigation template", "categories"];
+function ragIsChromePage(p){
+  const sit = String((p && p.situating) || "").toLowerCase();
+  if(!sit) return false;
+  for(const mark of RAG_CHROME_MARKS){ if(sit.indexOf(mark) >= 0) return true; }
+  return false;
+}
+/* A chrome page is kept only when the QUESTION shares a word with its situating
+   line — the user actually asked about that furniture. Word match, case-folded. */
+function ragChromeAsked(p, question){
+  const q = String(question || "").toLowerCase();
+  const sit = String((p && p.situating) || "").toLowerCase();
+  if(!q || !sit) return false;
+  const words = sit.match(/[\p{L}\p{N}][\p{L}\p{N}\-]*/gu) || [];
+  for(const w of words){
+    if(w.length < 2) continue;
+    if(RAG_STOP_WORDS.has(w)) continue;
+    if(q.indexOf(w) >= 0) return true;
+  }
+  return false;
+}
+function ragRouterPages(chat, question){
   const out = [];
   for(const src of ragReadySources(chat)){
     for(const p of src.pages){
       if(!p) continue;
+      /* Chrome never reaches the router unless the question asked about it. */
+      if(ragIsChromePage(p) && !ragChromeAsked(p, question)) continue;
       out.push({
         sourceId: src.id,
         sourceName: src.name || src.src || "",
@@ -9630,7 +9674,7 @@ function ragRouterPages(chat){
 /* One router call. Returns an array of {sourceId, page} (possibly empty) or null when
    the call failed — the caller treats null exactly like "none". */
 async function ragRouteAsk(chat, question, modelId, signal){
-  const pages = ragRouterPages(chat);
+  const pages = ragRouterPages(chat, question);
   if(!pages.length) return [];
   // Keyword score is computed ONCE and attached as a hint, never as a decision.
   const sc = ragScorePages(chat, question);
@@ -9691,28 +9735,31 @@ async function ragRouteAsk(chat, question, modelId, signal){
   }
   return picked;
 }
-/* The whole ask side. Under RAG_PACK_FULL_TOKENS the whole corpus fits, so every
-   page is packed and the router is SKIPPED. Otherwise the keyword score is computed
-   as a hint, the router names the pages, and those pages plus RAG_NEIGHBOR_PAGES are
-   packed under the pick cap. A router "none" is reported so the caller can answer
-   without an answer call. */
+/* The whole ask side. The router ALWAYS runs: a corpus that fits under
+   RAG_PACK_FULL_TOKENS is not the same as a corpus whose every page is evidence, and
+   packing the whole bag on a fit is how navbox and footer chrome rode in as evidence.
+   The keyword score is computed as a hint and handed to the router; it never decides.
+   The router names the pages, and those pages plus RAG_NEIGHBOR_PAGES go through the
+   pick branch under RAG_PACK_PICK_TOKENS. A router "none" is reported so the caller
+   can answer without an answer call. There is no mode:"full" fallback. */
 async function ragBuildAsk(chat, question, modelId, signal){
   const scored = ragScorePages(chat, question);
-  // Does the whole ready corpus fit? Then no routing decision is needed.
-  const ready = ragReadySources(chat);
-  let total = 0;
-  for(const src of ready){
-    for(const p of src.pages) total += ragCountUnits(ragPageBody(p));
-  }
-  if(total < RAG_PACK_FULL_TOKENS){
-    const pack = ragPackPages(chat, scored);   // every page, in the full branch
-    if(!pack.pages.length) return { hit:false, pack, block:null, scored, routed:false };
-    return { hit:true, pack, block: ragPackWireBlock(pack), scored, routed:false };
-  }
   const routed = await ragRouteAsk(chat, question, modelId, signal);
   if(!routed || !routed.length) return { hit:false, pack:null, block:null, scored, routed:true };
+  /* Drop chrome again AFTER the router — it can name one anyway, and the neighbour
+     radius would otherwise walk it straight back in. The chrome test is applied at
+     the packer's entrance so a neighbour can never re-add a page the router lost. */
+  const chromeKey = new Set();
+  for(const src of ragReadySources(chat)){
+    for(const p of (src.pages || [])){
+      if(!p) continue;
+      if(ragIsChromePage(p) && !ragChromeAsked(p, question)) chromeKey.add(String(src.id) + "|" + String(Number(p.index)));
+    }
+  }
+  const keptPick = routed.filter(r => !chromeKey.has(String(r.sourceId) + "|" + String(Number(r.page))));
+  if(!keptPick.length) return { hit:false, pack:null, block:null, scored, routed:true };
   // Feed the router's picks through the same packer so neighbours and the cap apply.
-  const pack = ragPackPages(chat, { kept: routed.map(r => ({ sourceId:r.sourceId, page:r.page, n:1, rare:false })) });
+  const pack = ragPackPages(chat, { kept: keptPick.map(r => ({ sourceId:r.sourceId, page:r.page, n:1, rare:false })) }, chromeKey);
   if(!pack.pages.length) return { hit:false, pack, block:null, scored, routed:true };
   return { hit:true, pack, block: ragPackWireBlock(pack), scored, routed:true };
 }
@@ -21599,6 +21646,37 @@ function chatDebugSourceRows(chat){
   }catch(_){}
   return rows;
 }
+/* The index terms of the READY sources, as flat text: one term per line, with the
+   page number appended when the term has exactly one posting page, and the page list
+   appended when it has several. Terms only — no page body, no situating line, no gloss,
+   no packed answer, no cite. A source with no terms contributes the literal "no terms".
+   Display/copy only: reads src.index as built by ragRebuildIndex and never rebuilds it. */
+function ragDebugIndexTermsText(chat){
+  const out = [];
+  try{
+    const list = (chat && Array.isArray(chat.sources)) ? chat.sources : [];
+    for(const s of list){
+      if(!s) continue;
+      if(String(s.status || "") !== String(RAG_STATUS_READY)) continue;
+      out.push(String(s.name || s.src || "(unnamed)"));
+      const idx = Array.isArray(s.index) ? s.index : [];
+      if(!idx.length){ out.push("no terms"); out.push(""); continue; }
+      for(const entry of idx){
+        if(!entry || !entry.term) continue;
+        const pages = [];
+        for(const post of (entry.postings || [])){
+          if(!post) continue;
+          const n = Number(post.page);
+          if(Number.isFinite(n) && pages.indexOf(n) < 0) pages.push(n);
+        }
+        pages.sort((a,b)=>a-b);
+        out.push(pages.length ? (String(entry.term) + " " + pages.join(", ")) : String(entry.term));
+      }
+      out.push("");
+    }
+  }catch(_){}
+  return out.join("\n").replace(/\n+$/, "");
+}
 /* The panel-level section: the per-source kv grid, plus a note showing how many
    pages carry an overlap (the thing this block exists to make visible). */
 function chatDebugSourcesEl(chat){
@@ -21610,6 +21688,10 @@ function chatDebugSourcesEl(chat){
     return p;
   }
   const wrap = document.createElement("div");
+  const termBtn = chatDebugCopyBtn(()=>ragDebugIndexTermsText(chat));
+  termBtn.classList.add("cdb-copy-terms");
+  termBtn.textContent = t("chatdebug.copyTerms");
+  wrap.appendChild(termBtn);
   const list = (chat && Array.isArray(chat.sources)) ? chat.sources : [];
   let withOverlap = 0, total = 0;
   for(const s of list){
