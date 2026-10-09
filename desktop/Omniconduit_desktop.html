@@ -689,7 +689,6 @@ html[data-app-mode="rag"].verify-on .send-btn svg{transform:rotate(-90deg)}
    with a separator; the count is whatever the unit cited, never a fixed two. */
 .verify-page-block{margin:0 0 18px 0;padding:0 0 14px 0;border-bottom:1px solid var(--border)}
 .verify-page-block:last-of-type{border-bottom:0}
-.verify-bottom{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-weight:600}
 .verify-overlap-label{font-weight:600;opacity:.75}
 .verify-overlap{opacity:.7;font-style:italic}
 /* Post-mortem mark on the page copy. One per tap: a background highlight on the
@@ -719,6 +718,8 @@ html.verify-on .chat-view #messages.hide{display:none !important}
 .rag-src-name{font-size:13.5px;color:var(--fg);word-break:break-word}
 .rag-src-kind{font-size:11px;color:var(--fg-2);margin-top:2px}
 .rag-src-del{flex:none;font-size:12px}
+.rag-src-ren{flex:none;font-size:12px}
+.rag-src-rename-input{width:100%;font-size:13.5px;padding:2px 4px;border:1px solid var(--mode-border);border-radius:6px;background:var(--bg);color:var(--fg)}
 .rag-src-add{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}
 .rag-src-add .btn{padding:7px 12px;border-radius:8px;font-size:13px;white-space:nowrap}
 .rag-src-add input[type=text]{flex:1;min-width:140px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);color:var(--fg);font-size:13px;font-family:inherit}
@@ -3071,14 +3072,14 @@ const I18N = {
     "rag.verify.pageAbsent":"{1} has no page {0}. Pages in this source: {2}",
     "rag.verify.pageAbsentNoPages":"{1} has no page {0}, and no pages are stored for it.",
     "rag.verify.overlapLabel":"Overlap from the previous page (context only)",
-    "rag.verify.bottom.compare":"Comparison across the cited pages.",
-    "rag.verify.bottom.compareEmpty":"Comparison across the cited pages; {0} cited page(s) had nothing to mark",
-    "rag.verify.bottom.empty":"{0} cited page(s) had nothing to mark",
     "rag.vault.title":"Sources",
     "rag.vault.empty":"No sources yet.",
     "rag.vault.kind.file":"file",
     "rag.vault.kind.url":"url",
     "rag.vault.remove":"Remove this source",
+    "rag.vault.rename":"Rename this source",
+    "rag.vault.rename.empty":"A source needs a name.",
+    "rag.vault.rename.dup":"Another source is already named “{0}”.",
     "rag.vault.add.file":"Add file",
     "rag.vault.add.url":"Add URL",
     "rag.vault.url.placeholder":"Paste a link",
@@ -3767,14 +3768,14 @@ const I18N = {
     "rag.verify.pageAbsent":"{1} 没有第 {0} 页。该来源现有页：{2}",
     "rag.verify.pageAbsentNoPages":"{1} 没有第 {0} 页，且未存储任何页。",
     "rag.verify.overlapLabel":"上一页的重叠部分（仅作上下文）",
-    "rag.verify.bottom.compare":"所引页面之间存在对比。",
-    "rag.verify.bottom.compareEmpty":"所引页面之间存在对比；有 {0} 个所引页面没有可标记的内容",
-    "rag.verify.bottom.empty":"有 {0} 个所引页面没有可标记的内容",
     "rag.vault.title":"来源",
     "rag.vault.empty":"还没有来源。",
     "rag.vault.kind.file":"文件",
     "rag.vault.kind.url":"链接",
     "rag.vault.remove":"移除此来源",
+    "rag.vault.rename":"重命名此来源",
+    "rag.vault.rename.empty":"来源需要一个名称。",
+    "rag.vault.rename.dup":"已有另一个来源名为“{0}”。",
     "rag.vault.add.file":"添加文件",
     "rag.vault.add.url":"添加链接",
     "rag.vault.url.placeholder":"粘贴链接",
@@ -7737,7 +7738,47 @@ function ragVaultRender(){
     rm.setAttribute("aria-label", t("rag.vault.remove"));
     rm.title = t("rag.vault.remove");
     rm.addEventListener("click", (e)=>{ e.stopPropagation(); ragSourceRemove(i); });
-    row.appendChild(main); row.appendChild(rm);
+    /* Rename this row. The field is swapped in place on the name line; Enter and
+       blur commit, Escape abandons. A rejected name leaves the row as it was. */
+    const ren = document.createElement("button");
+    ren.type = "button";
+    ren.className = "icon-btn rag-src-ren";
+    ren.textContent = "✎";
+    ren.setAttribute("aria-label", t("rag.vault.rename"));
+    ren.title = t("rag.vault.rename");
+    ren.addEventListener("click", (e)=>{
+      e.stopPropagation();
+      if(main.querySelector(".rag-src-rename-input")) return;   // already editing
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "rag-src-rename-input";
+      inp.value = String(s.name || s.src || "");
+      inp.setAttribute("aria-label", t("rag.vault.rename"));
+      inp.autocomplete = "off";
+      inp.autocapitalize = "none";
+      inp.spellcheck = false;
+      nm.textContent = "";
+      nm.appendChild(inp);
+      let done = false;
+      const commit = async ()=>{
+        if(done) return;
+        done = true;
+        const next = String(inp.value || "").trim();
+        /* A rejected name (empty, or one another row already has) changes nothing:
+           ragSourceRename flashes why and leaves the record alone. */
+        const changed = await ragSourceRename(i, next);
+        if(!changed) ragVaultRender();      // restore the original display
+      };
+      inp.addEventListener("keydown", (ev)=>{
+        if(ev.key === "Enter"){ ev.preventDefault(); commit(); }
+        else if(ev.key === "Escape"){ ev.preventDefault(); done = true; ragVaultRender(); }
+      });
+      inp.addEventListener("blur", ()=>{ commit(); });
+      inp.addEventListener("click", (ev)=>ev.stopPropagation());
+      inp.focus();
+      if(typeof inp.select === "function") inp.select();
+    });
+    row.appendChild(main); row.appendChild(ren); row.appendChild(rm);
     list.appendChild(row);
   });
 }
@@ -7763,6 +7804,41 @@ async function ragSourceRemove(idx){
   await ragSourcesPersist(chat);
   ragVaultRender();
 }
+/* Rename ONE row. The new name is stored ON THE ROW as `name`; src.id is never
+   changed and the original file is never renamed — the bytes on disk keep the name
+   they were saved under, and the row's file pointer (fileRef/folder/savedFolder) is
+   untouched. Ingest is NOT re-run: the pages, index, gloss and hash all still belong
+   to the same bytes, and nothing about them depends on the display name.
+   Rejected: an empty (or whitespace-only) name, and a name another row already has.
+   Comparison is trimmed and case-insensitive so "Report.pdf" cannot sit beside
+   "report.pdf" as two indistinguishable rows. Returns true only when the row's name
+   actually changed and the save path ran. */
+async function ragSourceRename(idx, rawName){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat || !Array.isArray(chat.sources)) return false;
+  if(idx < 0 || idx >= chat.sources.length) return false;
+  const src = chat.sources[idx];
+  if(!src) return false;
+  const name = String(rawName == null ? "" : rawName).trim();
+  if(!name){
+    if(typeof flashStatus === "function") flashStatus(t("rag.vault.rename.empty"), 2400);
+    return false;
+  }
+  const key = name.toLowerCase();
+  const clash = chat.sources.some((s, i) => s && i !== idx &&
+    String(s.name == null ? "" : s.name).trim().toLowerCase() === key);
+  if(clash){
+    if(typeof flashStatus === "function") flashStatus(t("rag.vault.rename.dup", name), 2600);
+    return false;
+  }
+  if(String(src.name == null ? "" : src.name) === name) return false;   // no-op
+  /* The new name lives on the row. Nothing else on the row changes: no status, no
+     hash, no pages, no ingest call. */
+  src.name = name;
+  await ragSourcesPersist(chat);
+  ragVaultRender();
+  return true;
+}
 /* The one save path for a source-list change. saveState() is the LS blob; the flush is
    the per-chat file. Both are needed: they are two copies of the same record. Flush is
    immediate (flushChatToDisk cancels any pending debounce for this id), so nothing is
@@ -7776,13 +7852,18 @@ async function ragSourcesPersist(chat){
 /* Bytes for a FILE source. Desktop keeps chat attachment bytes through the SAME OPFS
    path chat files already use (media/ via opfsWriteBlob) — no new folder tree, no
    Android bridge copy. The row stores name + kind + the pointer the host already
-   understands; page text is never extracted and never stored. */
+   understands; page text is never extracted and never stored.
+   The SAVED filename is derived from the row's originalName (falling back to a safe
+   stem) and lands in `fileRef` — it is NOT written back to `name`. `name` is the
+   display vault name and stays extension-free, so the bytes keep a real filename on
+   disk while the header and the cite stay bare. */
 async function ragSourcePersistBytes(src, file){
   try{
     if(!file || typeof opfsWriteBlob !== "function" || typeof opfsSupported !== "function" || !opfsSupported()) return false;
-    const name = sanitizeFilename(src.name || ("Source_" + Date.now()), "bin");
+    /* The on-disk name comes from the ORIGINAL name, never the display name. */
+    const stem = String(src.originalName || src.name || "Source_" + Date.now());
+    const name = sanitizeFilename(stem, "bin");
     await opfsWriteBlob(HS_FOLDER_MEDIA + "/" + name, file);
-    src.name = name;
     src.fileRef = name;
     src.folder = HS_FOLDER_MEDIA;
     src.savedFolder = HS_FOLDER_MEDIA;
@@ -7790,15 +7871,46 @@ async function ragSourcePersistBytes(src, file){
   }catch(e){ console.warn("[ragSourcePersistBytes]", e); }
   return false;
 }
+/* The vault name for a freshly added file: the ORIGINAL filename with the extension
+   removed — including a trailing .bin AND the filetype before it. "abc.md.bin" -> "abc".
+   The filetype that is stripped is returned so the row can record it.
+   Only the tail is touched: "my.notes.md" -> "my.notes" (one extension), and a name
+   with no extension is kept whole. A leading dot is never treated as an extension,
+   so ".gitignore" stays ".gitignore". The path is never used: only the last segment.
+   This is a DISPLAY name — the original file keeps its own name on disk. */
+function verifyVaultNameFromFile(originalName){
+  const seg = String(originalName == null ? "" : originalName).split(/[\\/]/).pop() || "";
+  const trimmed = seg.trim();
+  if(!trimmed) return { name: "", filetype: "" };
+  /* Strip ONE trailing .bin (case-insensitive), then ONE more extension — that second
+     one is the filetype. "abc.md.bin" -> strip .bin -> "abc.md" -> strip .md -> "abc". */
+  let body = trimmed;
+  let filetype = "";
+  const bin = body.match(/^(.*)\.bin$/i);
+  if(bin && bin[1]) body = bin[1];
+  const ext = body.match(/^(.*)\.([A-Za-z0-9]{1,12})$/);
+  /* A dot at position 0 is a hidden file, not an extension. */
+  if(ext && ext[1]){ filetype = ext[2]; body = ext[1]; }
+  return { name: body.trim() || trimmed, filetype: filetype };
+}
 /* Add ONE file. Reuses the existing hidden picker (#ragSourceFileInput), not a new one. */
 async function ragSourceAddFile(file){
   const chat = (typeof currentChat === "function") ? currentChat() : null;
   if(!chat || !file) return;
   if(!Array.isArray(chat.sources)) chat.sources = [];
+  /* The vault name drops the extension chain; the filetype that was dropped is kept
+     on the row. kind and mime stay as they were. */
+  const original = file.name || ("source_" + Date.now());
+  const derived = verifyVaultNameFromFile(original);
   const src = {
     id: (typeof uid === "function") ? uid() : ("s_" + Date.now()),
-    name: file.name || ("source_" + Date.now()),
+    // The display name, extension-free. A rename still overwrites this later.
+    name: derived.name || original,
     kind: "file",
+    // The filetype stripped from the ORIGINAL name ("md" for abc.md.bin).
+    filetype: derived.filetype || "",
+    // The untouched original: the file on disk keeps this name.
+    originalName: original,
     size: Number(file.size) || 0,
     mime: file.type || "",
     // A new row is UNINGESTED: status empty, and the gate refuses the send until
@@ -7877,9 +7989,9 @@ function ragEmptyVaultClose(){
 
 /* The one flag. RAM only — no field on state, no field on any chat record. */
 let verifyOn = false;
-/* Which page the middle column is showing, {sourceId, page}. RAM only. */
+/* Which page the middle column is showing, {sourceName, page}. RAM only. */
 let verifySel = null;
-/* EVERY cite on the tapped unit, in order: [{sourceId, page}, …]. One cite stays
+/* EVERY cite on the tapped unit, in order: [{sourceName, page}, …]. One cite stays
    one page, so this is length 1 for the common case. RAM only. */
 let verifySels = null;
 
@@ -7888,25 +8000,25 @@ let verifySels = null;
    list). So the tag is matched at the END of a unit OR at the end of the unit
    minus a trailing colon/dash. A tag buried mid-sentence is still not a tag.
    Returns null when the unit carries no tag. */
-/* A citation tag is (source id, page N). It may close a unit OR introduce what
-   follows: a tag with a trailing colon is the common case ("… (s_ab12, page 3):"
+/* A citation tag is (vault name, page N). It may close a unit OR introduce what
+   follows: a tag with a trailing colon is the common case ("… (Report.pdf, page 3):"
    then a list). So the tag is matched at the END of a unit OR at the end of the unit
    minus a trailing colon/dash. A tag buried mid-sentence is still not a tag.
-   The id shape is enforced here: no whitespace, no path separators, no dot-suffix
-   filename look. An upload NAME therefore does not parse as a tag at all, so the old
-   (name, page) form cannot be matched by accident — it is not accepted, not loosened.
-   Returns null when the unit carries no tag. */
+   The name is the VAULT NAME — the row's stored `name` — so spaces and dots are
+   allowed. It is never an id: verifyLookup resolves the name to a row and binds by
+   src.id, and an id-shaped token matches no row name unless a row is literally
+   named that. Nested parens are not allowed, so the capture cannot swallow the
+   sentence. Returns null when the unit carries no tag. */
 function verifyTagOf(text){
-  const m = String(text || "").match(/\(([^()\s]{1,120}),\s*page\s+(\d+)\)\s*[.!?,;:：、，—–-]?\s*$/i);
+  const m = String(text || "").match(/\(([^()]{1,120}),\s*page\s+(\d+)\)\s*[.!?,;:：、，—–-]?\s*$/i);
   if(!m) return null;
   const n = parseInt(m[2], 10);
   if(!isFinite(n) || n <= 0) return null;
-  const id = String(m[1] || "").trim();
-  /* A filename is not an id: reject anything carrying a path or a file extension. */
-  if(/[\\/]/.test(id) || /\.[A-Za-z0-9]{1,8}$/.test(id)) return null;
-  return { sourceId: id, page: n };
+  const name = String(m[1] || "").trim();
+  if(!name) return null;
+  return { sourceName: name, page: n };
 }
-/* EVERY cite on one unit, in document order, deduped by id+page.
+/* EVERY cite on one unit, in document order, deduped by name+page.
    verifyTagOf is anchored to the END of a unit, so a unit carrying two cites
    ("… (a, page 1) and … (b, page 2)") only ever exposed the TRAILING one. This
    scans the whole unit with the same shape rules, so nothing is dropped.
@@ -7915,16 +8027,16 @@ function verifyTagOf(text){
 function verifyTagsOf(text){
   const out = [];
   const s = String(text || "");
-  const re = /\(([^()\s]{1,120}),\s*page\s+(\d+)\)/gi;
+  const re = /\(([^()]{1,120}),\s*page\s+(\d+)\)/gi;
   let m;
   while((m = re.exec(s))){
     const n = parseInt(m[2], 10);
     if(!isFinite(n) || n <= 0) continue;
-    const id = String(m[1] || "").trim();
-    /* Same id shape rule as verifyTagOf: a filename is not an id. */
-    if(!id || /[\\/]/.test(id) || /\.[A-Za-z0-9]{1,8}$/.test(id)) continue;
-    if(out.some(c => c.sourceId === id && c.page === n)) continue;   // one page, not two
-    out.push({ sourceId: id, page: n });
+    const name = String(m[1] || "").trim();
+    /* Same shape rule as verifyTagOf: the tag names a vault name, never an id. */
+    if(!name) continue;
+    if(out.some(c => c.sourceName === name && c.page === n)) continue;   // one page, not two
+    out.push({ sourceName: name, page: n });
   }
   return out;
 }
@@ -7974,16 +8086,23 @@ function verifyUnits(content){
     }
   }
   /* Carry forward. `cur` is the citation run currently open, or null before the
-     first tag. A unit's OWN tag updates the run; every unit then takes the run.
+     first cite. A unit's OWN cite updates the run; every unit then takes the run.
      Each run is a distinct object so the paint can tell "same run, next unit"
      from "new run" — that is what makes one color per run, not per unit.
-     The run carries the tag's SOURCE ID (verifyTagOf returns {sourceId, page}), so
-     BOTH the tagged unit and every carried-forward unit can hand the paint a real
-     source id. Reading a `name` here left this undefined and the span then carried
-     the literal string "undefined". */
+     The run opens on ANY cite in the unit, not only one that ends it: verifyTagsOf
+     scans the whole unit, so a cite written mid-sentence opens the run just as a
+     trailing one does. `tag` (verifyTagOf) is end-anchored and is no longer what
+     gates the color — a unit with at least one cite gets .vtagged, and a unit with
+     none stays plain.
+     The run carries the cite's VAULT NAME, so BOTH the citing unit and every
+     carried-forward unit hand the paint a real source name. The row's src.id stays
+     the bind key and is resolved at lookup. */
   let cur = null;
   for(const u of out){
-    if(u.tag) cur = { sourceId: u.tag.sourceId, page: u.tag.page };
+    if(u.cites && u.cites.length){
+      const first = u.cites[0];
+      cur = { sourceName: first.sourceName, page: first.page };
+    }
     u.color = cur;            /* null = plain; the paint only tints a truthy color */
   }
   /* The cite LIST rides its own carry-forward, independent of the color run, so a
@@ -8011,8 +8130,6 @@ function verifyEnter(){
   verifyOn = true;
   verifySel = null;
   verifySels = null;
-  verifyEmptyPages = [];
-  verifyCompared = false;
   /* A fresh entry starts unmarked and unlit. */
   verifyTapColor = "";
   verifyGlitter(false);
@@ -8046,27 +8163,29 @@ function verifyPaintCopy(){
       contentEl.innerHTML = "";
       for(const u of units){
         const span = document.createElement("span");
-        /* u.color is the open citation run, so a unit with no tag of its own is
-           still tinted and tappable while a run is open.
+        /* u.color is the open citation run, so a unit with no cite of its own is
+           still tinted and tappable while a run is open. Units BEFORE the first cite
+           stay plain.
            The cycle advances ONCE PER TAPPABLE SPAN, in document order — not once
-           per run. A sentence and the bullets that inherit its tag are separate
+           per run. A sentence and the bullets that inherit its cite are separate
            spans (each is separately tappable and ports its own text to the
            composer), so each one takes the next color: four back-to-back tappable
            spans are red, yellow, green, blue, and a fifth is red again.
-           Untagged text takes no color and does not advance the cycle. */
+           A unit with no cite AND no open run takes no color and does not advance
+           the cycle. */
         const bg = u.color ? verifyCycleColor(colorStep++) : null;
         span.className = u.color ? "vunit vtagged" : "vunit";
         if(u.color){
           span.style.background = bg;
           /* The tap reads this back so the page mark can use the same color. */
           span.dataset.verifyColor = bg;
-          /* The FIRST cite still feeds the single-page dataset the older readers use. */
-          const cites = (u.cites && u.cites.length) ? u.cites : (u.color ? [{ sourceId: u.color.sourceId, page: u.color.page }] : []);
-          span.dataset.verifyPage = String(u.color.page);
-          /* The token verifyTagOf parsed, which is a SOURCE ID, never an upload name. */
-          span.dataset.verifySourceId = u.color.sourceId;
-          /* EVERY cite on this unit, in order: [{sourceId, page}, …]. One cite stays
-             one page; a duplicate id+page is already collapsed by verifyTagsOf. */
+          /* EVERY cite on this unit, in order: [{sourceName, page}, …]; a unit with
+             none inherits the open run's cites. One cite stays one page; a duplicate
+             name+page is already collapsed by verifyTagsOf. */
+          const cites = (u.cites && u.cites.length) ? u.cites : [{ sourceName: u.color.sourceName, page: u.color.page }];
+          span.dataset.verifyPage = String(cites[0].page);
+          /* The vault name of this unit's first cite. src.id is resolved at lookup. */
+          span.dataset.verifySourceName = cites[0].sourceName;
           span.dataset.verifyCites = JSON.stringify(cites);
           /* Which assistant bubble this unit came from, so a tap can find the user
              question that produced it (the nearest user row before it). */
@@ -8089,14 +8208,14 @@ function verifyUnitTap(span){
   const ta = document.getElementById("input");
   if(ta) ta.value = span.textContent || "";
   const page = parseInt(span.dataset.verifyPage, 10);
-  /* The id verifyTagOf parsed off the cite, carried on the span by verifyPaintCopy.
-     It belongs in sourceId, and it is NOT a name: verifyTagOf accepts only an
-     id-shaped token, so this field is never an upload name.
-     A span with no id dataset is not verifiable: do NOT build verifySel and do NOT
-     call verifyLookup. Bailing here is what keeps an "undefined" id from ever
+  /* The vault name verifyTagOf parsed off the cite, carried on the span by
+     verifyPaintCopy. verifyLookup resolves it to the ONE row with that exact name and
+     binds by that row's src.id.
+     A span with no name dataset is not verifiable: do NOT build verifySel and do NOT
+     call verifyLookup. Bailing here is what keeps an "undefined" name from ever
      reaching the lookup as if it were a real source. */
-  const sourceId = span.dataset.verifySourceId;
-  if(!sourceId || sourceId === "undefined"){
+  const sourceName = span.dataset.verifySourceName;
+  if(!sourceName || sourceName === "undefined"){
     if(typeof flashStatus === "function") flashStatus(t("rag.verify.untagged"), 1800);
     return;
   }
@@ -8104,7 +8223,7 @@ function verifyUnitTap(span){
      highlight behind the matched substring is the tapped span's own tint. */
   verifyTapColor = span.dataset.verifyColor || "";
   /* EVERY cite on this unit, in cite order. The dataset is the list verifyPaintCopy
-     wrote; a span painted before the list existed still has the single id/page pair,
+     wrote; a span painted before the list existed still has the single name/page pair,
      so that is the fallback. One cite stays one page. */
   let cites = [];
   try{
@@ -8114,23 +8233,21 @@ function verifyUnitTap(span){
       if(Array.isArray(arr)){
         for(const c of arr){
           if(!c) continue;
-          const cid = String(c.sourceId == null ? "" : c.sourceId);
+          const cname = String(c.sourceName == null ? "" : c.sourceName).trim();
           const cpg = Number(c.page);
-          if(!cid || cid === "undefined" || !isFinite(cpg) || cpg <= 0) continue;
-          if(cites.some(x => x.sourceId === cid && x.page === cpg)) continue;   // one page, not two
-          cites.push({ sourceId: cid, page: cpg });
+          if(!cname || cname === "undefined" || !isFinite(cpg) || cpg <= 0) continue;
+          if(cites.some(x => x.sourceName === cname && x.page === cpg)) continue;   // one page, not two
+          cites.push({ sourceName: cname, page: cpg });
         }
       }
     }
   }catch(_){ cites = []; }
-  if(!cites.length) cites = [{ sourceId: sourceId, page: page }];
+  if(!cites.length) cites = [{ sourceName: sourceName, page: page }];
   verifySels = cites;
   verifySel = cites[0];      /* the single-cite readers keep working */
   const list = document.getElementById("messages");
   if(list) list.classList.add("hide");
-  /* A new tap clears the previous results before the fresh pages are drawn. */
-  verifyEmptyPages = [];
-  verifyCompared = false;
+  /* A new tap redraws the cited pages before their marks are applied. */
   verifyRenderPage();
   verifyRunPostMortem(span);
 }
@@ -8195,15 +8312,19 @@ function verifyNameMatches(tagName, alias){
   return la.indexOf(lb) >= 0 || lb.indexOf(la) >= 0;
 }
 /* Match the ROW first, then the page.
-   Pass 1: a row whose alias matches the tag name, carrying the wanted page number.
-   Pass 2: a row whose alias matches the tag name (no page) — reported back so the
-           caller can say WHICH pages that row really has, instead of the miss copy.
+   Pass 1: an EXACT vault-name match, then the wanted page number on that row.
+   Pass 2: the name matched but that page is not on the row — reported back so the
+           caller can say WHICH pages the row really has, instead of the miss copy.
    Pass 3: an unnamed tag falls back to the page number alone.
-   Never indexes the array for the page number: that is verifyPageNumberOf's job. */
+   NEVER indexes the array for the page number: that is verifyPageNumberOf's job.
+   The name must match EXACTLY — no substring test, no case fold — and it must name
+   exactly ONE row. Two rows sharing a name resolve to NO row: an ambiguous cite is
+   a miss, never a guess between them. src.id stays the bind key on the row; the
+   name is only how the cite addresses it. */
 function verifyLookup(sel){
   const chat = (typeof currentChat === "function") ? currentChat() : null;
   const rows = (chat && Array.isArray(chat.sources)) ? chat.sources : [];
-  const tagId = (sel && sel.sourceId) || "";
+  const tagName = (sel && sel.sourceName) || "";
   const wantPage = Number(sel && sel.page);
   const findPage = (s)=>{
     if(!s || !Array.isArray(s.pages)) return null;
@@ -8214,23 +8335,22 @@ function verifyLookup(sel){
     }
     return null;
   };
-  if(tagId){
+  if(tagName){
+    /* Resolve the name to the ONE row that has it. Exact equality only. */
     let idRow = null;
+    let ambiguous = false;
     for(const s of rows){
       if(!s) continue;
-      /* PASS 1 is an EXACT source-id match, and nothing else. The upload name is
-         never compared here — no substring test, no case fold — so two uploads with
-         overlapping names can never be confused for one another. A name overlap that
-         happens to carry the right page number is therefore a MISS, not a hit: it
-         falls through to the blunt copy below. */
-      if(String(s.id == null ? "" : s.id) !== tagId) continue;
+      if(String(s.name == null ? "" : s.name).trim() !== tagName) continue;
+      if(idRow){ ambiguous = true; break; }    // two rows share this name
       idRow = s;
-      const hit = findPage(s);
-      if(hit) return { hit: hit, nameRow: s, wantPage: wantPage };
-      break;
     }
-    /* The row is here but that page is not: report the row and its real pages. */
+    /* Two rows with the same name: refuse to choose. Not a hit, and no row to
+       report the real pages of either. */
+    if(ambiguous) return { hit: null, nameRow: null, wantPage: wantPage };
     if(idRow){
+      const hit = findPage(idRow);
+      if(hit) return { hit: hit, nameRow: idRow, wantPage: wantPage };
       return { hit: null, nameRow: idRow, wantPage: wantPage,
                pages: verifyRowPageNumbers(idRow) };
     }
@@ -8278,7 +8398,7 @@ function verifyPageBodyText(p){
 function verifyRenderOnePage(container, sel){
   const block = document.createElement("div");
   block.className = "verify-page-block";
-  if(sel && sel.sourceId) block.dataset.verifySourceId = String(sel.sourceId);
+  if(sel && sel.sourceName) block.dataset.verifySourceName = String(sel.sourceName);
   if(sel && sel.page) block.dataset.verifyPage = String(sel.page);
   const head = document.createElement("div");
   head.className = "verify-page-head";
@@ -8290,12 +8410,17 @@ function verifyRenderOnePage(container, sel){
 
   const res = verifyLookup(sel);
   const found = res.hit;
-  /* The header shows the matched ROW's upload name. A row with no name prints its
-     id instead. Never "undefined": every branch yields a real string or "". */
+  /* The header prints the VAULT NAME — the row's stored name, which is what the cite
+     uses. A row with no name prints its src.id. Never "undefined": every branch
+     yields a real string or "". */
   const rowName = res.nameRow
     ? String(res.nameRow.name || res.nameRow.src || res.nameRow.id || "")
     : "";
-  const shownName = rowName || String(sel.sourceId || "");
+  const shownName = rowName || String(sel.sourceName || "");
+  /* The BIND KEY is the resolved row's src.id, never the name. The block carries it
+     so the per-page pass can look the row up again without re-resolving the name. */
+  const boundId = res.nameRow ? String(res.nameRow.id == null ? "" : res.nameRow.id) : "";
+  if(boundId) block.dataset.verifySourceId = boundId;
   head.textContent = t("rag.verify.pageTitle", sel.page) + (shownName ? " · " + shownName : "");
   if(!found){
     if(res.nameRow){
@@ -8306,11 +8431,11 @@ function verifyRenderOnePage(container, sel){
       body.textContent = nos
         ? t("rag.verify.pageAbsent", sel.page, shownName, nos)
         : t("rag.verify.pageAbsentNoPages", sel.page, shownName);
-      return { block: block, body: body, hit: false, nameRow: res.nameRow, sourceId: sel.sourceId, page: sel.page };
+      return { block: block, body: body, hit: false, nameRow: res.nameRow, sourceId: boundId, sourceName: sel.sourceName, page: sel.page };
     }
     /* No row matched at all: the tag is shown and there is no body. */
     body.textContent = t("rag.verify.missingPage", sel.page);
-    return { block: block, body: body, hit: false, nameRow: null, sourceId: sel.sourceId, page: sel.page };
+    return { block: block, body: body, hit: false, nameRow: null, sourceId: "", sourceName: sel.sourceName, page: sel.page };
   }
   const p = found.page;
   /* The overlap is shown AND labelled, then the rest of the page text — the WHOLE
@@ -8331,7 +8456,7 @@ function verifyRenderOnePage(container, sel){
   const bodyText = verifyPageBodyText(p);
   main.textContent = bodyText || (p.figure ? "FIGURE" : "");
   body.appendChild(main);
-  return { block: block, body: body, hit: true, nameRow: res.nameRow, sourceId: sel.sourceId, page: sel.page, pageRec: p };
+  return { block: block, body: body, hit: true, nameRow: res.nameRow, sourceId: boundId, sourceName: sel.sourceName, page: sel.page, pageRec: p };
 }
 /* One cite, one page: draw one block per cited page, in cite order. A unit with a
    single cite renders exactly one block, as before. A cited page with nothing to mark
@@ -8369,7 +8494,8 @@ function verifyRenderPage(){
     verifyPageBlocks.push(verifyRenderOnePage(body, s));
   }
 }
-/* Each rendered cite block, in order: [{block, body, hit, sourceId, page, …}].
+/* Each rendered cite block, in order: [{block, body, hit, sourceId, sourceName, page, …}].
+   sourceId is the RESOLVED row's src.id (the bind key); sourceName is the cited name.
    RAM only — never serialized. */
 let verifyPageBlocks = [];
 /* ===================== verify marking (per cited page) =====================
@@ -8413,8 +8539,9 @@ function verifyQuestionFor(msgIndex){
   }
   return "";
 }
-/* The page as shown for ONE sel: the overlap prefix (when the page has one)
-   followed by the non-overlap body — i.e. exactly what that block displays. */
+/* The page as shown for ONE cite addressed by VAULT NAME: the overlap prefix (when
+   the page has one) followed by the non-overlap body — i.e. exactly what that block
+   displays. The name is resolved by verifyLookup. */
 function verifyPageDisplayTextFor(sel){
   const res = verifyLookup(sel);
   if(!res || !res.hit) return "";
@@ -8422,6 +8549,26 @@ function verifyPageDisplayTextFor(sel){
   const ov = String(p.overlap || "");
   const body = verifyPageBodyText(p);
   return ov ? (ov + "\n" + body) : String(body || "");
+}
+/* The same text for a page already RESOLVED to a row: the per-page pass holds the
+   bound src.id, so it does not re-resolve the name (and could not, if two rows once
+   shared it). Binding is by src.id here, the same key the row carries. */
+function verifyPageDisplayTextForId(sourceId, pageNo){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  const rows = (chat && Array.isArray(chat.sources)) ? chat.sources : [];
+  const want = String(sourceId == null ? "" : sourceId);
+  const row = rows.find(s => s && String(s.id == null ? "" : s.id) === want);
+  if(!row || !Array.isArray(row.pages)) return "";
+  const wantPage = Number(pageNo);
+  for(let i = 0; i < row.pages.length; i++){
+    const p = row.pages[i];
+    if(!p) continue;
+    if(verifyPageNumberOf(p, i) !== wantPage) continue;
+    const ov = String(p.overlap || "");
+    const body = verifyPageBodyText(p);
+    return ov ? (ov + "\n" + body) : String(body || "");
+  }
+  return "";
 }
 /* The page as shown: the overlap prefix (when the page has one) followed by the
    non-overlap body — i.e. exactly what the middle column displays. */
@@ -8457,8 +8604,9 @@ function verifyPostMortemPrompt(question, chunk, page){
     "If the page lists the same items the chunk lists, in another language, those items are spans to highlight. A different language is not a reason to skip.",
     "Output ONLY lines in exactly this form, one per highlighted span, in page order:",
     "SPAN: <an exact substring copied from the page, character for character, in the page's language>",
-    "WHY: <one bracket of at most 20 words saying why this span bears on the chunk>",
+    "WHY: <one bracket of at most 20 words, written in the SAME LANGUAGE AS THE CHUNK, saying why this span bears on the chunk>",
     "Repeat the SPAN:/WHY: pair for every bearing span. Copy each span from the page.",
+    "LANGUAGE OF THE ANNOTATION: write every WHY in the language of the chunk above. The chunk is the answer the reader is already looking at, so its language is the one to match. Do not switch to the page's language, and do not fall back to English when the chunk is in another language. The SPAN stays in the page's language because it is copied text; only the WHY follows the chunk.",
     "If nothing on this page bears on the chunk, output exactly:",
     "NOTHING",
     "Do not cite another page. Do not rewrite the chunk. Do not put the chunk's own wording in a SPAN line unless that exact text is on the page."
@@ -8496,38 +8644,6 @@ function verifyParseHighlights(raw, pageText){
   }
   flush();
   return out;
-}
-/* The ONE bottom pass, and only when it is needed: the chunk compares, or a cited
-   page had nothing to mark. It reports the count and names the empty pages. It is not
-   a pass/fail verdict and it never re-grades a highlight.
-   Reply is one of:
-     COMPARE    - the chunk contrasts or relates the cited pages
-     NOCOMPARE  - it does not
-   The empty-page list is written by the PAGE, not by the model, so it always names
-   exactly the cited pages that produced no highlight. */
-function verifyComparePrompt(question, chunk, pages){
-  const list = (pages || []).map(p => "- " + String(p.sourceId || "(none)") + " / page " + p.page).join("\n");
-  return [
-    "You are classifying one answer chunk, not grading any page.",
-    "Question asked:",
-    question,
-    "The chunk the answer used:",
-    chunk,
-    "The pages this unit cited, and NO other page:",
-    list,
-    "Decide ONLY whether the chunk COMPARES these pages — that is, whether it contrasts, relates, or sets them against each other.",
-    "If the chunk compares them, reply with exactly:",
-    "COMPARE",
-    "If it does not compare them, reply with exactly:",
-    "NOCOMPARE",
-    "Say nothing else. Do not mention a page, a highlight, or a verdict. Do not name a source id or page number."
-  ].join("\n");
-}
-/* Parse the compare classification. Only "COMPARE" turns the bottom line on; anything
-   else is treated as no contrast. */
-function verifyParseCompare(raw){
-  const head = String(raw || "").trim().split(/\r?\n/)[0].trim().toUpperCase();
-  return head.indexOf("COMPARE") === 0 && head.indexOf("NOCOMPARE") !== 0 ? "compare" : "nocompare";
 }
 /* Apply EVERY highlight to ONE page block — never just the first. Each highlight is
    an exact substring of the page, so it is found in the rendered text nodes and
@@ -8599,17 +8715,13 @@ async function verifyRunPostMortem(span){
   if(!chunk) return;
   const blocks = (verifyPageBlocks && verifyPageBlocks.length)
     ? verifyPageBlocks
-    : [{ body: document.getElementById("verifyPageBody"), hit: false, sourceId: verifySel && verifySel.sourceId, page: verifySel && verifySel.page }];
+    : [{ body: document.getElementById("verifyPageBody"), hit: false, sourceId: verifySel && verifySel.sourceId, sourceName: verifySel && verifySel.sourceName, page: verifySel && verifySel.page }];
   if(!blocks.length) return;
   verifyMarkBusy = true;
   verifyMarks = [];
   /* Glitter for the duration of THIS run only. */
   verifyGlitter(true);
   let modelId = "";
-  /* Cited pages that produced no highlight are NAMED at the bottom. They do not fail
-     the chunk: an empty page is reported, nothing more. */
-  const emptyPages = [];
-  let compared = false;
   try{
     const chat = (typeof currentChat === "function") ? currentChat() : null;
     /* The SAME model this RAG chat is using — the id its own completion posts.
@@ -8626,9 +8738,9 @@ async function verifyRunPostMortem(span){
     const question = verifyQuestionFor(parseInt(span && span.dataset ? span.dataset.verifyMsg : "", 10));
     for(const blk of blocks){
       if(!verifyOn) break;
-      /* That page's OWN body — pages are never merged, and a source the unit did not
-         cite is never opened. */
-      const pageText = verifyPageDisplayTextFor({ sourceId: blk.sourceId, page: blk.page });
+      /* That page's OWN body, addressed by the row's bound src.id — pages are never
+         merged, and a source the unit did not cite is never opened. */
+      const pageText = verifyPageDisplayTextForId(blk.sourceId, blk.page);
       let highlights = [];
       if(blk.hit && pageText){
         try{
@@ -8647,24 +8759,9 @@ async function verifyRunPostMortem(span){
         /* Highlight EVERY bearing span on this page, not just the first. A highlight
            is a mark, never a pass or a fail. */
         verifyPaintHighlightsOn(blk, highlights);
-      }else{
-        /* Nothing to mark on this cited page: name it at the bottom by id and page.
-           This is not a failure of the chunk. */
-        emptyPages.push({ sourceId: blk.sourceId, page: blk.page });
       }
-    }
-    /* The bottom line runs ONLY when it has something to say: the chunk compares, or
-       a cited page had nothing to mark. One cite stays one page: no bottom line. */
-    if(verifyOn && blocks.length > 1 && emptyPages.length === 0){
-      try{
-        const cited = blocks.map(b => ({ sourceId: b.sourceId, page: b.page }));
-        const csys = verifyComparePrompt(question, chunk, cited);
-        const craw = await oneShotLLM(modelId, "", csys, undefined, { think:"off", effort:"low", noStream:true });
-        compared = verifyParseCompare(craw) === "compare";
-      }catch(e){
-        console.warn("[verify compare]", e);
-        compared = false;
-      }
+      /* A cited page with nothing to mark simply carries no marks. Nothing is written
+         under it: there is no bottom block. */
     }
   }catch(e){
     console.warn("[verify post-mortem]", e);
@@ -8673,49 +8770,10 @@ async function verifyRunPostMortem(span){
     /* The sweep stops the moment the run lands, or the call fails. */
     verifyGlitter(false);
   }
-  verifyEmptyPages = emptyPages;
-  verifyCompared = compared;
-  if(verifyOn) verifyAppendBottomLine();
 }
-/* Cited pages that carried nothing to mark, in cite order: [{sourceId, page}, …].
-   RAM only — never serialized. */
-let verifyEmptyPages = [];
-/* Whether the chunk compares the cited pages. RAM only — never serialized. */
-let verifyCompared = false;
 /* Every marking result this tap produced, in cite order: [{highlights, block}, …].
    RAM only — never serialized. */
 let verifyMarks = [];
-/* The bottom line, written after the page results. It runs ONLY when it has something
-   to say: the chunk compares, or a cited page had nothing to mark. No contrast and no
-   empty page means no bottom line at all. One cite stays one page: no bottom line.
-   It reports the count and names the empty pages; every name is written by the PAGE
-   from the cited list, never by the model. It never re-grades a highlight. */
-function verifyAppendBottomLine(){
-  const body = document.getElementById("verifyPageBody");
-  if(!body) return;
-  /* One cite stays one page and has no bottom line. */
-  const citedCount = (verifyPageBlocks && verifyPageBlocks.length) ? verifyPageBlocks.length : 1;
-  if(citedCount <= 1) return;
-  const empty = verifyEmptyPages || [];
-  const hasCompare = !!verifyCompared;
-  if(!hasCompare && !empty.length) return;    /* nothing to report */
-  const wrap = document.createElement("div");
-  wrap.className = "verify-bottom";
-  wrap.dataset.verifyBottomKind = hasCompare ? "compare" : "empty";
-  wrap.dataset.verifyEmptyCount = String(empty.length);
-  const names = empty.map(p => String(p.sourceId || "(none)") + " / page " + p.page).join(", ");
-  let text = "";
-  if(hasCompare){
-    text = empty.length
-      ? t("rag.verify.bottom.compareEmpty", empty.length) + " — " + names
-      : t("rag.verify.bottom.compare");
-  }else{
-    text = t("rag.verify.bottom.empty", empty.length) + " — " + names;
-  }
-  if(!text) return;
-  wrap.textContent = text;
-  body.appendChild(wrap);
-}
 /* The one clear. Idempotent: a second call is a no-op. Colors die, the composer
    clears, the list returns, and the triangle points right again. */
 function verifyClear(){
@@ -8726,9 +8784,7 @@ function verifyClear(){
   verifySels = null;
   verifyPageBlocks = [];
   verifyMarks = [];
-  verifyEmptyPages = [];
-  verifyCompared = false;
-  /* The highlights die with the flag: no marks, no brackets, no bottom line. */
+  /* The highlights die with the flag: no marks, no brackets. */
   verifyMarkBusy = false;
   verifyTapColor = "";
   /* An in-flight sweep must not outlive verify. */
@@ -9449,7 +9505,7 @@ function ragPackWireBlock(pack){
     if(!src || !src.gloss) continue;
     lines.push("ROUTING (not evidence) | " + (src.name || src.src || "") + " | " + String(src.gloss));
   }
-  // Page-written: the ids actually packed. Rides before any model text.
+  // Page-written: the vault names actually packed. Rides before any model text.
   const packedIds = [];
   for(const r of pack.pages){
     const key = String(r.sourceId == null ? "" : r.sourceId);
@@ -9466,11 +9522,14 @@ function ragPackWireBlock(pack){
       headerFor = idKey;
       const srcRow = ragSourceById(r.sourceId);
       const srcTitle = String((srcRow && srcRow.title) || "").trim();
+      /* The VAULT NAME — the row's stored name, which the rename can change. This is
+         what the cite uses and what the header prints. */
+      const vaultName = String((srcRow && srcRow.name) || r.sourceName || "").trim();
       lines.push("");
-      /* Id, name and title are THREE separate fields on their own lines, never
-         concatenated: two uploads may share a name, and only the id tells them apart. */
+      /* The vault name is the citable handle and is printed FIRST. The id stays on
+         the header as the bind key, never as a cite. */
+      lines.push("SOURCE NAME: " + (vaultName || "(unnamed)"));
       lines.push("SOURCE ID: " + (idKey === "" ? "(none)" : idKey));
-      lines.push("SOURCE NAME: " + (r.sourceName || "(unnamed)"));
       /* TITLE only when the document actually carried a heading. Never invented. */
       if(srcTitle) lines.push("TITLE: " + srcTitle);
     }
@@ -9478,9 +9537,11 @@ function ragPackWireBlock(pack){
     lines.push("");
     lines.push("PAGE: " + p.index + (p.figure ? " (figure, no words)" : ""));
     /* Page-written and copyable: this exact string is what the answer must contain
-       when it cites this page. Built from THIS page's id and index, in the one shape
-       verifyTagOf parses, so a verbatim copy always tags. */
-    lines.push("CITABLE: (" + (idKey === "" ? "(none)" : idKey) + ", page " + p.index + ")");
+       when it cites this page. Built from THIS page's VAULT NAME and index, in the
+       one shape verifyTagOf parses, so a verbatim copy always tags. */
+    const srcRow2 = ragSourceById(r.sourceId);
+    const vaultName2 = String((srcRow2 && srcRow2.name) || r.sourceName || "").trim();
+    lines.push("CITABLE: (" + (vaultName2 || "(unnamed)") + ", page " + p.index + ")");
     if(p.situating) lines.push("ROUTING (not evidence): " + p.situating);
     const ov = String(p.overlap || "");
     if(ov) lines.push("[overlap from the previous page, context only] " + ov);
@@ -9523,9 +9584,9 @@ function ragAskInstruction(){
   return [
     "RAG ANSWER RULES:",
     "- Answer ONLY from the SOURCE PACK. Routing lines are not evidence.",
-    "- Cite every fact you use as (source id, page number). Cite the PAGE, not the chat.",
-    "- The cite is literal: an opening parenthesis, the source id, a comma, a space, the word page, a space, the page number, a closing parenthesis.",
-    "- Copy the id verbatim from the value after SOURCE ID: on that page's header. The upload name is not a cite.",
+    "- Cite every fact you use as (vault name, page number). Cite the PAGE, not the chat.",
+    "- The cite is literal: an opening parenthesis, the source name, a comma, a space, the word page, a space, the page number, a closing parenthesis.",
+    "- The source name is the vault name on that page's header, or just copy the CITABLE line shown under the page. Do not cite the SOURCE ID. Two sources must never be cited under one name.",
     "- The cite must be the LAST tokens of the sentence, followed by at most one punctuation mark. Never write \"p.\" and never place a cite in the middle of a sentence.",
     "- Text marked overlap is context repeated from the previous page. It is not new evidence.",
     "- If the SOURCE PACK does not contain the fact, reply exactly: not in the sources",
