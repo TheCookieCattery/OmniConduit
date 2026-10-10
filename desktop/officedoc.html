@@ -1108,6 +1108,28 @@
     ]
   };
 
+  /* A third master for slides that carry an image. PptxGenJS re-adds every master
+     placeholder the slide has no matching object for, at the MASTER's own box, on
+     export — so an image slide built on COMPOSE_MASTER would get its full-width
+     0.5/9 title and body back as empty boxes even though the visible text was
+     placed explicitly. Building those slides on this master instead means the
+     placeholders themselves already sit in the left half, so the text can keep
+     using placeholder calls (no empty full-width boxes are re-added) and the box
+     still ends at 5.0. Only the boxes differ from COMPOSE_MASTER; the type sizes
+     are the same, so the text looks identical. */
+  var IMG_MASTER = "OC_COMPOSE_IMG";
+  var IMG_MASTER_DEF = {
+    title: IMG_MASTER,
+    objects: [
+      { placeholder: { options: { name: "title", type: "title",
+        x: IMG_TEXT_X, y: BAND_TOP, w: IMG_TEXT_W, h: IMG_TEXT_TITLE_H,
+        fontSize: TITLE_SIZE }, text: "" } },
+      { placeholder: { options: { name: "body", type: "body",
+        x: IMG_TEXT_X, y: BODY_BAND_Y, w: IMG_TEXT_W, h: BAND_BOTTOM - BODY_BAND_Y,
+        fontSize: BODY_SIZE }, text: "" } }
+    ]
+  };
+
   /* A drawing slide gets its own master: a shorter title placeholder and no
      full-height body. The claim line and the drawing fill the bands below. */
   var DRAW_MASTER = "OC_DRAW";
@@ -1122,6 +1144,7 @@
   function renderPptx(spec){
     var pptx = new PptxGenJS();
     try { pptx.defineSlideMaster(COMPOSE_MASTER_DEF); } catch (e) { /* master optional */ }
+    try { pptx.defineSlideMaster(IMG_MASTER_DEF); } catch (e) { /* master optional */ }
     try { pptx.defineSlideMaster(DRAW_MASTER_DEF); } catch (e) { /* master optional */ }
     var counts = { bold: 0, italic: 0, underline: 0, superscript: 0, subscript: 0, strike: 0 };
     /* Images placed on their named slides by slot, and any image error met doing it. */
@@ -1269,10 +1292,17 @@
 
     spec.slides.forEach(function(s, sIdx){
       var hasDraw = !!(s.chart || s.table);
+      /* A slide that carries an image is built on IMG_MASTER, whose own title and
+         body placeholders already sit in the left half. That is what keeps the
+         full-width boxes off the slide: PptxGenJS re-adds any master placeholder
+         the slide has no match for, at the master's box, so the box has to be the
+         master's — not an override on the call. */
+      var hasImg = !!(s.slideImages && s.slideImages.length);
       /* A drawing slide uses the title-only master. Two bands that must not
          intersect: the claim line in its own short band under the title, and the
          drawing in the band below. No text goes inside the drawing. */
-      var slide = pptx.addSlide({ masterName: hasDraw ? DRAW_MASTER : COMPOSE_MASTER });
+      var slide = pptx.addSlide({ masterName: hasDraw ? DRAW_MASTER
+        : (hasImg ? IMG_MASTER : COMPOSE_MASTER) });
       if (hasDraw) {
         if (s.title) {
           slide.addText(s.title, { placeholder: "title" });
@@ -1323,48 +1353,27 @@
         return;
       }
       /* Text slide: the layout owns the title and body boxes, so neither is placed
-         with a fixed y. A wrapped title or bullet grows inside its placeholder. */
-      /* A slide that carries an image hard-limits ALL of its text to the left half:
-         the title, the body, and the bullets all get the same explicit box, so the
-         text ends at x=5.0 no matter how short it is.
-         The box must NOT ride the placeholder on these slides. PptxGenJS resolves a
-         placeholder call by copying x/y/w/h OFF THE MASTER OBJECT whenever the master
-         defines them (both compose masters define x:0.5 w:9), so a call that carries
-         placeholder + its own w would have that w overwritten and the text would run
-         the full 9in. So the image path drops "placeholder" and passes x/y/w/h
-         itself, with the master's own font size, so only the box changes and the
-         type stays 20pt/14pt. A slide with no images keeps the placeholder path and
-         its full-width box exactly as before. */
-      var hasImg = !!(s.slideImages && s.slideImages.length);
+         with a fixed y. A wrapped title or bullet grows inside its placeholder.
+         On an image slide the placeholder IS the left-half box, because the slide
+         was built on IMG_MASTER. That matters: PptxGenJS re-adds every master
+         placeholder the slide has no matching object for, at the master's own box,
+         so an explicit box with no placeholder key leaves the master's full-width
+         title and body behind as empty shapes. Matching the placeholder suppresses
+         that, and the geometry comes from IMG_MASTER instead. */
       if (s.title) {
-        if (hasImg) {
-          slide.addText(s.title, { x: IMG_TEXT_X, y: BAND_TOP, w: IMG_TEXT_W,
-            h: IMG_TEXT_TITLE_H, fontSize: TITLE_SIZE });
-        } else {
-          slide.addText(s.title, { placeholder: "title" });
-        }
+        slide.addText(s.title, { placeholder: "title" });
       }
       if (s.body) {
-        if (hasImg) {
-          slide.addText(s.body, { x: IMG_TEXT_X, y: BODY_BAND_Y, w: IMG_TEXT_W,
-            h: BAND_BOTTOM - BODY_BAND_Y, fontSize: BODY_SIZE, valign: "top" });
-        } else {
-          slide.addText(s.body, { placeholder: "body" });
-        }
+        slide.addText(s.body, { placeholder: "body" });
       }
       if (s.bullets && s.bullets.length) {
         /* One addText array for the whole body, not one box a bullet. A bullet that
-           wraps stays inside the box. */
+           wraps stays inside the body placeholder. */
         var runs = s.bullets.map(function(b, bi){
           var opt = runOpts(b, { bullet: true, breakLine: (bi < s.bullets.length - 1) });
           return { text: b.text, options: opt };
         });
-        if (hasImg) {
-          slide.addText(runs, { x: IMG_TEXT_X, y: BODY_BAND_Y, w: IMG_TEXT_W,
-            h: BAND_BOTTOM - BODY_BAND_Y, fontSize: BODY_SIZE, valign: "top" });
-        } else {
-          slide.addText(runs, { placeholder: "body" });
-        }
+        slide.addText(runs, { placeholder: "body" });
         s.bullets.forEach(tally);
       }
       /* Compose images are matched to this slide by slot; the page owns the box. */
