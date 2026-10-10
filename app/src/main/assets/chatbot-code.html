@@ -23458,6 +23458,23 @@ async function handoffPlanToCode(){
        slot, so it must never fall back to the openai (DeepSeek) slot. */
     const modelId = (chat && chat.model) || "";
     const providerId = (String(modelId).indexOf("::") >= 0) ? String(modelId).split("::")[0] : "";
+    /* USD per 1M tokens for this model, from the SAME table the chat footer and the
+       RAG ingest cost line read (ratesForCall -> the visible cost card, and the
+       debug-only hardcoded table behind it). The sibling prices its own calls with
+       these, so it never needs a rate table of its own.
+       ratesForCall returns {miss, hit, out}: prompt is priced at the plain input
+       rate (miss), because the sibling knows nothing about cached tokens at this
+       point; completion is priced at the output rate. The sibling's own tokens are
+       full-price in and out, so miss is the honest input rate here.
+       A model with no card and no debug table returns null => rates is null, so the
+       sibling shows tokens with no $ figure rather than a guessed number. */
+    let rates = null;
+    try{
+      const r = (typeof ratesForCall === "function") ? ratesForCall(modelId, Date.now(), 0) : null;
+      if(r && Number.isFinite(Number(r.miss)) && Number.isFinite(Number(r.out))){
+        rates = { prompt: Number(r.miss), completion: Number(r.out) };
+      }
+    }catch(e){ rates = null; }
     try{
       sessionStorage.setItem("officedoc.compose", JSON.stringify({
         format: "pptx",
@@ -23467,7 +23484,8 @@ async function handoffPlanToCode(){
            first model when the payload names one, and never writes back to chat.model. */
         model: modelId,
         provider: providerId,
-        chatId: (chat && chat.id) || state.activeChatId || null
+        chatId: (chat && chat.id) || state.activeChatId || null,
+        rates: rates
       }));
     }catch(e){}
     /* No location.href and no return-key write on this path: the stage keeps this

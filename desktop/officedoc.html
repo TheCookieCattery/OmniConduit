@@ -73,7 +73,10 @@
     font-size: 13px;
     color: #9aa0a6;
   }
-  #composeCount { white-space: nowrap; }
+  /* The left span carries the export result when a run finishes, so it may wrap
+     to more than one line; the right span stays nowrap so a progress or error
+     message is never broken mid-word. */
+  #composeCount { white-space: pre-wrap; }
   #composeStatus { text-align: right; white-space: pre-wrap; }
 </style>
 <script>
@@ -1069,7 +1072,8 @@
         var msg = data && data.choices && data.choices[0] && data.choices[0].message;
         var content = msg && msg.content;
         if (!content) throw new Error("Response had no message content");
-        return content;
+        /* usage is null when the provider reports none. Never estimated. */
+        return { content: content, usage: composeUsageFrom(data) };
       });
     });
   }
@@ -2030,7 +2034,10 @@
     btnMake.disabled = true;
     setStatus("Asking the model...");
     callModel(endpoint, model, key, prompt, format)
-      .then(function(content){
+      .then(function(res){
+        /* callModel now carries usage alongside the text; the Make path shows no
+           token line, so only the content is read here. */
+        var content = res && res.content;
         var spec = parseSpec(content);
         /* A chosen local file wins for pptx; image.url is ignored for that run. */
         spec.localImage = "";
@@ -2222,6 +2229,22 @@
     return job;
   }
 
+  /* Read job.rates into {prompt, completion} USD-per-1M-tokens, or null. Both
+     numbers must be finite and >= 0; a half-written or string-valued pair is
+     treated as absent rather than guessed at. No rates means no computed cost. */
+  function composeRatesFrom(raw){
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    var num = function(v){
+      if (v === null || v === undefined || v === "") return null;
+      var n = Number(v);
+      return (isFinite(n) && n >= 0) ? n : null;
+    };
+    var p = num(raw.prompt);
+    var c = num(raw.completion);
+    if (p === null || c === null) return null;
+    return { prompt: p, completion: c };
+  }
+
   function composeShapedJob(job){
     var fmt = asText(job.format).trim().toLowerCase();
     if (fmt !== "pptx" && fmt !== "xlsx" && fmt !== "docx" && fmt !== "md") fmt = "pptx";
@@ -2237,6 +2260,9 @@
          which case the page keeps its own field (and the provider fallback). */
       model: asText(job.model).trim(),
       provider: prov,
+      /* USD per 1M tokens the sending shell priced this model at. Null when the
+         shell sent none (no card for that model), which keeps the run tokens-only. */
+      rates: composeRatesFrom(job.rates),
       messages: job.messages.filter(function(m){
         return m && typeof m === "object" && asText(m.content).trim() !== "";
       }).map(function(m){
@@ -3011,6 +3037,13 @@
     composeImageIntakeDebugSet();
     var captions = [];
     var skipped = [];
+    /* Real token usage summed across this run's calls (vision + call one + call
+       two). All zeros when no provider reported usage, which suppresses the
+       token clause entirely rather than inventing a number. usd stays null until
+       a call reports a cost of its own, or until rates from the handoff price it.
+       rates is null when the shell sent none, which keeps the run tokens-only. */
+    var usageRun = { prompt: 0, completion: 0, total: 0, usd: null, hasUsd: false,
+      rates: composeRatesFrom(job.rates) };
     /* This run's debug record, kept in memory only. */
     var rec = composeRunRecordInit();
     rec.direction = direction;
@@ -3021,7 +3054,7 @@
 
     composeSetStatus(images.length ? "Reading the images..." : "Asking the model...");
     /* One vision call per image. A failed call skips that image, never the run. */
-    composeCaptionImages(endpoint, model, key, images, instruction)
+    composeCaptionImages(endpoint, model, key, images, instruction, usageRun)
       .then(function(vision){
         captions = vision.captions;
         skipped = vision.skipped;
@@ -3033,7 +3066,10 @@
         rec.oneUser = composeUserOne(transcript, instruction, format, captions);
         return callModelRaw(endpoint, model, key, rec.oneSystem, rec.oneUser);
       })
-      .then(function(content){
+      .then(function(one){
+        /* Call one's usage joins the run before anything can throw below. */
+        composeAddUsage(usageRun, one && one.usage);
+        var content = one && one.content;
         rec.oneRaw = asText(content);
         /* docx renders call one's sections, never call two's flat paragraphs. */
         if (format === "docx") {
@@ -3059,7 +3095,10 @@
         rec.twoUser = composeUserTwo(shaped, format);
         return callModelRaw(endpoint, model, key, rec.twoSystem, rec.twoUser);
       })
-      .then(function(content){
+      .then(function(two){
+        /* Call two's usage joins the run before the docx branch can return. */
+        composeAddUsage(usageRun, two && two.usage);
+        var content = two && two.content;
         /* The docx path built its spec from call one's markdown. */
         if (docxFromOne) {
           var dspec = docxFromOne;
@@ -3069,8 +3108,10 @@
           composeSetStatus("Building docx...");
           return Promise.resolve(render(dspec)).then(function(out){
             return save(out.blob, filenameFor(dspec), MIME_FOR[dspec.format]).then(function(){
-              var line = composeDebugLine(captions, skipped, "");
-              if (line) composeSetStatus(line);
+              /* The file exists: one plain line on the LEFT of the foot, under
+                 the character count. No image ids or captions; the image detail
+                 stays in the Debug .txt export, which reads rec. */
+              composeExportResultLine(dspec.format + " exported" + composeUsageClause(usageRun));
             });
           });
         }
@@ -3094,9 +3135,10 @@
         composeSetStatus("Building " + spec.format + "...");
         return Promise.resolve(render(spec)).then(function(out){
           return save(out.blob, filenameFor(spec), MIME_FOR[spec.format]).then(function(){
-            /* The file exists: only now is a caption ever shown. */
-            var line = composeDebugLine(captions, skipped, placedNote);
-            if (line) composeSetStatus(line);
+            /* The file exists: one plain line on the LEFT of the foot, under the
+               character count. No image ids or captions; the image detail stays
+               in the Debug .txt export, which reads rec. */
+            composeExportResultLine(spec.format + " exported" + composeUsageClause(usageRun));
           });
         });
       })
@@ -3139,7 +3181,8 @@
         var msg = data && data.choices && data.choices[0] && data.choices[0].message;
         var content = msg && msg.content;
         if (!content) throw new Error("Response had no message content");
-        return content;
+        /* usage is null when the provider reports none. Never estimated. */
+        return { content: content, usage: composeUsageFrom(data) };
       });
     });
   }
@@ -3237,6 +3280,105 @@
   function composeSetStatus(msg){
     var el = composeEl("composeStatus");
     if (el) el.textContent = msg || "";
+  }
+
+  /* ---- Real token usage from the provider, when it reports one. Nothing is
+     estimated: a call whose response carries no usage contributes nothing, and a
+     run whose calls all omit it gets no token clause at all. -------------------- */
+
+  /* Read the provider's usage object into a flat {prompt, completion, total, usd}.
+     Handles the OpenAI shape (prompt_tokens/completion_tokens/total_tokens), the
+     Claude shape (input_tokens/output_tokens) and the Responses shape
+     (input_tokens/output_tokens). usd is null unless the provider reports a cost
+     itself — there is no rate table on this page, so a cost is never estimated.
+     Returns null when there is nothing usable. */
+  function composeUsageFrom(data){
+    var u = data && data.usage;
+    if (!u || typeof u !== "object") u = (data && data.response && data.response.usage) || null;
+    if (!u || typeof u !== "object") return null;
+    var num = function(v){
+      var n = Number(v);
+      return (isFinite(n) && n >= 0) ? n : null;
+    };
+    var prompt = num(u.prompt_tokens);
+    if (prompt === null) prompt = num(u.input_tokens);
+    var completion = num(u.completion_tokens);
+    if (completion === null) completion = num(u.output_tokens);
+    var total = num(u.total_tokens);
+    if (total === null && (prompt !== null || completion !== null)) {
+      total = (prompt || 0) + (completion || 0);
+    }
+    /* A reported cost, in USD. OpenRouter and friends report cost_usd /
+       total_cost; DeepSeek reports cost_in_usd_ticks (1/1e7 USD per tick). Never
+       guessed from tokens. */
+    var usd = num(u.cost_usd);
+    if (usd === null) usd = num(u.total_cost);
+    if (usd === null && u.cost_in_usd_ticks !== undefined) {
+      var ticks = num(u.cost_in_usd_ticks);
+      if (ticks !== null) usd = ticks / 1e7;
+    }
+    if (total === null && prompt === null && completion === null && usd === null) return null;
+    return { prompt: prompt, completion: completion, total: total, usd: usd };
+  }
+
+  /* Add one usage object into the running per-run total. Absent fields add 0; a
+     call that reports no cost contributes no cost, it does not zero the run.
+     Cost preference is per call: a provider-reported cost (usage.usd) wins; when
+     the call reported none, run.rates (from the shell) computes one from this
+     call's own tokens at $ per 1M. With no rates the run stays tokens-only. */
+  function composeAddUsage(run, usage){
+    if (!run || !usage) return;
+    var prompt = Number(usage.prompt) || 0;
+    var completion = Number(usage.completion) || 0;
+    run.prompt += prompt;
+    run.completion += completion;
+    run.total += Number(usage.total) || 0;
+    var reported = (usage.usd !== null && usage.usd !== undefined &&
+      isFinite(Number(usage.usd))) ? Number(usage.usd) : null;
+    var usd = reported;
+    if (usd === null && run.rates) {
+      usd = (prompt * run.rates.prompt + completion * run.rates.completion) / 1e6;
+      if (!isFinite(usd)) usd = null;
+    }
+    if (usd !== null) {
+      run.usd = (Number(run.usd) || 0) + usd;
+      run.hasUsd = true;
+    }
+  }
+
+  /* The same short-k style the RAG vault row uses: 950 -> "950", 29003 -> "29k",
+     6800 -> "6.8k". */
+  function composeShortK(n){
+    var v = Number(n);
+    if (!isFinite(v)) return "";
+    var a = Math.abs(v);
+    if (a < 1000) return String(Math.round(v));
+    var s = (v / 1000).toFixed(a < 10000 ? 1 : 1);
+    return s.replace(/\.0$/, "") + "k";
+  }
+
+  /* The status clause for a finished run, or "" when no call reported usage.
+     RAG ingest shape: " · tokens: 20.4k · $0.040". The dollar part appears only
+     when a provider reported a cost; the token part only when tokens were
+     reported. Neither is ever invented. */
+  function composeUsageClause(run){
+    if (!run) return "";
+    var total = Number(run.total) || 0;
+    var s = "";
+    if (total > 0) s += " · tokens: " + composeShortK(total);
+    if (run.hasUsd && isFinite(Number(run.usd))) {
+      s += " · $" + Number(run.usd).toFixed(3);
+    }
+    return s;
+  }
+
+  /* The export result, on the LEFT of the foot, under the character count.
+     The right-hand span is reserved for progress and errors, so a finished run
+     writes here and clears the status span rather than filling it. */
+  function composeExportResultLine(text){
+    var left = composeEl("composeCount");
+    if (left) left.textContent = text || "";
+    composeSetStatus("");
   }
 
   /* ODBG debug view. The compose footer line dies on navigation, so lines go into
@@ -3390,6 +3532,12 @@
       first: out.length ? out[0].dataUrl.slice(0, 60) : "(none)",
       dropped: dropped
     };
+    /* The bytes above are consumed by this run, so the "N images attached"
+       counter no longer describes anything. Cleared here, at take time, so the
+       post-generate status starts clean; the attach picker still paints the
+       count while a batch is being chosen. */
+    composeAttached = [];
+    composeImageCountText();
     return out;
   }
 
@@ -3432,7 +3580,8 @@
         var msg = data && data.choices && data.choices[0] && data.choices[0].message;
         var content = msg && msg.content;
         if (!content) throw new Error("Response had no message content");
-        return content;
+        /* usage is null when the provider reports none. Never estimated. */
+        return { content: content, usage: composeUsageFrom(data) };
       });
     });
   }
@@ -3485,15 +3634,17 @@
 
   /* One vision call per image. A failed call skips that image and is remembered.
      The user instruction rides along so each label is drawn from it. */
-  function composeCaptionImages(endpoint, model, key, images, instruction){
+  function composeCaptionImages(endpoint, model, key, images, instruction, run){
     var out = { captions: [], skipped: [] };
     var ask = composeVisionAsk(instruction);
     var chain = Promise.resolve();
     images.forEach(function(img){
       chain = chain.then(function(){
         return callModelVision(endpoint, model, key, img.dataUrl, ask)
-          .then(function(text){
-            var parsed = composeVisionParse(text);
+          .then(function(res){
+            /* One vision call per image: each reported usage adds to the run. */
+            composeAddUsage(run, res && res.usage);
+            var parsed = composeVisionParse(res && res.content);
             out.captions.push({ id: img.id, label: parsed.label, summary: parsed.summary });
           })
           .catch(function(err){
