@@ -165,6 +165,10 @@
     <button id="composeCancel" type="button" class="ghost">Cancel</button>
     <button id="composeDebug" type="button" class="ghost" disabled>Debug</button>
   </div>
+  <!-- Hidden: image placement is working, so the on-screen image debug is off.
+       The element stays in the DOM so composeEl still resolves and the console
+       logs keep working; nothing user-visible is written under Generate. -->
+  <div id="composeImageDebug" style="display:none;"></div>
   <div class="compose-foot"><span id="composeCount"></span><span id="composeImageCount"></span><span id="composeStatus"></span></div>
 </div>
 
@@ -1132,6 +1136,120 @@
       if (item.strike) counts.strike++;
     }
 
+    /* Compose images for one slide. Called on BOTH slide shapes, so an image is
+       never dropped just because its slide also carries a chart or a table.
+       PptxGenJS addImage does not throw: it console.errors and returns, so a bad
+       data URL would otherwise vanish in silence. The header is checked here and
+       the failure is recorded in imageError, which reaches the status line. */
+    function placeSlideImages(slide, s){
+      /* The right half of the slide. Images never grow left into the text column
+         and never stretch: the box is capped, and the true aspect ratio is used
+         when the data URL's pixel size can be read. The left half stays free for
+         text, and a whole stack stays inside this area, so y only steps down. */
+      var IMG_X = 5.6;
+      var IMG_MAX_W = 4.5;
+      var IMG_MAX_H = 3.5;
+      var IMG_COL_TOP = BODY_BAND_Y;
+      var IMG_COL_BOTTOM = BAND_BOTTOM;
+      var IMG_GAP = 0.15;
+      var IMG_DEFAULT_W = 3.2;
+      var IMG_DEFAULT_H = 2.4;
+      /* A cheap read of the data URL's own pixel size: no decode, no canvas, no
+         network. Null when the shape is not WxH. */
+      function imageRatioFromDataUrl(dataUrl){
+        var m = /^data:image\/([a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)/i.exec(dataUrl);
+        if (!m || m[1].toLowerCase() === "svg+xml") return null;
+        var bin;
+        try { bin = atob(m[2].replace(/\s+/g, "").slice(0, 4096)); } catch (e) { return null; }
+        if (bin.length < 24) return null;
+        var b0 = bin.charCodeAt(0), b1 = bin.charCodeAt(1);
+        /* JPEG: walk the segment chain to the SOFn frame header. */
+        if (b0 === 0xFF && b1 === 0xD8) {
+          var i = 2;
+          while (i + 9 < bin.length) {
+            if (bin.charCodeAt(i) !== 0xFF) { i++; continue; }
+            var marker = bin.charCodeAt(i + 1);
+            if (marker === 0xD8 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
+            if (marker === 0xD9 || marker === 0xDA) return null;
+            var segLen = bin.charCodeAt(i + 2) * 256 + bin.charCodeAt(i + 3);
+            if (segLen < 2) return null;
+            if (marker >= 0xC0 && marker <= 0xCF &&
+                marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+              var h = bin.charCodeAt(i + 5) * 256 + bin.charCodeAt(i + 6);
+              var w = bin.charCodeAt(i + 7) * 256 + bin.charCodeAt(i + 8);
+              return (w > 0 && h > 0) ? (w / h) : null;
+            }
+            i += 2 + segLen;
+          }
+          return null;
+        }
+        /* PNG: the IHDR is always the first chunk. */
+        if (bin.slice(1, 4) === "PNG") {
+          var pw = bin.charCodeAt(16) * 16777216 + bin.charCodeAt(17) * 65536 +
+            bin.charCodeAt(18) * 256 + bin.charCodeAt(19);
+          var ph = bin.charCodeAt(20) * 16777216 + bin.charCodeAt(21) * 65536 +
+            bin.charCodeAt(22) * 256 + bin.charCodeAt(23);
+          return (pw > 0 && ph > 0) ? (pw / ph) : null;
+        }
+        /* WebP (VP8X / VP8L / VP8 ). */
+        if (bin.slice(0, 4) === "RIFF" && bin.slice(8, 12) === "WEBP") {
+          var fourCC = bin.slice(12, 16);
+          if (fourCC === "VP8X" && bin.length >= 30) {
+            var xw = (bin.charCodeAt(24) | (bin.charCodeAt(25) << 8) | (bin.charCodeAt(26) << 16)) + 1;
+            var xh = (bin.charCodeAt(27) | (bin.charCodeAt(28) << 8) | (bin.charCodeAt(29) << 16)) + 1;
+            return (xw > 0 && xh > 0) ? (xw / xh) : null;
+          }
+          if (fourCC === "VP8 " && bin.length >= 30) {
+            var lw = (bin.charCodeAt(26) | (bin.charCodeAt(27) << 8)) & 0x3FFF;
+            var lh = (bin.charCodeAt(28) | (bin.charCodeAt(29) << 8)) & 0x3FFF;
+            return (lw > 0 && lh > 0) ? (lw / lh) : null;
+          }
+          if (fourCC === "VP8L" && bin.length >= 25) {
+            var bits = bin.charCodeAt(21) | (bin.charCodeAt(22) << 8) |
+              (bin.charCodeAt(23) << 16) | (bin.charCodeAt(24) << 24);
+            var lw2 = (bits & 0x3FFF) + 1;
+            var lh2 = ((bits >> 14) & 0x3FFF) + 1;
+            return (lw2 > 0 && lh2 > 0) ? (lw2 / lh2) : null;
+          }
+          return null;
+        }
+        return null;
+      }
+      /* Fit the image into the column box. No ratio: the square-ish default. */
+      function imageBoxAt(y, ratio){
+        if (!ratio) return { w: IMG_DEFAULT_W, h: IMG_DEFAULT_H };
+        var w = IMG_MAX_W;
+        var h = w / ratio;
+        if (h > IMG_MAX_H) { h = IMG_MAX_H; w = h * ratio; }
+        return { w: w, h: h };
+      }
+      var cursorY = IMG_COL_TOP;
+      (s.slideImages || []).forEach(function(si){
+        var dataUrl = (si && typeof si.dataUrl === "string") ? si.dataUrl : "";
+        if (dataUrl.toLowerCase().indexOf("base64,") < 0) {
+          var head = dataUrl.slice(0, 32);
+          imageError = "Image data is not a base64 data URL" + (head ? " (" + head + ")" : "");
+          try { console.error("officedoc: addImage skipped, " + imageError); } catch (e) {}
+          return;
+        }
+        var box = imageBoxAt(cursorY, imageRatioFromDataUrl(dataUrl));
+        /* A whole stack stays in the column: a box that would run past the bottom
+           is skipped rather than stretched or grown left into the text. */
+        if (cursorY + box.h > IMG_COL_BOTTOM + 1e-9) {
+          imageError = "Image skipped: no room left in the right-hand column";
+          try { console.error("officedoc: addImage skipped, " + imageError); } catch (e) {}
+          return;
+        }
+        try {
+          slide.addImage({ data: dataUrl, x: IMG_X, y: cursorY, w: box.w, h: box.h });
+          addedSlideImages++;
+          cursorY = cursorY + box.h + IMG_GAP;
+        } catch (e) {
+          imageError = (e && e.message) ? e.message : String(e);
+        }
+      });
+    }
+
     spec.slides.forEach(function(s, sIdx){
       var hasDraw = !!(s.chart || s.table);
       /* A drawing slide uses the title-only master. Two bands that must not
@@ -1182,6 +1300,9 @@
             tableError = (e && e.message) ? e.message : String(e);
           }
         }
+        /* Images are placed below, after this branch: a drawing slide keeps its
+           images too. Only the text layout is skipped here. */
+        placeSlideImages(slide, s);
         return;
       }
       /* Text slide: the layout owns the title and body boxes, so neither is placed
@@ -1203,14 +1324,7 @@
         s.bullets.forEach(tally);
       }
       /* Compose images are matched to this slide by slot; the page owns the box. */
-      (s.slideImages || []).forEach(function(si, k){
-        try {
-          slide.addImage({ data: si.dataUrl, x: 0.5, y: BODY_BAND_Y + k * 2.1, w: 6, h: 2.0 });
-          addedSlideImages++;
-        } catch (e) {
-          imageError = (e && e.message) ? e.message : String(e);
-        }
-      });
+      placeSlideImages(slide, s);
     });
 
     if (spec.chart) {
@@ -2380,26 +2494,46 @@
   }
 
   /* Images on the compose page are pptx only, and call one only ever sees ids and
-     captions. It names a slot; the page places the bytes. Never base64, never a url. */
+     labels. It names a slide TITLE, never a number; the page places the bytes.
+     Never base64, never a url. */
   function composeImageOne(format){
     if (format !== "pptx") {
       return "Images are only used for pptx. Do not return any image slot for this file.";
     }
-    return "You are given images by id and caption only, never the picture itself. " +
-      "Add \"images\":[{\"id\":\"img1\",\"slide\":2}] naming the 1-based slide each " +
-      "image belongs on. Use only the ids you were given, once each, and only slides " +
-      "that exist. If the instruction says where an image goes, follow it. " +
-      "If the instruction is empty, put each image on the slide it matches by its caption. " +
+    return "You are given images by id and label only, never the picture itself. " +
+      "Add \"images\":[{\"id\":\"img1\",\"slideTitle\":\"Candidate C: Maine Coon\"}] " +
+      "naming the title of the slide each image belongs on. Use the image's label to " +
+      "choose that slide. Never return a slide number. Copy the slide title exactly as " +
+      "it appears in the outline. Use only the ids you were given, once each, and only " +
+      "titles that exist. If the instruction says where an image goes, follow it. " +
+      "If the instruction is empty, put each image on the slide whose title matches its label. " +
+      "Assign each image to the slide it best matches, not by sequential order. " +
+      "A slide that receives an image may have at most three bullets. The image occupies " +
+      "the right half of that slide and the text stays on the left, so keep its bullets " +
+      "short. Any further explanation that belongs with that image goes on the " +
+      "immediately preceding or following slide, which may use a normal longer list of " +
+      "about six bullets. " +
       "Never return base64, a data URL, or an image url.";
   }
 
-  /* The ids and captions call one is allowed to see. Never the bytes. */
-  function composeImageBrief(captions){
+  /* The ids and labels call one is allowed to see. Never the bytes. The
+     instruction is repeated here because this is the text the model reads while
+     choosing slide titles: without it, assignment falls back to id order. */
+  function composeImageBrief(captions, instruction){
     if (!captions.length) return "";
     var lines = captions.map(function(c){
-      return c.id + ": " + (c.caption === "" ? "(no caption)" : c.caption);
+      var label = asText(c.label).trim();
+      var summary = asText(c.summary).trim();
+      var line = c.id + ": " + (label === "" ? "(no label)" : label);
+      /* The summary is context for the writer only: it must never drive placement. */
+      if (summary !== "") line += " [not for placement: " + summary + "]";
+      return line;
     });
-    return "\n\nIMAGES (id: caption):\n" + lines.join("\n");
+    var ask = asText(instruction).trim();
+    var head = (ask === "")
+      ? ""
+      : "The user asked for this: \"" + ask + "\".\n";
+    return "\n\nIMAGES (id: label):\n" + head + lines.join("\n");
   }
 
   function composeUserOne(transcript, instruction, format, captions){
@@ -2411,7 +2545,7 @@
     body += "Format: " + format + (format === "docx"
       ? "\nReturn only the markdown document."
       : "\nReturn only the JSON object.");
-    return body + composeImageBrief(captions || []);
+    return body + composeImageBrief(captions || [], instruction);
   }
 
   /* Call TWO is a copy: the call-one object goes through unchanged. If it drops a
@@ -2467,6 +2601,162 @@
     }
   }
 
+  /* The text of one FINAL slide, for caption matching. title + body + bullets,
+     lower-cased, collapsed to single spaces. Chart/table slides contribute the
+     claim line they carry, which is their body. */
+  function composeSlideDigest(s){
+    if (!s || typeof s !== "object") return "";
+    var bits = [asText(s.title), asText(s.body)];
+    if (Array.isArray(s.bullets)) {
+      s.bullets.forEach(function(b){
+        if (b && typeof b === "object") bits.push(asText(b.text));
+        else bits.push(asText(b));
+      });
+    }
+    return bits.join(" ").toLowerCase().replace(/\s+/g, " ").trim();
+  }
+
+  /* The final deck as a short list the attach step can match against: index plus
+     the digest above. Built AFTER parseSpec has expanded the outline, so these are
+     the slides that will actually exist in the file. */
+  function composeSlideList(spec){
+    var out = [];
+    var slides = (spec && Array.isArray(spec.slides)) ? spec.slides : [];
+    slides.forEach(function(s, i){
+      out.push({ n: i + 1, digest: composeSlideDigest(s) });
+    });
+    return out;
+  }
+
+  /* How well a caption matches a slide. Token overlap, so a caption naming "revenue"
+     finds a slide whose title says "Q3 revenue". Stop words are ignored because they
+     match everything. 0 means no relation. */
+  var COMPOSE_MATCH_STOP = { "the":1, "and":1, "for":1, "with":1, "that":1, "this":1,
+    "from":1, "into":1, "a":1, "an":1, "of":1, "to":1, "in":1, "on":1, "is":1, "it":1,
+    "as":1, "at":1, "by":1, "or":1, "be":1, "are":1, "was":1, "image":1, "photo":1,
+    "picture":1, "shows":1, "showing":1 };
+
+  function composeMatchTokens(text){
+    var seen = {};
+    asText(text).toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/).forEach(function(w){
+      if (w.length < 3 && !/[\u4e00-\u9fff]/.test(w)) return;
+      if (COMPOSE_MATCH_STOP[w]) return;
+      seen[w] = true;
+    });
+    return Object.keys(seen);
+  }
+
+  function composeCaptionScore(caption, digest){
+    if (!caption || !digest) return 0;
+    var cap = asText(caption).toLowerCase();
+    /* A whole-caption containment hit is the strongest simple signal. */
+    if (cap.length >= 4 && digest.indexOf(cap) >= 0) return 1000;
+    var toks = composeMatchTokens(caption);
+    var hits = 0;
+    toks.forEach(function(t){ if (digest.indexOf(t) >= 0) hits++; });
+    return hits;
+  }
+
+  /* Pick the slide for one image. The model's number is a hint, not a decision:
+     it is kept ONLY when the slide it names actually relates to the caption.
+     - namedScore 0  -> the number is discarded outright, never returned.
+     - namedScore>=2 -> the number is kept (clearly related).
+     - namedScore 1  -> the highest-scoring slide wins, and at an equal positive
+                        score the named slide is the tie-break.
+     - every slide 0 -> slide 1, how="fallback-1".
+     There is deliberately no "named-no-match" outcome: a zero-score name can no
+     longer land the image on the model's number.
+     Returns { slide, how, score, namedScore, namedN, bestScore, bestN }. */
+  function composeResolveSlide(spec, slides, caption, slot){
+    if (!slides.length) return null;
+    var n = parseInt(slot && slot.slide, 10);
+    var named = (isFinite(n) && n >= 1 && n <= slides.length) ? slides[n - 1] : null;
+    var namedScore = named ? composeCaptionScore(caption, named.digest) : 0;
+
+    /* Highest-scoring slide, and the first index that produced that score. */
+    var best = null;
+    slides.forEach(function(cand){
+      var sc = composeCaptionScore(caption, cand.digest);
+      if (!best || sc > best.score) best = { slide: cand, score: sc };
+    });
+    var bestScore = best ? best.score : 0;
+    var bestN = best ? best.slide.n : null;
+
+    /* Nothing anywhere matches: slide 1. */
+    if (bestScore <= 0) {
+      return { slide: slides[0], how: "fallback-1", score: 0,
+        namedScore: namedScore, namedN: named ? named.n : null,
+        bestScore: 0, bestN: bestN };
+    }
+    /* Clearly related: the model's own number stands. */
+    if (named && namedScore >= 2) {
+      return { slide: named, how: "named", score: namedScore,
+        namedScore: namedScore, namedN: named.n, bestScore: bestScore, bestN: bestN };
+    }
+    /* Weak or absent name: the best-scoring slide wins. At an equal positive score
+       the named slide is kept, since the number is the more specific guess. */
+    if (named && namedScore > 0 && namedScore >= bestScore) {
+      return { slide: named, how: "named-weak", score: namedScore,
+        namedScore: namedScore, namedN: named.n, bestScore: bestScore, bestN: bestN };
+    }
+    return { slide: best.slide, how: named ? "matched" : "matched-no-number",
+      score: bestScore, namedScore: namedScore, namedN: named ? named.n : null,
+      bestScore: bestScore, bestN: bestN };
+  }
+
+  /* The image path matches by TITLE, not by score. These three helpers build the
+     title index and the first content line a label may fall back to. The digest /
+     score family below (composeSlideDigest, composeSlideList, composeMatchTokens,
+     composeCaptionScore, composeResolveSlide) is left in place but is no longer
+     called by composeAttachImages. */
+  function composeTitleKey(text){
+    return asText(text).toLowerCase().replace(/\s+/g, " ").trim();
+  }
+
+  /* The final deck as {n, title, titleKey, lineKey}: the slide title, and the
+     first content line as a fallback target for a label. Built AFTER parseSpec
+     expanded the outline, so these are the slides that will actually exist. */
+  function composeTitleList(spec){
+    var out = [];
+    var slides = (spec && Array.isArray(spec.slides)) ? spec.slides : [];
+    slides.forEach(function(s, i){
+      if (!s || typeof s !== "object") return;
+      var line = asText(s.body);
+      if (Array.isArray(s.bullets) && s.bullets.length) {
+        var b = s.bullets[0];
+        line = (b && typeof b === "object") ? asText(b.text) : asText(b);
+      }
+      if (asText(line).trim() === "" && Array.isArray(s.paragraphs) && s.paragraphs.length) {
+        line = asText(s.paragraphs[0]);
+      }
+      var title = asText(s.title);
+      out.push({ n: i + 1, title: title, titleKey: composeTitleKey(title),
+        lineKey: composeTitleKey(line) });
+    });
+    return out;
+  }
+
+  /* Slide for one image: exact slideTitle match first, then the label CONTAINED in
+     a title or in the first content line. Null when nothing matches. */
+  function composeFindSlideByTitle(finalSlides, slideTitle, label){
+    var want = composeTitleKey(slideTitle);
+    if (want !== "") {
+      for (var i = 0; i < finalSlides.length; i++) {
+        if (finalSlides[i].titleKey !== "" && finalSlides[i].titleKey === want) return finalSlides[i];
+      }
+    }
+    var lab = composeTitleKey(label);
+    if (lab !== "") {
+      for (var j = 0; j < finalSlides.length; j++) {
+        if (finalSlides[j].titleKey !== "" && finalSlides[j].titleKey.indexOf(lab) >= 0) return finalSlides[j];
+      }
+      for (var k = 0; k < finalSlides.length; k++) {
+        if (finalSlides[k].lineKey !== "" && finalSlides[k].lineKey.indexOf(lab) >= 0) return finalSlides[k];
+      }
+    }
+    return null;
+  }
+
   /* Match slot ids to bytes and hang them on the slide they name. Images are pptx
      only: on xlsx and docx they are ignored, and the status says so. The page owns
      the box; the model never supplies x, y, w, or h. */
@@ -2482,43 +2772,92 @@
     var placed = 0;
     var unmatched = [];
     var usedIds = {};
+    /* The final deck, after parseSpec expanded the outline. The slot titles refer
+       to the outline the model wrote, so they are checked against these. */
+    var finalSlides = composeTitleList(spec);
+    /* One decision line per image, in the order the slots were read. Read by the
+       compose image debug line. Display only; never saved. */
+    var decisions = [];
 
     slots.forEach(function(slot){
       if (!slot || typeof slot !== "object" || Array.isArray(slot)) return;
       var id = asText(slot.id).trim();
       var img = byId[id];
       if (!img || usedIds[id]) return;
-      var n = parseInt(slot.slide, 10);
-      /* A slot naming a slide outside the deck falls back to the first slide. */
-      if (!isFinite(n) || n < 1 || n > spec.slides.length) n = 1;
-      var slide = spec.slides[n - 1];
+      var slideTitle = asText(slot.slideTitle).trim();
+      var picked = composeFindSlideByTitle(finalSlides, slideTitle, img.label);
+      /* Nothing matched anywhere: slide 1, and say so with the id and label. */
+      if (!picked) {
+        try {
+          console.warn("officedoc: image " + id + " label=\"" + asText(img.label).trim() +
+            "\" slideTitle=\"" + slideTitle + "\" matched no slide of 1.." +
+            finalSlides.length + "; attached to slide 1");
+        } catch (e) {}
+        picked = finalSlides.length ? finalSlides[0] : null;
+      }
+      decisions.push({
+        id: id,
+        label: asText(img.label).trim(),
+        slideTitle: slideTitle === "" ? "(none)" : slideTitle,
+        landed: picked ? picked.n : null
+      });
+      if (!picked) { unmatched.push(id); return; }
+      var slide = spec.slides[picked.n - 1];
+      if (!slide) { unmatched.push(id); return; }
       if (!slide.slideImages) slide.slideImages = [];
       slide.slideImages.push({ dataUrl: img.dataUrl });
       usedIds[id] = true;
       placed++;
     });
 
-    /* No slot named for an image: default to the first slide, never stacked twice. */
+    /* No slot named for an image: match it by label like the rest, never stacked
+       twice. Slide 1 only when the label relates to nothing. */
     images.forEach(function(img){
       if (usedIds[img.id]) return;
       if (!spec.slides.length) { unmatched.push(img.id); return; }
-      var slide = spec.slides[0];
+      var picked = composeFindSlideByTitle(finalSlides, "", img.label);
+      if (!picked) {
+        try {
+          console.warn("officedoc: image " + img.id + " label=\"" + asText(img.label).trim() +
+            "\" slideTitle=\"(none)\" matched no slide of 1.." +
+            finalSlides.length + "; attached to slide 1");
+        } catch (e) {}
+        picked = finalSlides.length ? finalSlides[0] : null;
+      }
+      decisions.push({
+        id: img.id,
+        label: asText(img.label).trim(),
+        slideTitle: "(none)",
+        landed: picked ? picked.n : null
+      });
+      if (!picked) { unmatched.push(img.id); return; }
+      var slide = spec.slides[picked.n - 1];
+      if (!slide) { unmatched.push(img.id); return; }
       if (!slide.slideImages) slide.slideImages = [];
       slide.slideImages.push({ dataUrl: img.dataUrl });
       usedIds[img.id] = true;
       placed++;
     });
 
+    /* The decision trace. Kept on the spec and logged to the console; nothing is
+       written to the page. This is what shows WHY an image landed where it did:
+       the model's title, the image's label, and the final slide index. */
+    spec.imageDecisions = decisions;
+    composeImageDecisionDebugAppend(spec);
+
     var note = placed + (placed === 1 ? " image placed" : " images placed");
     if (unmatched.length) note += ". No slide for: " + unmatched.join(", ");
+    /* Read by the compose image debug line. Display only; never saved. */
+    spec.imagesPlaced = placed;
     return note;
   }
 
-  /* After a successful save only: id and caption, plus anything skipped. */
+  /* After a successful save only: id and label, plus anything skipped. */
   function composeDebugLine(captions, skipped, placedNote){
     var parts = [];
     captions.forEach(function(c){
-      parts.push(c.id + ": " + (c.caption === "" ? "(no caption)" : c.caption));
+      var label = asText(c.label).trim();
+      parts.push(c.id + ": " + (label === "" ? "(no label)" : label));
     });
     if (placedNote) parts.push(placedNote);
     skipped.forEach(function(s){
@@ -2600,7 +2939,9 @@
       L.push("(none)");
     } else {
       rec.images.forEach(function(c){
-        L.push(c.id + ": " + (c.caption === "" ? "(no caption)" : c.caption));
+        var label = asText(c.label).trim();
+        L.push(c.id + ": " + (label === "" ? "(no label)" : label) +
+          (asText(c.summary).trim() === "" ? "" : " — " + asText(c.summary).trim()));
       });
     }
     L.push("");
@@ -2632,6 +2973,7 @@
     var btnG = composeEl("composeGenerate");
     if (btnG.disabled) return;
     btnG.disabled = true;
+    composeRunActive = true;
 
     var endpoint = elEp.value.trim();
     var model = elModel.value.trim();
@@ -2663,6 +3005,10 @@
     var docxFromOne = null;
     /* Read once and remove: a reload cannot re-run the attached bytes. */
     var images = composeImagesTake();
+    /* Intake truth, logged before any model call so an empty take is visible
+       immediately rather than only after a long run. Console only; the page shows
+       nothing. */
+    composeImageIntakeDebugSet();
     var captions = [];
     var skipped = [];
     /* This run's debug record, kept in memory only. */
@@ -2675,7 +3021,7 @@
 
     composeSetStatus(images.length ? "Reading the images..." : "Asking the model...");
     /* One vision call per image. A failed call skips that image, never the run. */
-    composeCaptionImages(endpoint, model, key, images)
+    composeCaptionImages(endpoint, model, key, images, instruction)
       .then(function(vision){
         captions = vision.captions;
         skipped = vision.skipped;
@@ -2761,6 +3107,7 @@
       })
       .then(function(){
         btnG.disabled = false;
+        composeRunActive = false;
         /* A finished call, failed one included, arms Debug. Memory only. */
         composeLastRun = rec;
         composeDebugSetEnabled(true);
@@ -2795,6 +3142,96 @@
         return content;
       });
     });
+  }
+
+  /* Compose image debug line: the one place an image failure becomes visible.
+     PptxGenJS reports a rejected addImage only through console.error, so without
+     this line a dropped image looks exactly like a small deck. Display only. */
+  function composeImageDebugText(images, placed, rendered, imageError, skipped){
+    var parts = [];
+    parts.push("images attached: " + images.length);
+    parts.push("slots matched: " + placed);
+    parts.push("rendered: " + rendered);
+    parts.push("imageError: " + (imageError ? imageError : "(none)"));
+    if (skipped && skipped.length) {
+      parts.push("skipped captions: " + skipped.map(function(s){
+        return s.id + " (" + s.reason + ")";
+      }).join(", "));
+    } else {
+      parts.push("skipped captions: (none)");
+    }
+    return parts.join(" · ");
+  }
+
+  /* Off by default: placement works, so nothing is written to the page under
+     Generate. The console lines below still fire, and the element is still in the
+     DOM (hidden) so flipping this to true restores the screen trace. */
+  var COMPOSE_IMAGE_DEBUG_UI = false;
+
+  function composeImageDebugSet(text){
+    if (!COMPOSE_IMAGE_DEBUG_UI) return;
+    var el = composeEl("composeImageDebug");
+    if (el) el.textContent = text || "";
+  }
+
+  /* Append a block under whatever the debug element already says, so the intake and
+     render summaries are never clobbered by the per-image decision trace. Falls back
+     to the console when the element is missing (a bare open without ?compose=1). */
+  function composeImageDebugAppend(text){
+    if (!text) return;
+    if (!COMPOSE_IMAGE_DEBUG_UI) {
+      try { console.log("officedoc image debug: " + text); } catch (e) {}
+      return;
+    }
+    var el = composeEl("composeImageDebug");
+    if (el) {
+      el.textContent = (el.textContent ? el.textContent + "\n" : "") + text;
+      return;
+    }
+    try { console.log("officedoc image debug: " + text); } catch (e) {}
+  }
+
+  /* One line per placed image: the model's number, the slide it landed on, the how
+     value, the score that decided it, and the best alternative any other slide
+     offered. best=0/0 means no slide matched the caption at all. Read from
+     spec.imageDecisions, so the attach time and the post-save render show the same
+     trace. */
+  function composeImageDecisionDebugAppend(spec){
+    var ds = (spec && Array.isArray(spec.imageDecisions)) ? spec.imageDecisions : [];
+    if (!ds.length) return "";
+    var lines = ds.map(function(d){
+      return d.id +
+        " label=" + (d.label === "" || d.label === undefined ? "(none)" : d.label) +
+        " slideTitle=" + (d.slideTitle === "" || d.slideTitle === undefined ? "(none)" : d.slideTitle) +
+        " slide=" + (d.landed === null || d.landed === undefined ? "(none)" : d.landed);
+    });
+    var text = lines.join("\n");
+    composeImageDebugAppend(text);
+    try { console.log("officedoc image decisions:\n" + text); } catch (e) {}
+    return text;
+  }
+
+  /* The intake report: four facts about the take, printed the moment Generate
+     starts. This is what tells "the counter is wrong" apart from "the take is
+     wrong" — taken vs attached, whether the key survived, and the first bytes. */
+  function composeImageIntakeDebugSet(){
+    var r = composeImageTakeReport;
+    var parts = [];
+    if (r) {
+      parts.push("taken: " + r.taken + " (from " + r.source + ")");
+      parts.push("composeAttached: " + r.attached);
+      parts.push("storage key: " + (r.keyExisted ? "present" : "absent"));
+      parts.push("first dataUrl: " + r.first);
+      if (r.dropped && r.dropped.length) parts.push("dropped: " + r.dropped.join(" | "));
+    } else {
+      parts.push("taken: (not read yet)");
+    }
+    if (composeImageStoreError) parts.push("storage write error: " + composeImageStoreError);
+    if (composeImageReading > 0) parts.push("readers still pending: " + composeImageReading);
+    var text = parts.join(" · ");
+    composeImageDebugSet(text);
+    try { console.log("officedoc intake: " + text); } catch (e) {}
+    return text;
   }
 
   function composeSetStatus(msg){
@@ -2887,23 +3324,73 @@
   var COMPOSE_IMG_KEY = "officedoc.images";
 
   function composeImagesWrite(list){
-    try { window.sessionStorage.setItem(COMPOSE_IMG_KEY, JSON.stringify(list)); } catch (e) {}
+    var ok = false;
+    try {
+      window.sessionStorage.setItem(COMPOSE_IMG_KEY, JSON.stringify(list));
+      ok = true;
+    } catch (e) {
+      /* A storage failure must not be silent: the take path used to depend on this
+         key alone, so a throw here showed "N images attached" and then attached
+         none. Remembered so the debug line can say so. */
+      composeImageStoreError = (e && e.message) ? e.message : String(e);
+    }
+    return ok;
   }
 
+  /* The ONE source for a Generate run. composeAttached is the same list the counter
+     paints, so the count path and the take path can no longer disagree. The bytes are
+     consumed (not re-usable by a second run); sessionStorage is only a restore path
+     for a reload, and is cleared on take. */
   function composeImagesTake(){
+    var fromMemory = [];
+    if (Array.isArray(composeAttached)) {
+      fromMemory = composeAttached.slice();
+    }
+
+    /* Read BEFORE clearing, so a fresh boot can still restore the stored bytes and
+       the debug line can report whether the key was actually there. */
     var raw = "";
-    try { raw = window.sessionStorage.getItem(COMPOSE_IMG_KEY) || ""; } catch (e) { return []; }
-    if (!raw) return [];
+    var keyExisted = false;
+    try {
+      raw = window.sessionStorage.getItem(COMPOSE_IMG_KEY) || "";
+      keyExisted = raw !== "";
+    } catch (e) { keyExisted = false; }
+    /* Best effort: a reload cannot re-run these bytes. */
     try { window.sessionStorage.removeItem(COMPOSE_IMG_KEY); } catch (e) {}
-    var list;
-    try { list = JSON.parse(raw); } catch (e) { return []; }
-    if (!Array.isArray(list)) return [];
-    return list.filter(function(it){
-      return it && typeof it === "object" &&
-        asText(it.id).trim() !== "" && asText(it.dataUrl).slice(0, 5).toLowerCase() === "data:";
+
+    var source = fromMemory;
+    var sourceName = "memory";
+    if (!source.length && raw) {
+      /* Nothing in memory (a fresh boot): fall back to the stored bytes. */
+      var list = null;
+      try { list = JSON.parse(raw); } catch (e) { list = null; }
+      if (Array.isArray(list)) { source = list; sourceName = "sessionStorage"; }
+    }
+
+    var dropped = [];
+    var out = source.filter(function(it){
+      if (!it || typeof it !== "object") { dropped.push("not an object"); return false; }
+      var id = asText(it.id).trim();
+      var url = asText(it.dataUrl);
+      if (id === "") { dropped.push("empty id"); return false; }
+      if (url.slice(0, 5).toLowerCase() !== "data:") {
+        dropped.push(id + ": dataUrl is not a data: URL (" + url.slice(0, 24) + ")");
+        return false;
+      }
+      return true;
     }).map(function(it){
       return { id: asText(it.id).trim(), dataUrl: asText(it.dataUrl), caption: asText(it.caption) };
     });
+
+    composeImageTakeReport = {
+      taken: out.length,
+      attached: fromMemory.length,
+      keyExisted: keyExisted,
+      source: sourceName,
+      first: out.length ? out[0].dataUrl.slice(0, 60) : "(none)",
+      dropped: dropped
+    };
+    return out;
   }
 
   function composeImageCountText(){
@@ -2951,19 +3438,63 @@
   }
 
   var COMPOSE_VISION_ASK =
-    "Describe what is visible so this image can be told apart from similar ones. " +
+    "Name what is visible so this image can be told apart from similar ones. " +
     "Include type, count, visible text, numbers, and distinguishing features. " +
-    "Do not guess a filename. Do not invent what is not shown.";
+    "Do not guess a filename. Do not invent what is not shown. " +
+    "Return ONLY a JSON object, no prose and no markdown fence: " +
+    "{\"label\":\"...\",\"summary\":\"...\"}. " +
+    "label is one short token or phrase that identifies this image, drawn from the " +
+    "user instruction when the instruction makes one possible, for example " +
+    "\"Maine Coon\". summary is one sentence describing the image.";
 
-  /* One vision call per image. A failed call skips that image and is remembered. */
-  function composeCaptionImages(endpoint, model, key, images){
+  /* The label must serve the job the user asked for, not read as a stock photo
+     description: an image of a chart is "the Q3 revenue chart the user asked to
+     illustrate", not "a blue rectangle with text". The whole instruction is passed
+     so the model can draw the label from it. Empty instruction keeps the original
+     generic ask, so nothing changes for a blank box. */
+  function composeVisionAsk(instruction){
+    var ask = asText(instruction).trim();
+    if (ask === "") return COMPOSE_VISION_ASK;
+    return COMPOSE_VISION_ASK + " " +
+      "The user asked for this: \"" + ask + "\". " +
+      "Prefer a label drawn word for word from that request when the image matches " +
+      "part of it. The summary should say what the image shows and how it relates to " +
+      "what was asked for.";
+  }
+
+  /* The vision answer, as {label, summary}. The contract asks for JSON; when the
+     model answers prose anyway, the first non-empty line is the label and the rest
+     is the summary. Never throws. */
+  function composeVisionParse(text){
+    var raw = stripFence(asText(text).trim());
+    var obj = null;
+    try { obj = JSON.parse(raw); } catch (e) { obj = null; }
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+      var label = asText(obj.label).replace(/\s+/g, " ").trim();
+      var summary = asText(obj.summary).replace(/\s+/g, " ").trim();
+      if (label !== "" || summary !== "") {
+        return { label: label !== "" ? label : summary, summary: summary };
+      }
+    }
+    /* Prose fallback: first non-empty line is the label, the rest the summary. */
+    var lines = raw.split(/\r?\n/).map(function(l){ return l.trim(); })
+      .filter(function(l){ return l !== ""; });
+    if (!lines.length) return { label: "", summary: "" };
+    return { label: lines[0], summary: lines.slice(1).join(" ") };
+  }
+
+  /* One vision call per image. A failed call skips that image and is remembered.
+     The user instruction rides along so each label is drawn from it. */
+  function composeCaptionImages(endpoint, model, key, images, instruction){
     var out = { captions: [], skipped: [] };
+    var ask = composeVisionAsk(instruction);
     var chain = Promise.resolve();
     images.forEach(function(img){
       chain = chain.then(function(){
-        return callModelVision(endpoint, model, key, img.dataUrl, COMPOSE_VISION_ASK)
+        return callModelVision(endpoint, model, key, img.dataUrl, ask)
           .then(function(text){
-            out.captions.push({ id: img.id, caption: asText(text).trim() });
+            var parsed = composeVisionParse(text);
+            out.captions.push({ id: img.id, label: parsed.label, summary: parsed.summary });
           })
           .catch(function(err){
             out.skipped.push({ id: img.id, reason: (err && err.message) ? err.message : String(err) });
@@ -2975,8 +3506,20 @@
 
   var composeState = { job: null };
   /* Attached images, in memory only: {id, dataUrl}. Captions are never shown
-     on the page before Generate, and are only ever written to the debug line. */
+     on the page before Generate, and are only ever written to the debug line.
+     This is the same list the "N images attached" counter reads, so it is also
+     the take path's source of truth (see composeImagesTake). */
   var composeAttached = [];
+  /* Set by composeImagesTake, read by the debug line. Display only. */
+  var composeImageTakeReport = null;
+  /* Set when a sessionStorage write threw. Display only. */
+  var composeImageStoreError = "";
+  /* True while a file batch is still being read: Generate must not consume an
+     empty list, so the button is held until the batch lands. */
+  var composeImageReading = 0;
+  /* True from the moment Generate accepts a click until its run settles, so the
+     attach handler never re-arms the button in the middle of a run. */
+  var composeRunActive = false;
 
   (function composeBoot(){
     if (!/[?&]compose=1(?:&|$)/.test(window.location.search)) return;
@@ -3066,6 +3609,29 @@
         if (files.length === 0) return;
         var next = composeAttached.map(function(a){ return { id: a.id, dataUrl: a.dataUrl }; });
         var pending = files.length;
+        /* A click while these readers are in flight would take an empty list and
+           burn the key. Hold Generate until the whole batch has landed. */
+        composeImageReading += files.length;
+        var btn = composeEl("composeGenerate");
+        if (btn) btn.disabled = true;
+        composeImageIntakeDebugSet();
+        var settle = function(){
+          composeImageReading -= 1;
+          if (composeImageReading < 0) composeImageReading = 0;
+        };
+        /* Written once the whole batch has landed, so the counter, the take path
+           and the stored copy all flip together. */
+        var commit = function(){
+          composeAttached = next;
+          composeImagesWrite(composeAttached);
+          composeImageCountText();
+          /* Re-arm only if no run is using the button right now. */
+          var b = composeEl("composeGenerate");
+          if (b && !composeRunActive) {
+            b.disabled = (composeImageReading > 0);
+          }
+          composeImageIntakeDebugSet();
+        };
         files.forEach(function(f, i){
           var reader = new FileReader();
           reader.onload = function(){
@@ -3073,13 +3639,15 @@
             if (dataUrl.slice(0, 5).toLowerCase() === "data:") {
               next.push({ id: "img" + (next.length + 1), dataUrl: dataUrl });
             }
-            if (--pending === 0) {
-              composeAttached = next;
-              composeImagesWrite(composeAttached);
-              composeImageCountText();
-            }
+            settle();
+            if (pending === 0) return;
+            if (--pending === 0) commit();
           };
-          reader.onerror = function(){ if (--pending === 0) composeImageCountText(); };
+          reader.onerror = function(){
+            settle();
+            if (pending === 0) return;
+            if (--pending === 0) commit();
+          };
           reader.readAsDataURL(f);
         });
       });
