@@ -1814,6 +1814,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br>
           <b style="color:var(--fg)">Build 1.0.1-histpath</b><br>
           2026-09-19 · Code history: nested <code>history/&lt;id&gt;.html</code> on app-files; flat <code>history_*.html</code> still readable.<br><br>
+          <b style="color:var(--fg)">OmniConduit core 2026.09.22-g</b><br>
+          2026-09-22 g · RAG ingest progress: the source vault row shows "reading page n/total…" as each page is read, plus a running "tokens: N · $x.xxxx" line. Counters are transient row fields, cleared before every save; cost rides the existing ratesForCall/estimateUsageUsd path via a new <code>onUsage</code> hook on <code>oneShotLLM</code>.<br>
           <b style="color:var(--fg)">OmniConduit core 2026.09.22-f</b><br>
           2026-09-22 f · Continuity strings: play policy and the merge/rebuild prompt contract finalised (domain-neutral, CURRENT STATE vs OPEN THREADS, no "CANON always wins"). The Settings reset button now also restores both Continuity prompts, the interval, and the word cap; the two prompt boxes gained placeholders. An already-saved prompt is still never overwritten on load.<br>
           <b style="color:var(--fg)">OmniConduit core 2026.09.22-e</b><br>
@@ -2215,7 +2217,7 @@ window.__pdfjsLib = pdfjsLib;
    Settings → About changelog (HTML fallback + I18N en/zh
    "about.body") in the SAME edit. Silent core edits are not allowed.
    ============================================================ */
-const CORE_BUILD = "2026.09.22-f";
+const CORE_BUILD = "2026.09.22-g";
 const CORE_BUILD_TITLE = "OmniConduit core " + CORE_BUILD;
 
 const LS_KEY = "chatbox_lite_v1";
@@ -3121,6 +3123,10 @@ const I18N = {
     "rag.status.ingesting":"reading…",
     "rag.status.ready":"ready",
     "rag.status.failed":"failed",
+    "rag.progress.page":"reading page {0}",
+    "rag.progress.pageOf":"reading page {0}/{1}",
+    "rag.progress.ready":"ready {0} page(s)",
+    "rag.progress.cost":"tokens: {0} · ${1}",
     "rag.ask.none":"not in the sources",
     "rag.near.none":"nothing in the current sources is even close to this question.",
     "rag.vault.pages":"{0} page(s)",
@@ -3421,7 +3427,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.",
     "general.showThinking.label":"Enable and show model thinking",
     "general.showThinking.hint":"When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-f</b><br>2026-09-22 f · Continuity strings: play policy and the merge/rebuild prompt contract finalised (domain-neutral, CURRENT STATE vs OPEN THREADS, no \"CANON always wins\"). The Settings reset button now also restores both Continuity prompts, the interval, and the word cap; the two prompt boxes gained placeholders. An already-saved prompt is still never overwritten on load.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-e</b><br>2026-09-22 e · Continuity cache B: the canon is no longer spliced into the transcript (that shifted every later message each turn and broke the prefix cache). Play policy + canon now ride the end of the system prompt, byte-stable between merges. Merge/rebuild prompts rewritten domain-neutral with CURRENT STATE vs OPEN THREADS. New defaults apply to new installs and reset; already-saved prompt text is unchanged until you paste the new contract.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-d</b><br>2026-09-22 d · Continuity patch 2: the canon now rides the wire as a wire-only block just before the newest user turn, plus a static \"CANON wins over the transcript\" line in the system prefix. At each interval boundary the canon is merged with the recent transcript; deleting or editing turns below the checkpoint rebuilds it. Same model as the chat, no router. Non-Continuity chats unchanged.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-c</b><br>2026-09-22 c · Continuity patch 1 (plumbing only, no merge call): long-press New Chat in Chat mode to start a Continuity thread (chat.continuityEnabled). Continuity settings live in Settings → General. Canon is not yet injected on the wire and no extra LLM call runs yet.<br><b style=\"color:var(--fg)\">Build 1.0.1-histpath</b><br>2026-09-19 · Code history: nested <code>history/&lt;id&gt;.html</code> on app-files; flat <code>history_*.html</code> still readable.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-b</b><br>2026-09-22 b · Frozen date + Kimi live rider append at the end of system (search rules first, date last). No longer stamped onto the first user line.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-a</b><br>2026-09-22 a · Shorten DeepSeek/Kimi search+fetch tool descriptions and the frozen live-date stamp / Kimi live rider. Function names and host execution unchanged.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.21-a</b><br>2026-09-21 a · Live date rider persists onto the stored oldest user (wire clones no longer re-inject ~200 chars). Kimi live rider prepends the existing system message. Chat/Plan scissors is delete-last-turn with no cacheEpoch bump. Sidebar footer + Notepad pad for system nav. visualViewport keyboard inset when IME opens without adjustResize.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.13-r</b><br>2026-09-13 r · Export blanks API keys in place and saves to public Downloads, with a confirm modal and a status hint. Import asks Cancel / Merge / Overwrite and takes chats + notepad only.<br>2026-09-13 q · Data tab Estimate/Delete sit side by side like Cancel/Save.<br>2026-09-13 p · Data tab can confirm-delete estimated chats from local state. Disk files are not removed in this step.<br>2026-09-13 o · Data tab estimate rows are spaced for tap; hint explains star-to-keep.<br>2026-09-13 n · Data tab: tap an estimate row to star and keep that chat.<br>2026-09-13 m · Data tab Estimate reads the cutoff live, groups by origin ([chat]/[plan]/[code]).<br>2026-09-13 l · Data tab Estimate lists unstarred chats older than the cutoff.<br>2026-09-13 k · Data tab meter shows localStorage payload vs a 5 MB display cap.<br>2026-09-13 j · Settings gains a Data tab holding the age cutoff for unstarred chats (default 90 days). The cutoff is stored only; no sweep runs yet.<br>2026-09-13 i · Run bar: save + picker + star on row 1; delete + export on row 2.<br>2026-09-13 h · Swipe right on a chat to rename it. Code-mode titles no longer get a \" · code\" suffix.<br>2026-09-13 g · Chat list: mode icon stars a chat; hold title 1s to rename. Run picker stretches.<br>2026-09-13 f · Favorites: star in the chat list; starred chats cannot be deleted or auto-trimmed. Sidebar filter. Language moved to Settings.<br>2026-09-13 e · Tap a chat image to view it in-app; tap anywhere to close. Long-press still saves.<br>2026-09-13 d · DeepSeek estimate rates updated to official 2026-09-10 Flash prices (existing installs migrated).<br>2026-09-13 c · History messages kept: default 100 (was 40).<br>2026-09-13 b · Live date/time rider is written onto one stored user message and stays there; later sends reuse that message byte-for-byte and leave the newest user message clean, so the rider can no longer drift into the cached prefix. Chat Debug no longer flags the stamp as stripped from an earlier line.<br>2026-09-13 a · Live date/time stamp is now written once per chat: it freezes onto <code>chat.liveStamp</code> at the first search-attached send and is reused verbatim afterwards, so the last user message no longer moves every turn. Tool packs and the system prefix unchanged.<br>2026-09-12 a · Settings Costs/About were nested inside General (one missing &lt;/div&gt;). Overlays close by id only. Chat Debug hold uses pointer capture and ignores pointerleave. Debug open no longer sits on top of Settings/Notepad.<br>2026-09-08 e5 · Chat Debug Mode: in Chat (general) mode, long-press empty Send for 2s to inspect the last outbound body, cache-prefix hash, and a diff vs the previous turn. Display-only; no send/serialize change.<br>2026-09-08 e4 · Code harness cap 16→32. Encore harvest unchanged.<br>2026-09-08 e3 · Code harness cap 10→16. Cap encore harvests DSML edit_file and dispatches it, then one with-tools wrap-up.<br>2026-09-08 e2 · Stream debug HUD keeps a send receipt (named tool_calls vs DSML seen/parsed vs dispatch vs stop). Tap to copy. No change to tool behavior.<br>2026-09-08 e1 · DeepSeek Flash often writes tool calls as <code>&lt;|DSML|invoke&gt;</code> in content/CoT instead of <code>delta.tool_calls</code>. Host harvests those blocks (fullwidth bars and spaced ASCII pipes), runs <code>view_file</code>/<code>find</code>/<code>edit_file</code>, keeps the markup out of the bubble, and posts a desk note <code>DSML harvested: …</code>. Also in this line: frozen Code system prefix (BUILD/EDIT + reply length are user-message tags); <code>view_file</code> returns the whole desk file when ≤1500 lines and ≤100k chars.<br><i>Patch rule: bump CORE_BUILD and this About paragraph in the same change. Do not ship a silent core edit.</i><br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — a single-file browser-based multi-model chat page.<br><br><b>Supports</b>: OpenAI compatible / Claude / Gemini / Ollama / LM Studio · streaming · Markdown · code highlighting · KaTeX math · image vision · file upload (PDF/DOCX/TXT/code) · multi-session local persistence · light/dark theme · export/import.<br><br><b>Usage</b>: open <code>chatbox-lite.html</code> in your browser, go to \"Settings\" and configure your API keys. All data is stored in localStorage and never uploaded.<br><br><b>CORS tip</b>: browser-direct API calls are subject to same-origin policy. Official OpenAI/Claude/Gemini endpoints support CORS; if using a proxy, make sure CORS is enabled. For Ollama, set <code>OLLAMA_ORIGINS=*</code> before launch.<br><br><b>Shortcuts</b>: Enter for newline / Ctrl/⌘+Enter to send / Ctrl/⌘+Shift+O for new chat (Ctrl/⌘+N as fallback) / Ctrl/⌘+K to clear context.<br><br><b>Install as desktop app</b>: when this page is served over HTTPS, use Chrome/Edge's ⋮ menu → \"Install Chatbox Lite\", or Safari's Share → \"Add to Dock / Home Screen\". Once installed, refresh by tapping the ↻ in the sidebar or pulling down on the message list.<br><br><b>Project</b>: <a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>Author</b>: <a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>This fork · HtmlShell / OmniConduit</b>: Henry (Henry_cattery) — Android WebView shell, Plan → Code micro-app workshop, host file library (<code>HtmlShell</code> / <code>MicroApp</code>), and Code-mode harness (<code>run_code</code> against real Drafts files). Phone-side workshop, not a general product.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-f</b><br>2026-09-22 f · Continuity strings: play policy and the merge/rebuild prompt contract finalised (domain-neutral, CURRENT STATE vs OPEN THREADS, no \"CANON always wins\"). The Settings reset button now also restores both Continuity prompts, the interval, and the word cap; the two prompt boxes gained placeholders. An already-saved prompt is still never overwritten on load.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-e</b><br>2026-09-22 e · Continuity cache B: the canon is no longer spliced into the transcript (that shifted every later message each turn and broke the prefix cache). Play policy + canon now ride the end of the system prompt, byte-stable between merges. Merge/rebuild prompts rewritten domain-neutral with CURRENT STATE vs OPEN THREADS. New defaults apply to new installs and reset; already-saved prompt text is unchanged until you paste the new contract.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-d</b><br>2026-09-22 d · Continuity patch 2: the canon now rides the wire as a wire-only block just before the newest user turn, plus a static \"CANON wins over the transcript\" line in the system prefix. At each interval boundary the canon is merged with the recent transcript; deleting or editing turns below the checkpoint rebuilds it. Same model as the chat, no router. Non-Continuity chats unchanged.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-c</b><br>2026-09-22 c · Continuity patch 1 (plumbing only, no merge call): long-press New Chat in Chat mode to start a Continuity thread (chat.continuityEnabled). Continuity settings live in Settings → General. Canon is not yet injected on the wire and no extra LLM call runs yet.<br><b style=\"color:var(--fg)\">Build 1.0.1-histpath</b><br>2026-09-19 · Code history: nested <code>history/&lt;id&gt;.html</code> on app-files; flat <code>history_*.html</code> still readable.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-b</b><br>2026-09-22 b · Frozen date + Kimi live rider append at the end of system (search rules first, date last). No longer stamped onto the first user line.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-a</b><br>2026-09-22 a · Shorten DeepSeek/Kimi search+fetch tool descriptions and the frozen live-date stamp / Kimi live rider. Function names and host execution unchanged.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.21-a</b><br>2026-09-21 a · Live date rider persists onto the stored oldest user (wire clones no longer re-inject ~200 chars). Kimi live rider prepends the existing system message. Chat/Plan scissors is delete-last-turn with no cacheEpoch bump. Sidebar footer + Notepad pad for system nav. visualViewport keyboard inset when IME opens without adjustResize.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.13-r</b><br>2026-09-13 r · Export blanks API keys in place and saves to public Downloads, with a confirm modal and a status hint. Import asks Cancel / Merge / Overwrite and takes chats + notepad only.<br>2026-09-13 q · Data tab Estimate/Delete sit side by side like Cancel/Save.<br>2026-09-13 p · Data tab can confirm-delete estimated chats from local state. Disk files are not removed in this step.<br>2026-09-13 o · Data tab estimate rows are spaced for tap; hint explains star-to-keep.<br>2026-09-13 n · Data tab: tap an estimate row to star and keep that chat.<br>2026-09-13 m · Data tab Estimate reads the cutoff live, groups by origin ([chat]/[plan]/[code]).<br>2026-09-13 l · Data tab Estimate lists unstarred chats older than the cutoff.<br>2026-09-13 k · Data tab meter shows localStorage payload vs a 5 MB display cap.<br>2026-09-13 j · Settings gains a Data tab holding the age cutoff for unstarred chats (default 90 days). The cutoff is stored only; no sweep runs yet.<br>2026-09-13 i · Run bar: save + picker + star on row 1; delete + export on row 2.<br>2026-09-13 h · Swipe right on a chat to rename it. Code-mode titles no longer get a \" · code\" suffix.<br>2026-09-13 g · Chat list: mode icon stars a chat; hold title 1s to rename. Run picker stretches.<br>2026-09-13 f · Favorites: star in the chat list; starred chats cannot be deleted or auto-trimmed. Sidebar filter. Language moved to Settings.<br>2026-09-13 e · Tap a chat image to view it in-app; tap anywhere to close. Long-press still saves.<br>2026-09-13 d · DeepSeek estimate rates updated to official 2026-09-10 Flash prices (existing installs migrated).<br>2026-09-13 c · History messages kept: default 100 (was 40).<br>2026-09-13 b · Live date/time rider is written onto one stored user message and stays there; later sends reuse that message byte-for-byte and leave the newest user message clean, so the rider can no longer drift into the cached prefix. Chat Debug no longer flags the stamp as stripped from an earlier line.<br>2026-09-13 a · Live date/time stamp is now written once per chat: it freezes onto <code>chat.liveStamp</code> at the first search-attached send and is reused verbatim afterwards, so the last user message no longer moves every turn. Tool packs and the system prefix unchanged.<br>2026-09-12 a · Settings Costs/About were nested inside General (one missing &lt;/div&gt;). Overlays close by id only. Chat Debug hold uses pointer capture and ignores pointerleave. Debug open no longer sits on top of Settings/Notepad.<br>2026-09-08 e5 · Chat Debug Mode: in Chat (general) mode, long-press empty Send for 2s to inspect the last outbound body, cache-prefix hash, and a diff vs the previous turn. Display-only; no send/serialize change.<br>2026-09-08 e4 · Code harness cap 16→32. Encore harvest unchanged.<br>2026-09-08 e3 · Code harness cap 10→16. Cap encore harvests DSML edit_file and dispatches it, then one with-tools wrap-up.<br>2026-09-08 e2 · Stream debug HUD keeps a send receipt (named tool_calls vs DSML seen/parsed vs dispatch vs stop). Tap to copy. No change to tool behavior.<br>2026-09-08 e1 · DeepSeek Flash often writes tool calls as <code>&lt;|DSML|invoke&gt;</code> in content/CoT instead of <code>delta.tool_calls</code>. Host harvests those blocks (fullwidth bars and spaced ASCII pipes), runs <code>view_file</code>/<code>find</code>/<code>edit_file</code>, keeps the markup out of the bubble, and posts a desk note <code>DSML harvested: …</code>. Also in this line: frozen Code system prefix (BUILD/EDIT + reply length are user-message tags); <code>view_file</code> returns the whole desk file when ≤1500 lines and ≤100k chars.<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-g</b><br>2026-09-22 g · RAG ingest progress: the source row now shows \"reading page n/total…\" as each page is read, plus a running \"tokens: N · $x.xxxx\" line. Counters are transient row fields cleared before every save, and cost rides the existing ratesForCall/estimateUsageUsd path via a new <code>onUsage</code> hook on <code>oneShotLLM</code>.<br><i>Patch rule: bump CORE_BUILD and this About paragraph in the same change. Do not ship a silent core edit.</i><br><br><i style=\"color:var(--fg-2)\">P.S. Not a single line of this codebase was typed by the author — Claude wrote it all. I'm just the guy standing next to it, pointing fingers and waving hands. 🫠</i>",
     "modal.cancel":"Cancel",
     "modal.save":"Save",
     "modal.ok":"OK",
@@ -3822,6 +3828,10 @@ const I18N = {
     "rag.status.ingesting":"读取中…",
     "rag.status.ready":"就绪",
     "rag.status.failed":"失败",
+    "rag.progress.page":"正在读取第 {0} 页",
+    "rag.progress.pageOf":"正在读取第 {0}/{1} 页",
+    "rag.progress.ready":"就绪，共 {0} 页",
+    "rag.progress.cost":"Tokens: {0} · ${1}",
     "rag.ask.none":"来源中没有这一条",
     "rag.near.none":"当前来源里没有任何内容与这个问题接近。",
     "rag.vault.pages":"{0} 页",
@@ -4122,7 +4132,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"对压缩出的长期记忆本身设置硬上限——每次压缩后都会强制截断到这个长度，记忆不会无限增长。记忆只存文字，绝不包含附件内容。",
     "general.showThinking.label":"启用并显示模型思考过程",
     "general.showThinking.hint":"关闭后：折叠面板不显示；对 Gemini 2.5 会请求 <code>thinkingBudget:0</code> 节省 token；DeepSeek-R1 的 <code>&lt;think&gt;</code> 段落仍会被剥离不外露。",
-    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>本分叉 · HtmlShell / OmniConduit</b>：Henry（Henry_cattery）— Android WebView 壳、Plan → Code 微应用工坊、宿主文件库（<code>HtmlShell</code> / <code>MicroApp</code>），以及 Code 模式线束（用 <code>run_code</code> 读写 Drafts 真文件）。给自己手机用的手作工坊，不是通用产品。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-f</b><br>2026-09-22 f · 连续性文案：玩法策略与合并/重建提示词契约定稿（领域中立，区分 CURRENT STATE 与 OPEN THREADS，不再有「CANON 始终优先」）。设置页的还原按钮现在也会恢复两个连续性提示词、间隔与字数上限；两个提示词框新增占位提示。加载时依旧绝不会覆盖你已保存的提示词。<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-e</b><br>2026-09-22 e · 连续性 cache B：Canon 不再插入聊天记录（那会让其后每条消息每回合错位，破坏前缀缓存）。玩法策略与 Canon 现在放在系统提示词末尾，在两次合并之间保持字节稳定。合并/重建提示词改写为领域中立，区分 CURRENT STATE 与 OPEN THREADS。新默认值仅对新安装与重置生效；已保存的提示词文本在你粘贴新契约前不会改变。<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-d</b><br>2026-09-22 d · 连续性补丁 2：Canon 现在作为仅发送用的区块，插在最新用户消息之前；系统前缀新增一条静态的「CANON 优先于聊天记录」声明。每到间隔边界就把 Canon 与最近的聊天记录合并；删除或编辑检查点以下的回合会重建 Canon。使用与对话相同的模型，无路由。非连续性对话不受影响。<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-c</b><br>2026-09-22 c · 连续性补丁 1（仅接线，尚未合并调用）：在对话模式长按“新建对话”开启连续性线程（chat.continuityEnabled）。连续性设置位于 设置 → 通用。Canon 尚未注入请求，也还不会发起额外 LLM 调用。<br><b style=\"color:var(--fg)\">Build 1.0.1-histpath</b><br>2026-09-19 · Code 历史：应用文件目录下嵌套 <code>history/&lt;id&gt;.html</code>；旧的扁平 <code>history_*.html</code> 仍可读取。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-b</b><br>2026-09-22 b · Frozen date + Kimi live rider append at the end of system (search rules first, date last). No longer stamped onto the first user line.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-a</b><br>2026-09-22 a · Shorten DeepSeek/Kimi search+fetch tool descriptions and the frozen live-date stamp / Kimi live rider. Function names and host execution unchanged.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.21-a</b><br>2026-09-21 a · 实时日期 rider 写进已存储的最早用户消息，不再只写发送克隆。Kimi rider 接到原 system 开头。聊天/规划剪刀改为删除上一轮且不 bump cacheEpoch。侧栏底与记事本避开系统导航。visualViewport 补偿键盘不顶起的情况。<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.13-r</b><br>2026-09-13 r · 匯出會把 API Key 就地清空（欄位保留、值為空字串），檔案改存到公開「下載」而非 OmniConduit/Drafts，並顯示成功或取消提示。匯出前先確認。匯入提供 取消 / 合併 / 覆蓋；只取對話與記事，不採用檔案中的設定，並把活動對話指向最新的那則。<br>2026-09-13 q · 「数据」标签页的「估算 / 删除」并排显示，样式同「取消 / 保存」。<br>2026-09-13 p · 「数据」标签页可确认从本地状态删除估算出的对话。本步不会删除磁盘文件。<br>2026-09-13 o · 「数据」标签页的估算行已加大间距便于点按；提示文字说明点按即收藏保留。<br>2026-09-13 n · 「数据」标签页：点按估算行即可收藏该对话并保留它。<br>2026-09-13 m · 「数据」标签页的「估算」实时读取阈值，并按来源分组（[chat]/[plan]/[code]）。<br>2026-09-13 l · 「数据」标签页的「估算」会列出早于该阈值的未收藏对话。<br>2026-09-13 k · 「数据」标签页的进度条显示 localStorage 负载量与 5 MB 参考上限的对比。<br>2026-09-13 j · 设置新增「数据」标签页，保存未收藏对话的按天清理阈值（默认 90 天）。本步仅保存，尚未执行清理。<br>2026-09-13 i · 运行栏：第一行保存、下拉、收藏；第二行删除与导出。<br>2026-09-13 h · 对话向右滑改为手动改名。代码模式标题不再追加「 · code」。<br>2026-09-13 g · 对话列表：点模式图标收藏；长按标题 1 秒改名。运行栏下拉框拉长。<br>2026-09-13 f · 收藏：对话列表用星标；已收藏对话不可删除也不可被自动裁剪。侧栏可只看收藏。语言切换移至设置。<br>2026-09-13 e · 点击对话图片即可在应用内查看，点任意处关闭；长按仍为保存。<br>2026-09-13 d · DeepSeek 估算单价已更新为 2026-09-10 官方 Flash 价格（已安装版本自动迁移）。<br>2026-09-13 c · 历史消息保留条数默认改为 100（原 40）。<br>2026-09-13 b · 实时日期/时间 rider 只写在一条已存储的用户消息上并永久保留；后续发送原样复用该消息，最新的用户消息保持干净，rider 不会再漂进可缓存前缀。聊天调试也不再把它标记为「从更早一行剥离」。<br>2026-09-13 a · 实时日期/时间戳改为每个会话只写一次：第一次带搜索包发送时冻结到 <code>chat.liveStamp</code>，之后原样复用，最后一条用户消息不再每轮移动。工具包与系统前缀不变。<br>2026-09-12 a · 设置里「费用 / 说明」被套进「通用」（General 少一个 &lt;/div&gt;）。浮层只按 id 互斥关闭。聊天调试长按会 pointer capture，并忽略 pointerleave。调试打开时不再压在设置/记事本上面。<br>2026-09-08 e5 · 聊天调试模式：「聊天」(general) 模式下长按空发送键 2 秒，查看最近一次实际发出的请求体、可缓存前缀哈希，以及与上一轮的差异。仅展示，不改变发送与序列化。<br>2026-09-08 e4 · Code 线束上限 16→32。触顶收割逻辑不变。<br>2026-09-08 e3 · Code 线束上限 10→16。触顶后的无工具续写会收割 DSML（例如 edit_file）并执行，再带工具收一轮。<br>2026-09-08 e2 · 流式调试浮层在发送结束后保留收据（官方 tool_calls / DSML 是否看见与解析 / 是否 dispatch / 停止原因）。点按复制。不改变工具行为。<br>2026-09-08 e1 · DeepSeek Flash 常把工具调用写成正文/思维里的 <code>&lt;|DSML|invoke&gt;</code>，而不是 <code>delta.tool_calls</code>。宿主会收割这些块（全角竖线与带空格的 ASCII 竖线），执行 <code>view_file</code>/<code>find</code>/<code>edit_file</code>，不把标记画进气泡，并写一条桌面备注 <code>DSML harvested: …</code>。同线还包括：冻结的 Code 系统前缀（BUILD/EDIT 与回复长度改挂在用户消息标签上）；<code>view_file</code> 在 ≤1500 行且 ≤100k 字符时返回整份 desk 文件。<br><i>补丁规则：改核心行为时必须同时改 CORE_BUILD 和本 About 段。禁止无声核心修改。</i><br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
+    "about.body":"<b style=\"color:var(--fg)\">Chatbox Lite</b> — 一个单文件浏览器端多模型聊天页面。<br><br><b>支持</b>：OpenAI 兼容 / Claude / Gemini / Ollama / LM Studio · 流式输出 · Markdown · 代码高亮 · KaTeX 数学 · 图片视觉 · 文件上传（PDF/DOCX/TXT/代码） · 多会话本地持久化 · 浅深色主题 · 导出导入。<br><br><b>使用</b>：直接用浏览器打开 <code>chatbox-lite.html</code>，进入\"设置\"配置 API Key 即可。所有数据保存在 localStorage，不会上传。<br><br><b>CORS 提示</b>：浏览器直接调用 API 受同源策略影响。OpenAI/Claude/Gemini 官方端点支持 CORS；如使用代理服务，请确保已开启 CORS。Ollama 启动前需设置环境变量 <code>OLLAMA_ORIGINS=*</code>。<br><br><b>快捷键</b>：Enter 换行 / Ctrl/⌘+Enter 发送 / Ctrl/⌘+Shift+O 新建对话（Ctrl/⌘+N 作兜底）/ Ctrl/⌘+K 清除上下文。<br><br><b>安装为桌面应用</b>：当本页通过 HTTPS 访问时，在 Chrome/Edge 的 ⋮ 菜单选 \"安装 Chatbox Lite\"；Safari 用分享菜单的 \"添加到程序坞 / 主屏幕\"。安装后想刷新，点侧栏的 ↻ 按钮，或在消息列表顶端下拉。<br><br><b>项目地址</b>：<a href=\"https://github.com/lfbear/chatbox-lite\" target=\"_blank\" rel=\"noopener noreferrer\">github.com/lfbear/chatbox-lite</a><br><b>作者</b>：<a href=\"https://github.com/lfbear\" target=\"_blank\" rel=\"noopener noreferrer\">lfbear (小飞熊)</a><br><br><b>本分叉 · HtmlShell / OmniConduit</b>：Henry（Henry_cattery）— Android WebView 壳、Plan → Code 微应用工坊、宿主文件库（<code>HtmlShell</code> / <code>MicroApp</code>），以及 Code 模式线束（用 <code>run_code</code> 读写 Drafts 真文件）。给自己手机用的手作工坊，不是通用产品。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-f</b><br>2026-09-22 f · 连续性文案：玩法策略与合并/重建提示词契约定稿（领域中立，区分 CURRENT STATE 与 OPEN THREADS，不再有「CANON 始终优先」）。设置页的还原按钮现在也会恢复两个连续性提示词、间隔与字数上限；两个提示词框新增占位提示。加载时依旧绝不会覆盖你已保存的提示词。<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-e</b><br>2026-09-22 e · 连续性 cache B：Canon 不再插入聊天记录（那会让其后每条消息每回合错位，破坏前缀缓存）。玩法策略与 Canon 现在放在系统提示词末尾，在两次合并之间保持字节稳定。合并/重建提示词改写为领域中立，区分 CURRENT STATE 与 OPEN THREADS。新默认值仅对新安装与重置生效；已保存的提示词文本在你粘贴新契约前不会改变。<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-d</b><br>2026-09-22 d · 连续性补丁 2：Canon 现在作为仅发送用的区块，插在最新用户消息之前；系统前缀新增一条静态的「CANON 优先于聊天记录」声明。每到间隔边界就把 Canon 与最近的聊天记录合并；删除或编辑检查点以下的回合会重建 Canon。使用与对话相同的模型，无路由。非连续性对话不受影响。<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-c</b><br>2026-09-22 c · 连续性补丁 1（仅接线，尚未合并调用）：在对话模式长按“新建对话”开启连续性线程（chat.continuityEnabled）。连续性设置位于 设置 → 通用。Canon 尚未注入请求，也还不会发起额外 LLM 调用。<br><b style=\"color:var(--fg)\">Build 1.0.1-histpath</b><br>2026-09-19 · Code 历史：应用文件目录下嵌套 <code>history/&lt;id&gt;.html</code>；旧的扁平 <code>history_*.html</code> 仍可读取。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-b</b><br>2026-09-22 b · Frozen date + Kimi live rider append at the end of system (search rules first, date last). No longer stamped onto the first user line.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-a</b><br>2026-09-22 a · Shorten DeepSeek/Kimi search+fetch tool descriptions and the frozen live-date stamp / Kimi live rider. Function names and host execution unchanged.<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.21-a</b><br>2026-09-21 a · 实时日期 rider 写进已存储的最早用户消息，不再只写发送克隆。Kimi rider 接到原 system 开头。聊天/规划剪刀改为删除上一轮且不 bump cacheEpoch。侧栏底与记事本避开系统导航。visualViewport 补偿键盘不顶起的情况。<br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.13-r</b><br>2026-09-13 r · 匯出會把 API Key 就地清空（欄位保留、值為空字串），檔案改存到公開「下載」而非 OmniConduit/Drafts，並顯示成功或取消提示。匯出前先確認。匯入提供 取消 / 合併 / 覆蓋；只取對話與記事，不採用檔案中的設定，並把活動對話指向最新的那則。<br>2026-09-13 q · 「数据」标签页的「估算 / 删除」并排显示，样式同「取消 / 保存」。<br>2026-09-13 p · 「数据」标签页可确认从本地状态删除估算出的对话。本步不会删除磁盘文件。<br>2026-09-13 o · 「数据」标签页的估算行已加大间距便于点按；提示文字说明点按即收藏保留。<br>2026-09-13 n · 「数据」标签页：点按估算行即可收藏该对话并保留它。<br>2026-09-13 m · 「数据」标签页的「估算」实时读取阈值，并按来源分组（[chat]/[plan]/[code]）。<br>2026-09-13 l · 「数据」标签页的「估算」会列出早于该阈值的未收藏对话。<br>2026-09-13 k · 「数据」标签页的进度条显示 localStorage 负载量与 5 MB 参考上限的对比。<br>2026-09-13 j · 设置新增「数据」标签页，保存未收藏对话的按天清理阈值（默认 90 天）。本步仅保存，尚未执行清理。<br>2026-09-13 i · 运行栏：第一行保存、下拉、收藏；第二行删除与导出。<br>2026-09-13 h · 对话向右滑改为手动改名。代码模式标题不再追加「 · code」。<br>2026-09-13 g · 对话列表：点模式图标收藏；长按标题 1 秒改名。运行栏下拉框拉长。<br>2026-09-13 f · 收藏：对话列表用星标；已收藏对话不可删除也不可被自动裁剪。侧栏可只看收藏。语言切换移至设置。<br>2026-09-13 e · 点击对话图片即可在应用内查看，点任意处关闭；长按仍为保存。<br>2026-09-13 d · DeepSeek 估算单价已更新为 2026-09-10 官方 Flash 价格（已安装版本自动迁移）。<br>2026-09-13 c · 历史消息保留条数默认改为 100（原 40）。<br>2026-09-13 b · 实时日期/时间 rider 只写在一条已存储的用户消息上并永久保留；后续发送原样复用该消息，最新的用户消息保持干净，rider 不会再漂进可缓存前缀。聊天调试也不再把它标记为「从更早一行剥离」。<br>2026-09-13 a · 实时日期/时间戳改为每个会话只写一次：第一次带搜索包发送时冻结到 <code>chat.liveStamp</code>，之后原样复用，最后一条用户消息不再每轮移动。工具包与系统前缀不变。<br>2026-09-12 a · 设置里「费用 / 说明」被套进「通用」（General 少一个 &lt;/div&gt;）。浮层只按 id 互斥关闭。聊天调试长按会 pointer capture，并忽略 pointerleave。调试打开时不再压在设置/记事本上面。<br>2026-09-08 e5 · 聊天调试模式：「聊天」(general) 模式下长按空发送键 2 秒，查看最近一次实际发出的请求体、可缓存前缀哈希，以及与上一轮的差异。仅展示，不改变发送与序列化。<br>2026-09-08 e4 · Code 线束上限 16→32。触顶收割逻辑不变。<br>2026-09-08 e3 · Code 线束上限 10→16。触顶后的无工具续写会收割 DSML（例如 edit_file）并执行，再带工具收一轮。<br>2026-09-08 e2 · 流式调试浮层在发送结束后保留收据（官方 tool_calls / DSML 是否看见与解析 / 是否 dispatch / 停止原因）。点按复制。不改变工具行为。<br>2026-09-08 e1 · DeepSeek Flash 常把工具调用写成正文/思维里的 <code>&lt;|DSML|invoke&gt;</code>，而不是 <code>delta.tool_calls</code>。宿主会收割这些块（全角竖线与带空格的 ASCII 竖线），执行 <code>view_file</code>/<code>find</code>/<code>edit_file</code>，不把标记画进气泡，并写一条桌面备注 <code>DSML harvested: …</code>。同线还包括：冻结的 Code 系统前缀（BUILD/EDIT 与回复长度改挂在用户消息标签上）；<code>view_file</code> 在 ≤1500 行且 ≤100k 字符时返回整份 desk 文件。<br><br><b style=\"color:var(--fg)\">OmniConduit core 2026.09.22-g</b><br>2026-09-22 g · RAG 摄入进度：源行现在会随着逐页读取显示「正在读取第 n/总数 页…」，并附带实时更新的「Tokens: N · $x.xxxx」。计数器是行的临时字段，每次保存前都会清空；费用沿用既有的 ratesForCall/estimateUsageUsd 路径，经由 <code>oneShotLLM</code> 新增的 <code>onUsage</code> 钩子回传。<br><i>补丁规则：改核心行为时必须同时改 CORE_BUILD 和本 About 段。禁止无声核心修改。</i><br><br><i style=\"color:var(--fg-2)\">P.S. 这个项目没有一行代码是作者敲的，全是 Claude 写的——我只是那个在旁边指手画脚的人。🫠</i>",
     "modal.cancel":"取消",
     "modal.save":"保存",
     "modal.ok":"确定",
@@ -7870,16 +7880,37 @@ function ragVaultRender(){
     const kindTxt = (s.kind === "url") ? t("rag.vault.kind.url") : t("rag.vault.kind.file");
     const statusKey = "rag.status." + String(s.status || RAG_STATUS_EMPTY);
     const statusTxt = t(statusKey);
-    kd.textContent = kindTxt + " · " + (statusTxt && statusTxt !== statusKey ? statusTxt : String(s.status || RAG_STATUS_EMPTY));
-    main.appendChild(nm); main.appendChild(kd);
-    // Pages and terms are the visible proof ingest ran; both are read-only here.
-    if(Array.isArray(s.pages) && s.pages.length){
-      const meta = document.createElement("div");
-      meta.className = "rag-src-kind";
-      const figs = s.pages.filter(p => p && p.figure).length;
-      meta.textContent = t("rag.vault.pages", s.pages.length) + (figs ? " · " + t("rag.vault.figs", figs) : "");
-      main.appendChild(meta);
+    /* ONE ROW. The kind, the status, the page counter, and the running cost are all
+       parts of the same line, joined by " · " with empty parts dropped — so a row
+       with no total yet never shows a dangling separator, and a provider with no
+       usage callback simply contributes no $ part. */
+    const parts = [kindTxt];
+    const liveStatus = String(s.status || RAG_STATUS_EMPTY);
+    const st = (statusTxt && statusTxt !== statusKey) ? statusTxt : liveStatus;
+    /* Cost is the same fact in both states: the running total while ingesting, and
+       the finished total on a ready row (copied to ingestTokens/ingestUsd before the
+       transient fields were cleared, so it survives a save and a reload). */
+    const tk = (liveStatus === RAG_STATUS_READY) ? (Number(s.ingestTokens) || 0) : (Number(s.progressTokens) || 0);
+    const usd = (liveStatus === RAG_STATUS_READY) ? (Number(s.ingestUsd) || 0) : (Number(s.progressUsd) || 0);
+    if(liveStatus === RAG_STATUS_INGESTING){
+      const pageN = Number(s.progressPage) || 0;
+      const pageT = Number(s.progressTotal) || 0;
+      /* The status word itself is replaced by the richer page text once there is a
+         page to name: "reading…" then "reading page 3" then "reading page 3/12". */
+      if(pageN > 0) parts.push((pageT > 0) ? t("rag.progress.pageOf", pageN, pageT) : t("rag.progress.page", pageN));
+      else parts.push(st);
+    }else if(liveStatus === RAG_STATUS_READY && Array.isArray(s.pages) && s.pages.length){
+      /* Ready replaces the bare "ready" word and the old separate pages line with one
+         page-count fragment. The fragment must NOT repeat the kind word: the kind is
+         already parts[0], so the string is "ready 12 page(s)", never "file ready …",
+         which would render the row as "file · file ready 12 page(s)". */
+      parts.push(t("rag.progress.ready", s.pages.length));
+    }else{
+      parts.push(st);
     }
+    if(tk > 0) parts.push(t("rag.progress.cost", fmtTokenK(tk), usd.toFixed(3)));
+    kd.textContent = parts.filter(x => x && String(x).length).join(" · ");
+    main.appendChild(nm); main.appendChild(kd);
     /* REREAD FAILED. Shown ONLY for a row that carries pages marked not read — every page
        read means no button at all, so a healthy PDF has no extra affordance. The label
        names the page numbers, and the handler feeds the SAME list to the worker, so the
@@ -9041,6 +9072,78 @@ const RAG_STATUS_INGESTING = "ingesting";
 const RAG_STATUS_READY = "ready";
 const RAG_STATUS_FAILED = "failed";
 
+/* ---------------- Live ingest progress ----------------
+   Transient counters that exist ONLY while status === ingesting. They are plain
+   fields on the source object so the vault row can paint them, and they are
+   deliberately NEVER persisted: the save paths are unchanged, and both terminal
+   states clear them before ragSourcesPersist() runs. A reload mid-ingest drops
+   them, which is correct — the row is metadata and ingest is re-runnable.
+   ragIngestProgress() is the one writer, so the page counter and the cost line
+   can never disagree about what has been read. */
+function ragClearProgress(src){
+  if(!src) return;
+  src.progressPage = 0;
+  src.progressTotal = 0;
+  src.progressTokens = 0;
+  src.progressUsd = 0;
+}
+/* The SUCCESSFUL exit keeps the cost the run actually spent: the two cost numbers
+   are copied onto PERSISTED fields first, so the ready row can still say
+   "tokens: 29003 · $0.040" after a reload. The page counter is deliberately NOT
+   copied — page count already lives on the row as s.pages / s.pdfPages, and
+   progressPage/progressTotal stay transient. A failed run keeps nothing. */
+function ragKeepProgressAsIngestTotals(src){
+  if(!src) return;
+  src.ingestTokens = Math.max(0, Number(src.progressTokens) || 0);
+  src.ingestUsd = Math.max(0, Number(src.progressUsd) || 0);
+}
+/* Called from the read loop (per page) and after each model call. `page`/`total`
+   are optional so a cost-only update leaves the counter standing. The repaint is
+   cheap when the vault is closed: ragVaultRender() returns immediately unless
+   #ragVaultList is in the document, so a background ingest does no DOM work. */
+function ragIngestProgress(src, patch){
+  if(!src) return;
+  const p = patch || {};
+  if(p.page != null) src.progressPage = Math.max(0, Math.floor(Number(p.page) || 0));
+  if(p.total != null) src.progressTotal = Math.max(0, Math.floor(Number(p.total) || 0));
+  if(p.tokens != null) src.progressTokens = Math.max(0, Number(p.tokens) || 0);
+  if(p.usd != null) src.progressUsd = Math.max(0, Number(p.usd) || 0);
+  ragVaultRender();
+}
+/* Add ONE usage object that came back during ingest. Tokens prefer the real
+   prompt+completion the provider reported; a usage object carrying neither
+   falls back to estimateTokens() on the text we sent and got. USD goes through
+   the SAME ratesForCall()/estimateUsageUsd() path chat uses — no second table.
+   Nothing here splits or de-duplicates: the callers pass each call exactly once,
+   and PDF pages are separate calls with no shared prefix, so a plain sum is
+   correct and cannot double-count. */
+function ragAccumulateUsage(src, usage, modelId, fallbackText){
+  if(!src) return;
+  let tokens = Number(src.progressTokens) || 0;
+  let usd = Number(src.progressUsd) || 0;
+  let counted = false;
+  if(usage && typeof usage === "object"){
+    const prompt = Number(usage.prompt);
+    const completion = Number(usage.completion);
+    const hasPrompt = Number.isFinite(prompt);
+    const hasCompletion = Number.isFinite(completion);
+    if(hasPrompt || hasCompletion){
+      tokens += (hasPrompt ? prompt : 0) + (hasCompletion ? completion : 0);
+      counted = true;
+    }
+    try{
+      const priced = (typeof estimateUsageUsd === "function")
+        ? estimateUsageUsd(usage, modelId, Date.now())
+        : null;
+      if(priced != null && Number.isFinite(priced)) usd += priced;
+    }catch(e){ /* no card, no debug table: tokens only, which is the normal mode */ }
+  }
+  if(!counted && fallbackText && typeof estimateTokens === "function"){
+    tokens += estimateTokens(fallbackText);
+  }
+  ragIngestProgress(src, { tokens, usd });
+}
+
 /* Small stop list for the keyword index. Digits and hyphens are KEPT, so a term
    like "2026-09" survives; only these glue words are dropped. */
 const RAG_STOP_WORDS = new Set(("a an and are as at be been but by for from had has have he her his i if in into is it its me my no not of on or our she so that the their them then there these they this to too us was we were what when where which who will with you your").split(" "));
@@ -9412,6 +9515,9 @@ async function ragReadSourceFile(src, modelId, signal){
       const jpegQuality = (typeof imagePreset === "function") ? imagePreset().quality : 0.82;
       const pages = [];
       for(let n = 1; n <= last; n++){
+        /* Live progress: the total is known here, before page 1 is rendered, so the
+           row can say "reading page 1/42…" from the very first page. */
+        ragIngestProgress(src, { page: n, total: total });
         /* PER-PAGE RAIL: a page that will not render, or whose vision call throws, is
            marked not read and the loop CONTINUES. Nothing is invented for it and there
            is no retry in this pass — Reread failed is the retry. Never a text fallback. */
@@ -9435,7 +9541,8 @@ async function ragReadSourceFile(src, modelId, signal){
         let transcript = "";
         try{
           transcript = await oneShotLLM(modelId, RAG_PDF_VISION_SYS, RAG_PDF_VISION_USR, signal, {
-            think:"off", effort:"low", noStream:true, images:[jpeg]
+            think:"off", effort:"low", noStream:true, images:[jpeg],
+            onUsage: (u)=>ragAccumulateUsage(src, u, modelId)
           });
         }catch(e){
           pages.push(ragPdfFailedPage(n, "vision failed", jpeg));
@@ -9630,7 +9737,7 @@ async function ragFetchUrlBody(url){
    a gloss around RAG_GLOSS_WORDS, one situating line per page under
    RAG_SITUATING_WORDS, and terms[] that already occur in that page. A term the
    transcript does not contain is rejected. */
-async function ragGlossPass(src, modelId, signal){
+async function ragGlossPass(src, modelId, signal, opts){
   const pagesForPrompt = (src.pages || []).map(p => ({
     page: p.index,
     figure: !!p.figure,
@@ -9646,7 +9753,10 @@ async function ragGlossPass(src, modelId, signal){
     "A page with figure true has no words: give it an empty terms array."
   ].join("\n");
   const usr = JSON.stringify({ title: src.name, pages: pagesForPrompt });
-  const raw = await oneShotLLM(modelId, sys, usr, signal, { think:"off", effort:"low", noStream:true });
+  const raw = await oneShotLLM(modelId, sys, usr, signal, {
+    think:"off", effort:"low", noStream:true,
+    onUsage: (opts && typeof opts.onUsage === "function") ? opts.onUsage : undefined
+  });
   let obj = null;
   try{
     const m = String(raw || "").match(/\{[\s\S]*\}/);
@@ -9680,6 +9790,8 @@ async function ragIngestSource(chat, src, opts){
     ((typeof lastModelForMode === "function") ? lastModelForMode("rag") : "");
   try{
     src.status = RAG_STATUS_INGESTING;
+    /* Fresh counters for this pass. Never persisted; cleared again on both exits. */
+    ragClearProgress(src);
     if(!opts || opts.render !== false) ragVaultRender();
 
     // --- gather the original ---
@@ -9718,6 +9830,7 @@ async function ragIngestSource(chat, src, opts){
     const hash = await ragHashOf(hashInput);
     if(src.hash === hash && src.statusHashReady === true && Array.isArray(src.pages) && src.pages.length){
       src.status = RAG_STATUS_READY;
+      ragClearProgress(src);
       if(!opts || opts.render !== false) ragVaultRender();
       return true;
     }
@@ -9736,6 +9849,8 @@ async function ragIngestSource(chat, src, opts){
     }else if(imageDataUrl){
       src.pages = [{ index:1, text:"", overlap:"", figure:false, transcript:"", situating:"" }];
       src.image = imageDataUrl;
+      // One image is one page: the counter is 1/1 from the start of the vision pass.
+      ragIngestProgress(src, { page: 1, total: 1 });
       // ONE vision pass writes a verbatim transcript. No summary in that pass.
       let transcript = "";
       try{
@@ -9746,7 +9861,8 @@ async function ragIngestSource(chat, src, opts){
         ].join("\n");
         const vusr = "Transcribe this page verbatim.";
         transcript = await oneShotLLM(modelId, vsys, vusr, signal, {
-          think:"off", effort:"low", noStream:true, images:[imageDataUrl]
+          think:"off", effort:"low", noStream:true, images:[imageDataUrl],
+          onUsage: (u)=>ragAccumulateUsage(src, u, modelId)
         });
       }catch(e){ transcript = ""; }
       transcript = String(transcript || "").trim();
@@ -9759,6 +9875,11 @@ async function ragIngestSource(chat, src, opts){
       original = words ? transcript : "";
     }else{
       src.pages = ragSplitPages(original, { kind: src.kind });
+      /* Plain text / docx / markdown: the splitter runs on the whole text at once and
+         there is no per-page read to hook, so the pages are reported as one finished
+         pass. The counter still replaces "reading…" with a real page count, and the
+         gloss pass below then moves the cost line. */
+      ragIngestProgress(src, { page: src.pages.length, total: src.pages.length });
     }
 
     // --- the document's own title: set ONCE, only when the row has none yet ---
@@ -9772,7 +9893,7 @@ async function ragIngestSource(chat, src, opts){
 
     // --- one gloss pass, then the code-built index ---
     if(modelId && src.pages.length){
-      try{ await ragGlossPass(src, modelId, signal); }
+      try{ await ragGlossPass(src, modelId, signal, { onUsage: (u)=>ragAccumulateUsage(src, u, modelId) }); }
       catch(e){ console.warn("[ragIngestSource] gloss pass", e); }
     }
     /* The situating lines name the MISSING pages, appended AFTER the gloss pass because
@@ -9804,12 +9925,17 @@ async function ragIngestSource(chat, src, opts){
     src.statusHashReady = true;
     src.ingestedAt = Date.now();
     src.error = "";
+    /* Persist the cost of this run, then clear the transient counters — both before
+       the save, so progressPage/progressTotal are never written. */
+    ragKeepProgressAsIngestTotals(src);
+    ragClearProgress(src);
     await ragSourcesPersist(chat);
     if(!opts || opts.render !== false) ragVaultRender();
     return true;
   }catch(e){
     src.status = RAG_STATUS_FAILED;
     src.error = (e && e.message) || String(e);
+    ragClearProgress(src);
     try{ await ragSourcesPersist(chat); }catch(_){}
     if(!opts || opts.render !== false) ragVaultRender();
     return false;
@@ -9841,6 +9967,9 @@ async function ragRereadFailedPages(chat, src, opts){
   }
   try{
     src.status = RAG_STATUS_INGESTING;
+    /* Reread is an ingest pass too: same transient counters, same clear on exit. */
+    ragClearProgress(src);
+    src.progressTotal = want.length;
     if(!opts || opts.render !== false) ragVaultRender();
 
     /* Re-read the ORIGINAL bytes. ragReadSourceFile would render and transcribe the
@@ -9858,6 +9987,9 @@ async function ragRereadFailedPages(chat, src, opts){
       if(n > total) continue;                 // the file shrank: the page is gone
       const slot = (src.pages || []).find(p => p && Number(p.index) === n);
       if(!slot) continue;
+      /* Progress counts the pages being retried, not the file's page numbers. */
+      src.progressPage = (Number(src.progressPage) || 0) + 1;
+      ragIngestProgress(src, {});
       let jpeg = "";
       try{
         const page = await doc.getPage(n);
@@ -9880,7 +10012,8 @@ async function ragRereadFailedPages(chat, src, opts){
       let transcript = "";
       try{
         transcript = await oneShotLLM(modelId, RAG_PDF_VISION_SYS, RAG_PDF_VISION_USR, signal, {
-          think:"off", effort:"low", noStream:true, images:[jpeg]
+          think:"off", effort:"low", noStream:true, images:[jpeg],
+          onUsage: (u)=>ragAccumulateUsage(src, u, modelId)
         });
       }catch(e){
         /* Render worked, vision did not: keep the JPEG, stay not read. */
@@ -9916,13 +10049,22 @@ async function ragRereadFailedPages(chat, src, opts){
       : RAG_STATUS_READY;
     if(src.status === RAG_STATUS_READY) src.error = "";
     /* The one write: the source-page update for this source, through the same save path
-       add and remove use. chat.messages and the canon are never touched. */
+       add and remove use. chat.messages and the canon are never touched. A successful
+       reread ADDS to the stored cost, because this pass spent real money on top of the
+       first one; a pass that still ends failed keeps nothing new. */
+    if(src.status === RAG_STATUS_READY){
+      src.progressTokens = (Number(src.ingestTokens) || 0) + (Number(src.progressTokens) || 0);
+      src.progressUsd = (Number(src.ingestUsd) || 0) + (Number(src.progressUsd) || 0);
+      ragKeepProgressAsIngestTotals(src);
+    }
+    ragClearProgress(src);
     await ragSourcesPersist(chat);
     if(!opts || opts.render !== false) ragVaultRender();
     return true;
   }catch(e){
     src.status = RAG_STATUS_FAILED;
     src.error = (e && e.message) || String(e);
+    ragClearProgress(src);
     try{ await ragSourcesPersist(chat); }catch(_){}
     if(!opts || opts.render !== false) ragVaultRender();
     return false;
@@ -11120,6 +11262,14 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
     });
     if(!r.ok) throw await httpError(r);
     const j = await r.json();
+    /* Report usage to an interested caller (ingest progress). Same extractUsage()
+       shape the chat cost path consumes — never a second parser. */
+    if(typeof opts.onUsage === "function"){
+      try{
+        const u = (typeof extractUsage === "function") ? extractUsage(j) : null;
+        if(u) opts.onUsage(u);
+      }catch(e){}
+    }
     return String(j.choices?.[0]?.message?.content || "").trim();
   }
   /* The tmpChat path carries images as message attachments, which is how every other
@@ -11143,11 +11293,15 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
   let reasoning = "";
   const onContent = (d)=>{ out += d; };
   const onReasoning = (d)=>{ reasoning += d; };
+  /* Forward usage when the caller asked for it. Only callOpenAICompat() exposes an
+     onUsage hook; the other providers have no usage callback, and the ingest cost
+     line simply stays at tokens-only for them. */
+  const onUsage = (typeof opts.onUsage === "function") ? ((u)=>{ try{ opts.onUsage(u); }catch(e){} }) : undefined;
   if(provider==="ollama"){
     const useNative = await pickLocalProtocol(cfg);
     if(useNative) await callOllamaNative({cfg, model, chat:tmpChat, signal, onContent, onReasoning});
-    else await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider:"ollama"});
-  }else if(isOpenAICompatProvider(provider)){ await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, provider}); }
+    else await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, onUsage, provider:"ollama"});
+  }else if(isOpenAICompatProvider(provider)){ await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, onUsage, provider}); }
   else if(provider==="claude"){ await callClaude({cfg, model, chat:tmpChat, signal, onContent, onReasoning}); }
   else if(provider==="gemini"){ await callGemini({cfg, model, chat:tmpChat, signal, onContent, onReasoning}); }
   else throw new Error("Unknown provider: " + provider);
