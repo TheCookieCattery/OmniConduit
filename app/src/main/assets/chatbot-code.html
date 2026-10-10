@@ -5624,6 +5624,33 @@ function chatReadIndexBytes(){
   return out;
 }
 
+/* Same index.json, keeping the fields the sweep needs to decide whether a body is
+   worth loading: id -> {msgCount, bytes}. chatReadIndexRows above trims to
+   {id,title,chatFile} and drops both, so it cannot answer that question.
+   Returns an empty Map for a missing/corrupt index — callers must read that as "no
+   information", never as "no bodies on disk". */
+function chatReadIndexBodyFacts(){
+  const out = new Map();
+  try{
+    const b = (typeof deskBridgeRead === "function") ? deskBridgeRead() : null;
+    if(!b || typeof deskReadB64Sync !== "function") return out;
+    const b64 = deskReadB64Sync(CHAT_INDEX_NAME, CHAT_DISK_FOLDER);
+    if(!b64) return out;
+    const txt = (typeof decodeB64Text === "function") ? decodeB64Text(b64) : "";
+    if(!txt) return out;
+    const idx = JSON.parse(txt);
+    if(!idx || !Array.isArray(idx.chats)) return out;
+    for(const row of idx.chats){
+      if(!row || !row.id) continue;
+      out.set(String(row.id), {
+        msgCount: Number(row.msgCount) || 0,
+        bytes: Number(row.bytes) || 0
+      });
+    }
+  }catch(e){ console.warn("[chatReadIndexBodyFacts] index read failed (no-op)", e); }
+  return out;
+}
+
 /* Same index.json, but keeping every row (id + title + chatFile) instead of only
    positive sizes. Used by the C5c merge to learn which chats the disk knows about.
    Returns [] when the index is missing, unreadable or corrupt — callers must treat an
@@ -5803,6 +5830,9 @@ async function chatHydrateEmptyFromDiskOnce(){
   const chats = (state && Array.isArray(state.chats)) ? state.chats : null;
   if(!chats || !chats.length) return 0;
   let changed = 0;
+  // Body facts from the index, read ONCE per sweep. A row with msgCount 0 is proof the
+  // file holds no transcript, so the read+parse below would return null anyway.
+  const bodyFacts = (typeof chatReadIndexBodyFacts === "function") ? chatReadIndexBodyFacts() : new Map();
   try{
     for(let i = 0; i < chats.length; i++){
       const live = chats[i];
@@ -5810,6 +5840,12 @@ async function chatHydrateEmptyFromDiskOnce(){
       // Only empty slots are candidates. Anything with text is left exactly as LS gave
       // it, so this sweep cannot overwrite a good in-memory transcript.
       if(chatHasWritableContent(live)) continue;
+      // perf: index row sufficient, skip body read
+      // The index already recorded this chat's message count. Zero means the file is a
+      // shell or has no transcript, so loading and parsing it cannot yield content.
+      // A missing row, or msgCount unknown/absent, falls through to the real read.
+      const facts = bodyFacts.get(String(live.id));
+      if(facts && facts.msgCount === 0 && facts.bytes > 0) continue;
       const disk = chatReadFile(live);
       if(!disk || !chatHasWritableContent(disk)) continue;   // no file, or a shell: skip
       state.chats[i] = disk;
@@ -5877,16 +5913,11 @@ function maybeHydrateChatFromDisk(id){
     if(idx < 0) return false;
     const live = state.chats[idx];
     const liveOk = chatHasWritableContent(live);
-    if(liveOk){
-      // Not a boot read, not a hydration: just report how disk compares, then stop.
-      try{
-        const disk = chatReadFile(live);
-        if(disk) console.info("[chatDisk] open " + cid + " live msgs=" + live.messages.length +
-          " (" + chatContentLength(live) + " chars) vs disk msgs=" + disk.messages.length +
-          " (" + chatContentLength(disk) + " chars) — live wins, state untouched");
-      }catch(e){}
-      return false;
-    }
+    // perf: skip diagnostic read when live chat has content
+    // The live-vs-disk comparison that used to run here was a diagnostic only: it never
+    // changed state and always returned false. Reading the disk file to log it cost a
+    // synchronous read (deskReadB64Sync + decode + chatFromJson) on every select.
+    if(liveOk) return false;
     // Live is empty/blank: this is the one case worth reading the body for.
     const disk = chatReadFile(live);
     if(!disk) return false;
@@ -6178,10 +6209,26 @@ marked.setOptions({
   }
 });
 
+/* Rendered-markdown cache. renderMarkdown is a PURE function of its text argument, so
+   the content string itself is the key: two identical bodies always produce identical
+   HTML, and an edited body has a different string and therefore always misses. Chat
+   messages carry no stable id (the stored shape is {role,content,reasoning,time}, and
+   time is not unique), so a content key is also the only one available without
+   threading a new parameter through every caller.
+   Bounded by a clear-all cap: streaming re-renders a growing token prefix on every
+   frame, so the map would otherwise grow without limit. Clearing loses only work we
+   can redo; it never serves a wrong value. */
+const _mdCache = new Map();
+const MD_CACHE_MAX = 300;
 function renderMarkdown(text){
+  const key = String(text == null ? "" : text);
+  // perf: cached markdown
+  const hit = _mdCache.get(key);
+  // perf: cached markdown
+  if(hit !== undefined) return hit;
   // Protect math before markdown
   const placeholders = [];
-  let safe = text
+  let safe = key
     .replace(/\\\[([\s\S]+?)\\\]/g,(_,m)=>{placeholders.push(`$$${m}$$`);return `@@MATH${placeholders.length-1}@@`;})
     .replace(/\\\(([\s\S]+?)\\\)/g,(_,m)=>{placeholders.push(`$${m}$`);return `@@MATH${placeholders.length-1}@@`;});
   let html = marked.parse(safe);
@@ -6191,6 +6238,8 @@ function renderMarkdown(text){
   html = html.replace(/<table(\s|>)/g, '<div class="md-table-wrap"><table$1')
              .replace(/<\/table>/g, '</table></div>');
   html = DOMPurify.sanitize(html,{ADD_ATTR:["target"],ADD_TAGS:["div"]});
+  if(_mdCache.size >= MD_CACHE_MAX) _mdCache.clear();
+  _mdCache.set(key, html);
   return html;
 }
 /* ------------------------- Mermaid (lazy-loaded) ------------------------- */
@@ -7457,10 +7506,23 @@ function toggleChatFav(id){
   queueDiagnosticSave("toggleChatFav");
 }
 function switchChat(id){
+  const _prevActiveId = state.activeChatId;
   state.activeChatId = id;
   const c = state.chats.find(x=>x.id===id);
   if(c) setActiveIdForMode(normalizeChatMode(c.mode), id);
-  saveState(); renderChatList(); renderMessages(); updateTopBar();
+  // perf: skip unchanged — signatures taken AFTER the id mutations above, so they
+  // describe the state we are about to paint.
+  const _sigList = chatListSignature();
+  const _sigMsg = messagesSignature();
+  // The active id and the per-mode active id are persisted fields, so a real select
+  // still saves. Only a re-select of the same chat with nothing else moved skips it.
+  // perf: skip unchanged
+  if(_prevActiveId !== state.activeChatId || _sigList !== _chatListSig) saveState();
+  // perf: skip unchanged
+  if(_sigList !== _chatListSig) renderChatList();
+  // perf: skip unchanged
+  if(_sigMsg !== _msgSig) renderMessages();
+  updateTopBar();
   document.getElementById("modelSelect").value = currentChat()?.model || "";
   syncComposerUI(); // 切换会话后，按目标会话是否在流式中刷新发送/停止按钮
   // The Chat placeholder depends on the TARGET chat's fresh/used state, so switching
@@ -7478,7 +7540,14 @@ function switchChat(id){
   // above. Never awaited, never touches LS beyond the caller's saveState.
   try{
     if(typeof maybeHydrateChatFromDisk === "function" && maybeHydrateChatFromDisk(id)){
-      saveState(); renderChatList(); renderMessages(); updateTopBar();
+      // The state slot was replaced, so this must persist. The repaints are still
+      // guarded: a hydrated body changes the transcript signature, never the sidebar.
+      saveState();
+      // perf: skip unchanged
+      if(chatListSignature() !== _chatListSig) renderChatList();
+      // perf: skip unchanged
+      if(messagesSignature() !== _msgSig) renderMessages();
+      updateTopBar();
     }
   }catch(e){ console.warn("[switchChat] disk hydrate", e); }
 }
@@ -9696,6 +9765,25 @@ function ragPageBody(p){
   if(!p) return "";
   return p.overlap ? String(p.text || "").slice(String(p.overlap).length) : String(p.text || "");
 }
+/* Unit count for a page body, memoized. ragCountUnits is a per-character loop with two
+   regex tests, and the packer asks for every page on every ask, so the same page text
+   was re-walked each time. The cache is keyed by the page OBJECT but remembers the exact
+   body string it counted: page.text is rewritten IN PLACE during PDF re-read and image
+   ingest (slot.text = ..., src.pages[0].text = ...), so a length check alone is not
+   enough and the string identity must be compared. WeakMap so a dropped chat's pages
+   are collectable; nothing here is serialized. */
+const _ragUnitCounts = new WeakMap();
+function ragPageUnits(p){
+  const body = ragPageBody(p);
+  if(!p || typeof p !== "object") return ragCountUnits(body);   // WeakMap needs an object key
+  const hit = _ragUnitCounts.get(p);
+  // perf: cached unit count
+  if(hit && hit.body === body) return hit.units;
+  const units = ragCountUnits(body);
+  // perf: cached unit count
+  _ragUnitCounts.set(p, { body: body, units: units });
+  return units;
+}
 /* Query terms, built with the SAME tokenizer the index uses, minus stop words. */
 function ragQueryTerms(q){
   const out = [];
@@ -9765,7 +9853,8 @@ function ragPackPages(chat, scored, skipKeys){
       if(!p) continue;
       /* Chrome the ask already dropped stays dropped: a neighbour must not re-add it. */
       if(skipKeys && skipKeys.has(String(src.id) + "|" + String(Number(p.index)))) continue;
-      flat.push({ sourceId: src.id, sourceName: src.name || src.src || "", page: p, units: ragCountUnits(ragPageBody(p)) });
+      // perf: cached unit count
+      flat.push({ sourceId: src.id, sourceName: src.name || src.src || "", page: p, units: ragPageUnits(p) });
     }
   }
   const total = flat.reduce((n, r) => n + r.units, 0);
@@ -12515,22 +12604,35 @@ function setReasoningEffortForMode(v, mode){
 
 function populateModelSelect(){
   const sel = document.getElementById("modelSelect");
+  if(!sel) return;
   const models = getAllModels();
-  sel.innerHTML = "";
-  if(!models.length){
-    const o = document.createElement("option"); o.textContent=t("model.select.empty"); o.value=""; sel.appendChild(o); return;
-  }
-  for(const m of models){
-    const o = document.createElement("option"); o.value=m.id; o.textContent=m.label; sel.appendChild(o);
-  }
   const chat = currentChat();
   const mode = chat ? normalizeChatMode(chat.mode) : currentModeKey();
-  const want = chat?.model || lastModelForMode(mode) || models[0].id;
-  if(models.find(m=>m.id===want)) sel.value = want;
-  else sel.value = models[0].id;
-  if(chat){ chat.model = sel.value; }
-  setLastModelForMode(sel.value, mode);
-  saveState();
+  const want = chat?.model || lastModelForMode(mode) || models[0]?.id || "";
+  // What the dropdown would actually render: the empty-state row, or the full option
+  // list plus the value that would end up selected. Computed before any DOM work so
+  // the skip check and the stamp below use ONE expression and cannot drift apart.
+  const resolved = models.length
+    ? (models.find(m=>m.id===want) ? want : models[0].id)
+    : "";
+  const sig = mode + "\u0001" + resolved + "\u0001" +
+    (models.length ? models.map(m => m.id + "\u0002" + m.label).join("\u0003") : "empty");
+  // perf: skip unchanged
+  if(sel.dataset.modelSig === sig) return;
+  sel.innerHTML = "";
+  if(!models.length){
+    const o = document.createElement("option"); o.textContent=t("model.select.empty"); o.value=""; sel.appendChild(o);
+  }else{
+    for(const m of models){
+      const o = document.createElement("option"); o.value=m.id; o.textContent=m.label; sel.appendChild(o);
+    }
+    sel.value = resolved;
+    if(chat){ chat.model = sel.value; }
+    setLastModelForMode(sel.value, mode);
+  }
+  // Selection is stamped on the element, not persisted here: the model-change handler
+  // owns that write, so rebuilding an unchanged list no longer forces a state save.
+  sel.dataset.modelSig = sig;
 }
 
 /* ------------------------- Rendering ------------------------- */
@@ -12552,7 +12654,27 @@ function moveChat(srcId, targetId, before){
   saveState(); renderChatList();
 }
 
+/* perf: skip unchanged — the sidebar signature.
+   renderChatList() depends on exactly these inputs: the mode filter, favsOnly, the
+   chat membership, the active id, the streaming set, and each row's fav/title/kind.
+   Fold them into one cheap string; when it matches the last paint, the rebuild is a
+   no-op and is skipped. Folded per chat, so a fav/rename/stream change still paints. */
+let _chatListSig = null;
+function chatListSignature(){
+  const wantMode = currentModeKey();
+  const favsOnly = !!state.general.favsOnly;
+  let sig = wantMode + "|" + (favsOnly ? "1" : "0") + "|" + String(state.activeChatId) + "|" + activeStreams.size;
+  for(const c of state.chats){
+    if(!c) continue;
+    if(normalizeChatMode(c.mode) !== wantMode) continue;
+    if(favsOnly && !c.fav) continue;
+    sig += "|" + c.id + ":" + (c.fav ? "1" : "0") + ":" + (c.kind || "") + ":" + (c.title || "") + ":" + (isStreaming(c.id) ? "1" : "0");
+  }
+  return sig;
+}
+
 function renderChatList(){
+  _chatListSig = chatListSignature();
   const list = document.getElementById("chatList");
   list.innerHTML = "";
   const wantMode = currentModeKey();
@@ -12730,7 +12852,23 @@ function updateTopBar(){
   updateScenarioUI();
 }
 
+/* perf: skip unchanged — the transcript signature.
+   renderMessages() reads only the active chat. Reference identity of the messages
+   array catches every push/splice the app performs; length + last-message identity
+   catches a swapped-in array with the same content shape. Cheap, no deep compare. */
+let _msgSig = null;
+function messagesSignature(){
+  const chat = currentChat();
+  if(!chat) return "none";
+  const msgs = Array.isArray(chat.messages) ? chat.messages : [];
+  const last = msgs.length ? msgs[msgs.length - 1] : null;
+  return String(chat.id) + "|" + String(msgs.length) + "|" +
+    String(last && last.role) + "|" + String(last && (last.content ? last.content.length : 0)) + "|" +
+    String(last && last.truncated ? 1 : 0);
+}
+
 function renderMessages(){
+  _msgSig = messagesSignature();
   const box = document.getElementById("messages");
   const chat = currentChat();
   box.innerHTML = "";
@@ -14315,6 +14453,7 @@ function extractLatestHtml(chat){
 }
 
 function setAppMode(mode){
+  const _prevAppMode = appMode;
   const next = (mode === "code" || mode === "general" || mode === "rag" || mode === "plan") ? mode
     : (mode === "chat" ? "plan" : "plan");
   // Which chat was on screen before the switch — the debug overlay is kept open when the
@@ -14365,8 +14504,18 @@ function setAppMode(mode){
 
   closeMobileSidebar();
   applyModeUI();
-  renderChatList();
-  renderMessages();
+  // perf: skip unchanged — a repeat switch to the mode already painted (and a switch
+  // that lands on the same chat) changes none of these inputs, so the triple rebuild
+  // below is skipped. Signatures are taken after the mode/id mutations above.
+  const _sigList = chatListSignature();
+  const _sigMsg = messagesSignature();
+  // perf: skip unchanged
+  if(_sigList !== _chatListSig) renderChatList();
+  // perf: skip unchanged
+  if(_sigMsg !== _msgSig) renderMessages();
+  // appMode and the per-mode active id are persisted, so a real mode change saves.
+  // perf: skip unchanged
+  if(_prevAppMode !== next || _sigList !== _chatListSig) saveState();
   updateTopBar();
   updateNewChatBtnLabel();
   populateModelSelect();
@@ -14375,7 +14524,7 @@ function setAppMode(mode){
   const sel = document.getElementById("modelSelect");
   if(sel) sel.value = currentChat()?.model || lastModelForMode(currentModeKey()) || "";
   syncComposerUI();
-  saveState();
+  // (saveState moved above, behind the unchanged-guard — no second unconditional write.)
   // Slice 6: the debug overlay SURVIVES a mode tab switch when the same chat is still
   // active, so a peek at Plan/Code does not discard the panel. It is still closed when
   // the tab switch actually lands on a different chat (per-chat pickers would be stale),
