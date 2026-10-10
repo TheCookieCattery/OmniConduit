@@ -409,6 +409,19 @@
      same numbers the master is defined with, used for the drawing band. */
   var BODY_BAND_Y = 1.5;
 
+  /* A slide that carries an image hard-limits its text to the left half. Every
+     text box on that slide (title, body, bullets) uses this same x/w, so the box
+     ends at 5.0 and the right half stays clear for the image. The image column
+     starts at 5.6, so this leaves a 0.6in gutter. A slide with no images keeps the
+     master's full 9in boxes.
+     The heights below repeat the two compose masters: a title band of 1.0 and a
+     body band from BODY_BAND_Y down to BAND_BOTTOM. They are passed explicitly
+     because the image path cannot use a placeholder (see the text-slide branch in
+     renderPptx for why). */
+  var IMG_TEXT_X = 0.5;
+  var IMG_TEXT_W = 4.5;
+  var IMG_TEXT_TITLE_H = 1.0;
+
   /* The drawing master is title-only, so its claim line gets its own short band
      under a shorter title. The drawing band starts below both, never intersecting. */
   var DRAW_TITLE_H = 0.8;
@@ -1311,20 +1324,47 @@
       }
       /* Text slide: the layout owns the title and body boxes, so neither is placed
          with a fixed y. A wrapped title or bullet grows inside its placeholder. */
+      /* A slide that carries an image hard-limits ALL of its text to the left half:
+         the title, the body, and the bullets all get the same explicit box, so the
+         text ends at x=5.0 no matter how short it is.
+         The box must NOT ride the placeholder on these slides. PptxGenJS resolves a
+         placeholder call by copying x/y/w/h OFF THE MASTER OBJECT whenever the master
+         defines them (both compose masters define x:0.5 w:9), so a call that carries
+         placeholder + its own w would have that w overwritten and the text would run
+         the full 9in. So the image path drops "placeholder" and passes x/y/w/h
+         itself, with the master's own font size, so only the box changes and the
+         type stays 20pt/14pt. A slide with no images keeps the placeholder path and
+         its full-width box exactly as before. */
+      var hasImg = !!(s.slideImages && s.slideImages.length);
       if (s.title) {
-        slide.addText(s.title, { placeholder: "title" });
+        if (hasImg) {
+          slide.addText(s.title, { x: IMG_TEXT_X, y: BAND_TOP, w: IMG_TEXT_W,
+            h: IMG_TEXT_TITLE_H, fontSize: TITLE_SIZE });
+        } else {
+          slide.addText(s.title, { placeholder: "title" });
+        }
       }
       if (s.body) {
-        slide.addText(s.body, { placeholder: "body" });
+        if (hasImg) {
+          slide.addText(s.body, { x: IMG_TEXT_X, y: BODY_BAND_Y, w: IMG_TEXT_W,
+            h: BAND_BOTTOM - BODY_BAND_Y, fontSize: BODY_SIZE, valign: "top" });
+        } else {
+          slide.addText(s.body, { placeholder: "body" });
+        }
       }
       if (s.bullets && s.bullets.length) {
         /* One addText array for the whole body, not one box a bullet. A bullet that
-           wraps stays inside the body placeholder. */
+           wraps stays inside the box. */
         var runs = s.bullets.map(function(b, bi){
           var opt = runOpts(b, { bullet: true, breakLine: (bi < s.bullets.length - 1) });
           return { text: b.text, options: opt };
         });
-        slide.addText(runs, { placeholder: "body" });
+        if (hasImg) {
+          slide.addText(runs, { x: IMG_TEXT_X, y: BODY_BAND_Y, w: IMG_TEXT_W,
+            h: BAND_BOTTOM - BODY_BAND_Y, fontSize: BODY_SIZE, valign: "top" });
+        } else {
+          slide.addText(runs, { placeholder: "body" });
+        }
         s.bullets.forEach(tally);
       }
       /* Compose images are matched to this slide by slot; the page owns the box. */
