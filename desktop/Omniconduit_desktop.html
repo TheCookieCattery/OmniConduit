@@ -5644,7 +5644,13 @@ async function chatPersistNow(chat){
   // Refuse to write a shell. Checked BEFORE chatToJson so nothing is stringified and
   // nothing is saved; returning 0 makes callers skip _chatDiskSizes and the index, so
   // a skipped persist never stamps bytes:0 over a good size from earlier this session.
-  if(!chatHasWritableContent(chat)){ chatDiskWarn("empty chat " + name, null); return 0; }
+  // An emptied chat must also drop any body file it already had, or the stale body is
+  // re-hydrated and the deleted messages come back.
+  if(!chatHasWritableContent(chat)){
+    chatDiskWarn("empty chat " + name, null);
+    try{ if(typeof chatBodyRemove === "function") chatBodyRemove(chat); }catch(e){}
+    return 0;
+  }
   let json = "";
   try{ json = chatToJson(chat); }
   catch(e){ chatDiskWarn("serialize", e); return 0; }
@@ -6124,6 +6130,21 @@ async function flushAllChatsToDisk(){
 async function chatsIndexAfterRemoval(removedIds){
   for(const id of (removedIds || [])) _chatDiskSizes.delete(String(id));
   await chatIndexPersist();
+}
+/* Remove ONE chat's body file from chats/. Counterpart of chatPersistNow(): the writer
+   creates the file, so the deleter must be able to remove it, or a deleted chat is
+   rediscovered by the C5c directory sweep and re-merged on the next launch.
+   Host split is one function, exactly like the readers: desktop removes through OPFS. */
+async function chatBodyRemove(idOrChat){
+  const id = String((idOrChat && typeof idOrChat === "object") ? (idOrChat.id || "") : (idOrChat || ""));
+  if(!id) return false;
+  const name = chatFileName((idOrChat && typeof idOrChat === "object") ? idOrChat : { id: id });
+  if(!name) return false;
+  if(typeof opfsSupported !== "function" || !opfsSupported()) return false;
+  try{
+    await opfsRemove(CHAT_DISK_FOLDER + "/" + name);
+    return true;
+  }catch(e){ return false; }
 }
 /* ---- Nuke A: age estimate (DISPLAY ONLY — nothing is deleted here) ----
    Favorites are immortal and welcome chats are never candidates, matching the
@@ -7515,9 +7536,14 @@ function deleteChat(id){
   // Drop the disk index row too, or the next launch resurrects this chat: the C5c
   // merge in chatHydrateEmptyFromDiskOnce() re-pushes any index id missing from
   // state.chats. Same helper runNukeADelete() uses — no second index writer. The
-  // per-chat .json body is deliberately left on disk (that is Nuke B).
+  // per-chat .json body is removed as well (Nuke B for one chat): an index row is
+  // not the only way back, the merge also rebuilds rows from every chats/*.json it
+  // finds, so a surviving body file resurrects the chat on its own. */
   try{
     if(typeof chatsIndexAfterRemoval === "function") chatsIndexAfterRemoval([id]);
+  }catch(e){ console.warn(e); }
+  try{
+    if(typeof chatBodyRemove === "function") chatBodyRemove(dying || { id: id });
   }catch(e){ console.warn(e); }
   queueDiagnosticSave("deleteChat");
 }
@@ -7567,10 +7593,18 @@ function renameChat(id){
   const c = state.chats.find(x=>x.id===id); if(!c) return;
   const nv = prompt(t("prompt.renameChat"), c.title);
   if(nv!=null){
+    // chatFileName() embeds the title, so a rename changes the file's name: remove the
+    // old-title body BEFORE the title is reassigned, or it is orphaned on disk and the
+    // merge re-adds the old title on the next launch.
+    const oldRef = { id: c.id, title: c.title };
     c.title = nv.trim()||c.title;
     c.titleLocked = true;
     c.autoTitleDone = true;
     saveState(); renderChatList(); updateTopBar();
+    try{
+      if(typeof chatBodyRemove === "function" && oldRef.title !== c.title) chatBodyRemove(oldRef);
+    }catch(e){ console.warn(e); }
+    try{ if(typeof flushChatToDisk === "function") flushChatToDisk(c.id); }catch(e){ console.warn(e); }
     queueDiagnosticSave("renameChat");
   }
 }
@@ -7692,6 +7726,7 @@ function deleteLastTurn(){
     continuityMaybeRebuild(chat).catch(e => console.warn("[continuity] rebuild", e));
   }
   saveState();
+  try{ if(typeof chatPersistDebounced === "function") chatPersistDebounced(chat.id); }catch(e){ console.warn(e); }
   if(typeof renderMessages === "function") renderMessages();
   if(typeof renderChatList === "function") renderChatList();
   flashStatus(t("context.delete.done"));
@@ -7704,6 +7739,7 @@ function removeDivider(idx){
   if(chat.messages[idx]?.role !== "divider") return;
   chat.messages.splice(idx, 1);
   saveState(); renderMessages();
+  try{ if(typeof chatPersistDebounced === "function") chatPersistDebounced(chat.id); }catch(e){ console.warn(e); }
 }
 
 /* Briefly flash a hint in the composer status area */
@@ -13224,6 +13260,7 @@ async function editUserMessage(idx){
     continuityMaybeRebuild(chat).catch(e => console.warn("[continuity] rebuild", e));
   }
   saveState(); renderMessages();
+  try{ if(typeof chatPersistDebounced === "function") chatPersistDebounced(chat.id); }catch(e){ console.warn(e); }
   autoresize(ta); ta.focus();
 }
 
