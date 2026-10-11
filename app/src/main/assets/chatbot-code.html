@@ -1259,6 +1259,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <div class="top-bar-row">
         <button class="icon-btn menu-btn" id="menuBtn">☰</button>
         <span class="title" id="chatTitle">New chat</span>
+        <button class="icon-btn" id="privateBtn" data-i18n-title="private.toggle.title" title="Toggle private (delete on next launch)">🕶️</button>
         <button class="icon-btn" id="scenarioBtn" data-i18n-title="scenario.edit.title" title="Edit scenario" style="display:none">🎬</button>
       </div>
       <div class="top-bar-row model-length-row">
@@ -3549,6 +3550,9 @@ const I18N = {
     "waiting.aria":"Waiting for response",
     "confirm.deleteChat":"Delete this chat?",
     "confirm.nukeA":"Delete {0} chat(s) from local state? About {1} of stored dialogue. Disk files are NOT removed.",
+    "private.on":"🕶️ Private — this chat is deleted on the next launch.",
+    "private.off":"🕶️ Private mode off — this chat will be kept.",
+    "private.toggle.title":"Toggle private (delete on next launch)",
     "prompt.renameChat":"New name:",
     "alert.modelRequired":"Please select a model first.",
     "alert.modelRequiredSend":"Please configure at least one model in Settings.",
@@ -4254,6 +4258,9 @@ const I18N = {
     "waiting.aria":"等待响应",
     "confirm.deleteChat":"删除此对话？",
     "confirm.nukeA":"从本地状态中删除 {0} 个对话？约 {1} 的对话内容。磁盘文件不会被删除。",
+    "private.on":"🕶️ 私密 — 此对话将在下次启动时被删除。",
+    "private.off":"🕶️ 已退出私密模式 — 此对话会被保留。",
+    "private.toggle.title":"切换私密（下次启动时删除）",
     "prompt.renameChat":"新名称：",
     "alert.modelRequired":"请先选择模型",
     "alert.modelRequiredSend":"请先在设置中配置至少一个模型。",
@@ -5338,6 +5345,10 @@ function chatIndexEntry(chat, bytes){
     createdAt: Number(c.createdAt) || 0,
     updatedAt: Number(c.updatedAt) || 0,
     fav: !!c.fav,
+    // Durable private flag. Recorded here (and in the body file via chatToJson) so the
+    // boot pass can find a flagged chat from the index alone, even when its body file
+    // is missing. Persisting it is the point: the wipe needs something to find.
+    private: c.private === true,
     msgCount: Array.isArray(c.messages) ? c.messages.length : 0,
     bytes: Math.max(0, Number(bytes) || 0),
     chatFile: chatFileName(c)
@@ -5506,6 +5517,22 @@ function chatDiskWarn(what, err){
   if(_chatDiskWarned) return;
   _chatDiskWarned = true;
   console.warn("[chatDisk] " + what + " unavailable; localStorage remains the source of truth.", err || "");
+}
+
+/* ------------------- Private chats: a durable flag + a boot-time wipe -------------------
+   `chat.private === true` is an ordinary field on the chat object, so it rides the
+   NORMAL persistence paths like any other field: it lands in the chats/<file>.json
+   body (chatToJson keeps it) and in the chats/index.json row (chatIndexEntry records
+   it). Marking a chat private therefore does NOT hide it — it flags it for deletion.
+
+   The flag is consumed at boot, BEFORE any recovery can re-add chats: a scan drops
+   every flagged chat from the index rows, deletes its body file, and filters it out of
+   the in-memory list. See wipePrivateChatsAtBoot().
+
+   That is the whole mechanism, and it is why there is no gate in the save/disk/index
+   writers: a private chat must be persisted in order for boot to find it again. */
+function isPrivateChat(chat){
+  return !!(chat && typeof chat === "object" && chat.private === true);
 }
 
 /* True when a chat carries at least one message with real text. ONE such message is
@@ -5678,6 +5705,98 @@ function chatReadIndexRows(){
     return idx.chats.filter(r => r && r.id)
       .map(r => ({ id: String(r.id), title: String(r.title || ""), chatFile: String(r.chatFile || "") }));
   }catch(e){ console.warn("[chatReadIndexRows] index read failed (no-op)", e); return []; }
+}
+
+/* ------------------- Boot-time private wipe (pure shrink) -------------------
+   Runs after loadState() and BEFORE any recovery that can re-add chats (the backfill
+   write pass, chatHydrateEmptyFromDiskOnce / the C5c index merge). Its whole job is to
+   make a chat flagged `private: true` disappear for good.
+
+   Three effects, and deliberately nothing else:
+     1) prune every private row out of the index structure and write index.json;
+     2) delete each private body file through the existing chatBodyRemove bridge;
+     3) drop the flagged chats from the already-loaded state.chats array.
+
+   HARD RULE: this function never calls saveState() or cloneStateForStorage(). It
+   rewrites the index FILE directly (read -> filter -> write) instead of going through
+   chatIndexPersist(), which would rebuild the rows from state.chats and is the LS-adjacent
+   path we must stay off. The in-memory array is filtered, not persisted here: the next
+   ordinary save (or the boot recovery's own saveState) writes the pruned list later.
+
+   Must run before the C5c merge, or the merge would see a surviving index row and
+   re-push the very chat being deleted. */
+async function wipePrivateChatsAtBoot(){
+  let removed = 0;
+  try{
+    if(!chatDiskBridge()) return 0;                    // no disk: nothing durable to prune
+    // --- 1) index rows: direct read -> filter -> direct write ---
+    let filteredRows = null;
+    let idxDoc = null;
+    try{
+      const b64 = (typeof deskReadB64Sync === "function") ? deskReadB64Sync(CHAT_INDEX_NAME, CHAT_DISK_FOLDER) : "";
+      const txt = b64 ? ((typeof decodeB64Text === "function") ? decodeB64Text(b64) : "") : "";
+      if(txt){
+        const parsed = JSON.parse(txt);
+        if(parsed && Array.isArray(parsed.chats)){
+          idxDoc = parsed;
+          filteredRows = parsed.chats.filter(r => !(r && r.private === true));
+        }
+      }
+    }catch(e){ console.warn("[privateWipe] index read skipped", e); }
+    // The ids to kill come from BOTH sources: index rows and the live array. A chat
+    // marked private but never saved has no row and no body — it is simply absent
+    // after reload, which is acceptable and needs no special case.
+    const doomed = new Set();
+    if(filteredRows && idxDoc && filteredRows.length !== idxDoc.chats.length){
+      for(const r of idxDoc.chats){
+        if(r && r.private === true && r.id) doomed.add(String(r.id));
+      }
+    }
+    const live = Array.isArray(state && state.chats) ? state.chats : [];
+    for(const c of live){ if(isPrivateChat(c) && c.id) doomed.add(String(c.id)); }
+    if(!doomed.size) return 0;
+    // --- 2) body files: existing bridge deleter, never a new one ---
+    for(const c of live){
+      if(c && c.id && doomed.has(String(c.id))){
+        try{ if(typeof chatBodyRemove === "function") await chatBodyRemove(c); }catch(e){}
+      }
+    }
+    // Write the pruned index file only when a row actually left it. Reuses the same
+    // encode + save primitives chatIndexPersist uses, but with our own filtered rows.
+    if(filteredRows && idxDoc && filteredRows.length !== idxDoc.chats.length){
+      try{
+        const nextDoc = Object.assign({}, idxDoc, { chats: filteredRows });
+        const json = JSON.stringify(nextDoc, null, 2);
+        const b64 = await blobToBase64(new Blob([json], {type:"application/json;charset=utf-8"}));
+        const r = htmlShellCallSave(CHAT_INDEX_NAME, b64, "application/json", CHAT_DISK_FOLDER);
+        if(!(r && r.ok)) chatDiskWarn("private wipe index", r && r.error);
+      }catch(e){ console.warn("[privateWipe] index write skipped", e); }
+      for(const id of doomed) _chatDiskSizes.delete(String(id));
+      _chatIndexBytesCache = null;   // row set changed; do not carry a stale size forward
+    }
+    // --- 3) in-memory shrink (no persistence call) ---
+    const before = live.length;
+    state.chats = live.filter(c => !(c && c.id && doomed.has(String(c.id))));
+    removed = before - state.chats.length;
+    // Retarget any active pointer that named a deleted chat, so the first paint after
+    // boot does not resolve to a chat that is gone.
+    for(const k of ["activeChatId","activeGeneralChatId","activeRagChatId","activePlanChatId","activeCodeChatId"]){
+      const v = state[k];
+      if(v != null && doomed.has(String(v))) state[k] = null;
+    }
+    if(!state.activeChatId && state.chats.length) state.activeChatId = state.chats[0].id;
+    if(removed) console.info("[privateWipe] removed " + removed + " private chat(s) at boot");
+    // Repaint ONLY when something was actually removed. init() painted before the wipe
+    // could run, so on the normal (fire-and-forget) path the flagged chats would
+    // otherwise stay on screen until the next unrelated render. This touches the DOM
+    // only — no saveState, no cloneStateForStorage.
+    if(removed){
+      try{ renderChatList(); renderMessages(); updateTopBar(); }catch(e){ console.warn("[privateWipe] repaint", e); }
+    }
+  }catch(e){
+    console.warn("[privateWipe] aborted", e);
+  }
+  return removed;
 }
 
 /* Yield to the event loop so a large history cannot stall the UI. */
@@ -13004,6 +13123,39 @@ function updateTopBar(){
   const c = currentChat();
   document.getElementById("chatTitle").textContent = c?.title || t("chat.new.default");
   updateScenarioUI();
+  updatePrivateBtn();
+}
+
+/* Private toggle in the header. The button is ALWAYS visible whenever a chat is
+   open, so a plain tap can turn the flag both on and off; only the visual state
+   follows the flag (the existing .icon-btn.on accent style). Visibility never depends
+   on isPrivateChat.
+   Toggling SETS or CLEARS chat.private and then saves, because the flag has to reach
+   disk to be durable: the next boot's wipePrivateChatsAtBoot() finds it there. That
+   is why this handler (and only this handler) calls saveState + flushChatToDisk. */
+function updatePrivateBtn(){
+  const btn = document.getElementById("privateBtn");
+  if(!btn) return;
+  // Always shown for an open chat; hidden only when there is no chat at all.
+  const c = currentChat();
+  btn.style.display = c ? "" : "none";
+  const on = isPrivateChat(c);
+  btn.classList.toggle("on", on);
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+  btn.title = on ? t("private.on") : t("private.toggle.title");
+}
+function togglePrivateCurrent(){
+  const c = currentChat();
+  if(!c || !c.id) return;
+  const nowPrivate = !isPrivateChat(c);
+  if(nowPrivate) c.private = true;
+  else delete c.private;
+  updateTopBar();
+  try{ renderChatList(); }catch(e){}
+  if(typeof flashStatus === "function") flashStatus(t(nowPrivate ? "private.on" : "private.off"), 2600);
+  // Durable flag: the wipe reads it from LS / index / body after a relaunch.
+  try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn("[private] toggle save", e); }
+  try{ if(typeof flushChatToDisk === "function") flushChatToDisk(c.id); }catch(e){ console.warn("[private] toggle flush", e); }
 }
 
 /* perf: skip unchanged — the transcript signature.
@@ -22952,6 +23104,9 @@ function init(){
   setupNewChatLongPress();
   document.getElementById("newScenarioBtn").onclick = newScenarioChat;
   document.getElementById("scenarioBtn").onclick = ()=>{ const c = currentChat(); if(c && c.kind==="scenario") openScenarioModal(c.id); };
+  /* Private toggle: one tap flips the flag on or off. The title keeps NO private
+     gesture — tapping it does nothing related to private mode. */
+  document.getElementById("privateBtn").onclick = togglePrivateCurrent;
   document.getElementById("closeScenario").onclick = closeScenarioModal;
   document.getElementById("cancelScenario").onclick = closeScenarioModal;
   document.getElementById("saveScenario").onclick = saveScenario;
@@ -24052,7 +24207,13 @@ async function handoffPlanToCode(){
   let _bootDiskSettle = null;
   try{
     if(typeof chatMigrateToDiskIfNeeded === "function"){
-      const chain = chatMigrateToDiskIfNeeded()
+      // Private wipe goes FIRST, ahead of the backfill write pass and ahead of
+      // chatHydrateEmptyFromDiskOnce (whose C5c merge re-adds chats from index rows).
+      // Running it later would let the backfill write a body for a chat we are about
+      // to delete, and would let the merge re-push a row we just pruned.
+      const chain = wipePrivateChatsAtBoot()
+        .catch(e => console.warn("[privateWipe]", e))
+        .then(() => chatMigrateToDiskIfNeeded())
         .catch(e => console.warn("[chatBackfill]", e))
         .then(() => {
           try{
@@ -24062,6 +24223,11 @@ async function handoffPlanToCode(){
           }catch(e){ console.warn("[chatHydrate]", e); }
         });
       if(_lsHadWritableChats === false) _bootDiskSettle = chain;
+    }else{
+      // Defensive: the wipe must not depend on the backfill existing. Run it alone so
+      // a pruned flag can never be skipped just because migrate is unavailable.
+      const solo = wipePrivateChatsAtBoot().catch(e => console.warn("[privateWipe]", e));
+      if(_lsHadWritableChats === false) _bootDiskSettle = solo;
     }
   }catch(e){ console.warn(e); }
 
