@@ -893,6 +893,10 @@ html.verify-on .chat-view #messages.hide{display:none !important}
 .np-tab{padding:6px 16px;font-size:13px;color:var(--fg-2);border-radius:8px;cursor:pointer}
 .np-tab:hover{background:var(--bg-3);color:var(--fg)}
 .np-tab.active{background:var(--accent);color:#fff}
+/* Phase 1 Examples: the To-do tab is HIDDEN, not removed. Every element, function,
+   i18n key and the state.notepad.todos array stay intact so the tab can be restored
+   later by deleting this one rule and the two data-np-hide attributes below. */
+.np-tab[data-np-hide],.np-panel[data-np-hide]{display:none}
 .notepad-body{flex:1;overflow-y:auto;display:flex;justify-content:center}
 .np-panel{width:100%;max-width:720px;padding:18px 20px max(24px, calc(var(--bottom-inset) + 24px))}
 .np-panel.hide{display:none}
@@ -905,6 +909,11 @@ html.verify-on .chat-view #messages.hide{display:none !important}
 .np-todo-composer{flex-direction:row;align-items:center}
 .np-todo-composer .btn{padding:9px 16px;border-radius:8px;font-size:13px;white-space:nowrap}
 .np-list{display:flex;flex-direction:column;gap:8px;padding-bottom:calc(var(--bottom-inset) + 24px)}
+/* Examples row: a full-width button holding a label and a one-line description. */
+.np-example{display:flex;flex-direction:column;gap:3px;align-items:flex-start;width:100%;text-align:left;background:var(--bg-2);border:1px solid var(--border);border-radius:10px;padding:11px 13px;cursor:pointer;font-family:inherit}
+.np-example:hover{border-color:var(--accent)}
+.np-example-label{font-size:14px;font-weight:600;color:var(--fg)}
+.np-example-desc{font-size:12px;line-height:1.45;color:var(--fg-2)}
 .np-empty{text-align:center;color:var(--fg-2);font-size:13px;padding:40px 0}
 /* knowledge card */
 .np-note{background:var(--bg-2);border:1px solid var(--border);border-radius:12px;padding:12px 14px}
@@ -2046,7 +2055,9 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
     <span class="notepad-title" data-i18n="notepad.title">📝 Notepad</span>
     <div class="notepad-tabs" role="tablist">
       <button type="button" class="np-tab active" data-nptab="notes" data-i18n="notepad.tab.notes">Knowledge</button>
-      <button type="button" class="np-tab" data-nptab="todos" data-i18n="notepad.tab.todos">To-do</button>
+      <!-- Phase 1: To-do hidden (data-np-hide), not deleted. See .np-tab[data-np-hide]. -->
+      <button type="button" class="np-tab" data-nptab="todos" data-np-hide data-i18n="notepad.tab.todos">To-do</button>
+      <button type="button" class="np-tab" data-nptab="examples" data-i18n="notepad.tab.examples">Examples</button>
     </div>
     <span class="spacer"></span>
   </div>
@@ -2062,14 +2073,18 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       </div>
       <div class="np-list" id="npNoteList"></div>
     </div>
-    <!-- To-do panel -->
-    <div class="np-panel hide" data-nppanel="todos">
+    <!-- To-do panel — Phase 1: HIDDEN (data-np-hide), markup and renderTodos() intact. -->
+    <div class="np-panel hide" data-nppanel="todos" data-np-hide>
       <div class="np-composer np-todo-composer">
         <input type="text" id="npTodoInput" style="flex:1;min-width:160px" data-i18n-placeholder="notepad.todo.placeholder" placeholder="Add a to-do and press Enter…" />
         <input type="datetime-local" id="npTodoDue" class="np-todo-due-input" data-i18n-title="notepad.todo.due.title" title="Due time (optional)" />
         <button type="button" class="btn primary" id="npTodoAdd" data-i18n="notepad.todo.add">Add</button>
       </div>
       <div class="np-list" id="npTodoList"></div>
+    </div>
+    <!-- Examples panel — Phase 1: static list, runs setup then pre-fills the composer. -->
+    <div class="np-panel hide" data-nppanel="examples">
+      <div class="np-list" id="npExamplesList"></div>
     </div>
   </div>
 </div>
@@ -2980,6 +2995,9 @@ const I18N = {
     "notepad.title":"📝 Notepad",
     "notepad.tab.notes":"Knowledge",
     "notepad.tab.todos":"To-do",
+    "notepad.tab.examples":"Examples",
+    "notepad.examples.empty":"No examples.",
+    "notepad.examples.ready":"Example ready — press Send",
     "notepad.back":"Back",
     "notepad.back.title":"Back to chat (Esc)",
     "notepad.note.title.placeholder":"Title (optional)",
@@ -3036,7 +3054,7 @@ const I18N = {
     "help.chat.tips":"Tap a chat image to view it full-screen; long-press to save it.\nOn a new chat with no messages and an empty composer, long-press Send to turn Continuity on or off.\nContinuity keeps a running canon for long, structured work (thesis, lab notes, event plans, stories, and the like) so later turns stay consistent. It is not roleplay-only.\nDo not use Continuity on chats with no stable structure. Merges cost extra tokens.",
 
     "help.sidebar.lead":"Each mode has its own sidebar contents — its own chat list, its own sessions. The buttons around that list are shared by every mode.",
-    "help.sidebar.body":"☰ — opens the sidebar on a phone.\n🔍 — search chats in the current mode.\n☆ — show starred chats only.\n? — this Help page.\n＋ New chat — start a fresh conversation in the current mode.\nChat list — the sessions for the mode you are in.\nSwipe a chat right — rename it.\nSwipe a chat left — delete it.\nStar a chat — tap the star to the left of the title. Starred chats stay safe from cleanup.\nLong-press New chat — open Chat Debug for the current chat.\n📝 Notepad — notes and to-dos.\n⚙ Settings — all configuration.\n⬇ Export — save a backup of your chats.\n⬆ Import — restore a backup.",
+    "help.sidebar.body":"☰ — opens the sidebar on a phone.\n🔍 — search chats in the current mode.\n☆ — show starred chats only.\n? — this Help page.\n＋ New chat — start a fresh conversation in the current mode.\nChat list — the sessions for the mode you are in.\nSwipe a chat right — rename it.\nSwipe a chat left — delete it.\nStar a chat — tap the star to the left of the title. Starred chats stay safe from cleanup.\nLong-press New chat — open Chat Debug for the current chat.\n📝 Notepad — notes and examples.\n⚙ Settings — all configuration.\n⬇ Export — save a backup of your chats.\n⬆ Import — restore a backup.",
 
     "help.plan.lead":"Plan settles what to build. It asks questions and writes the spec — it does not write app source.",
     "help.plan.composer":"Chat / Plan / Code — switch mode; Plan is highlighted here.\nModel dropdown — the model that plans.\nShort / Normal / Detailed — how long replies should be.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n🔍 web search — turn web search on or off.\n🗑 trash — delete the last turn.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
@@ -3689,6 +3707,9 @@ const I18N = {
     "notepad.title":"📝 记事本",
     "notepad.tab.notes":"知识",
     "notepad.tab.todos":"待办",
+    "notepad.tab.examples":"示例",
+    "notepad.examples.empty":"暂无示例。",
+    "notepad.examples.ready":"示例已就绪 —— 请按发送",
     "notepad.back":"返回",
     "notepad.back.title":"返回对话（Esc）",
     "notepad.note.title.placeholder":"标题（可选）",
@@ -3744,7 +3765,7 @@ const I18N = {
     "help.chat.tips":"点聊天里的图片可以全屏查看；长按则是保存。\n在没有任何消息、输入框也为空的新对话里，长按发送键可以开启或关闭连续性。\n连续性为长期、结构化的写作（论文、实验记录、活动方案、故事等）保留一份持续更新的正典，让后面的轮次保持一致。它不是只能用来角色扮演。\n没有稳定结构的对话不要开启连续性。合并会额外消耗 token。",
 
     "help.sidebar.lead":"每个模式有各自的侧栏内容 —— 各自的对话列表、各自的会话。列表周围的按钮是所有模式共用的。",
-    "help.sidebar.body":"☰ —— 手机上打开侧栏。\n🔍 —— 在当前模式里搜索对话。\n☆ —— 只看已加星的对话。\n? —— 本帮助页。\n＋ 新建对话 —— 在当前模式里开始一段新对话。\n对话列表 —— 当前模式下的所有会话。\n对话向右滑 —— 重命名。\n对话向左滑 —— 删除。\n给对话加星 —— 点标题左边的星标。已加星的对话不会被清理掉。\n长按「新建对话」—— 为当前对话打开对话调试。\n📝 记事本 —— 笔记和待办。\n⚙ 设置 —— 所有配置。\n⬇ 导出 —— 备份你的对话。\n⬆ 导入 —— 恢复备份。",
+    "help.sidebar.body":"☰ —— 手机上打开侧栏。\n🔍 —— 在当前模式里搜索对话。\n☆ —— 只看已加星的对话。\n? —— 本帮助页。\n＋ 新建对话 —— 在当前模式里开始一段新对话。\n对话列表 —— 当前模式下的所有会话。\n对话向右滑 —— 重命名。\n对话向左滑 —— 删除。\n给对话加星 —— 点标题左边的星标。已加星的对话不会被清理掉。\n长按「新建对话」—— 为当前对话打开对话调试。\n📝 记事本 —— 笔记和示例。\n⚙ 设置 —— 所有配置。\n⬇ 导出 —— 备份你的对话。\n⬆ 导入 —— 恢复备份。",
 
     "help.plan.lead":"规划模式负责定清楚要做什么。它提问并写出规格 —— 不写应用源码。",
     "help.plan.composer":"对话 / 规划 / 代码 —— 切换模式；这里高亮的是规划。\n模型下拉 —— 负责规划的模型。\n短 / 普通 / 详细 —— 回复要多长。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n🔍 联网搜索 —— 打开或关闭联网搜索。\n🗑 垃圾桶 —— 删除最后一轮。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
@@ -4367,6 +4388,7 @@ function setLang(lang){
      on the mode, so applyI18n()'s generic walk must not be the last word here:
      re-resolve the key so a language switch cannot leave a stale fresh/used line. */
   if(typeof updateComposerPlaceholder === "function") updateComposerPlaceholder();
+  if(typeof renderExamples === "function" && typeof isNotepadOpen === "function" && isNotepadOpen()) renderExamples();
   if(typeof setupPWA === "function") setupPWA();
 }
 
@@ -21750,6 +21772,7 @@ function openNotepad(tab){
   document.getElementById("notepadOverlay").classList.remove("hide");
   setNotepadTab(tab || "notes");
   renderNotes(); renderTodos();
+  if(typeof renderExamples === "function") renderExamples();
 }
 function closeNotepad(){
   document.getElementById("notepadOverlay").classList.add("hide");
@@ -21761,6 +21784,182 @@ function isNotepadOpen(){
 function setNotepadTab(tab){
   document.querySelectorAll(".np-tab").forEach(b=>b.classList.toggle("active", b.dataset.nptab===tab));
   document.querySelectorAll(".np-panel").forEach(p=>p.classList.toggle("hide", p.dataset.nppanel!==tab));
+}
+
+/* ------------------------- Examples (Phase 1) -------------------------
+   A hard-coded list. Selecting one runs its setup array, then DROPS THE PROMPT
+   INTO THE COMPOSER and focuses it. It never calls sendMessage(): the user
+   still presses Send, exactly like the Plan -> Code handoff.
+
+   Phase 1 implements ONE action type, "mode". The other branches are deliberate
+   no-op stubs so the runner is already a switch on action.type and later phases
+   only fill them in. Nothing here touches RAG ingest, image persistence,
+   continuity canon, or verify. */
+const EXAMPLES = [
+  {
+    id: "basic-chat",
+    label: "Basic chat",
+    description: "Tests plain turn-taking in general mode.",
+    prompt: "Tell me something about domestic cats.",
+    setup: [
+      { type: "mode", value: "general" }
+    ]
+  },
+  {
+    id: "websearch",
+    label: "Web search",
+    description: "Tests native web search.",
+    prompt: "Tell me about the development in AI this week.",
+    setup: [
+      { type: "mode", value: "general" }
+    ]
+  },
+  {
+    id: "image-cookie",
+    label: "Image (cookie)",
+    description: "Tests vision + built-in image attach.",
+    prompt: "Describe this photo in one or two sentences. Then name the main object.",
+    setup: [
+      { type: "mode", value: "general" },
+      { type: "attachImage", value: "cookie.jpg" }
+    ]
+  },
+  {
+    id: "rag-cinderella",
+    label: "RAG (Cinderella)",
+    description: "Tests RAG bag with a built-in source. Asks about the shoes.",
+    prompt: "According to the source, what material are Cinderella’s shoes made of? Quote the exact phrase.",
+    setup: [
+      { type: "mode", value: "rag" },
+      { type: "loadRag", value: "cinderella.md" }
+    ]
+  }
+];
+
+/* Built-in example assets live beside each host's own asset root: the Android
+   WebView serves the APK asset dir at /assets/, the desktop server serves the
+   desktop/ folder at /, so only the prefix differs. ONE line differs per file. */
+function exampleAssetUrl(name){
+  return "https://appassets.androidplatform.net/assets/examples/" + encodeURIComponent(name);
+}
+/* Fetch a built-in example asset. Throws on a non-OK response so the action
+   runner's own try/catch logs it and the sequence continues to the next step. */
+async function fetchExampleAsset(name){
+  const res = await fetch(exampleAssetUrl(name), { cache: "no-store" });
+  if(!res.ok) throw new Error("example asset " + name + " -> HTTP " + res.status);
+  return res;
+}
+/* Blob -> dataUrl, for the composer attachment shape. */
+function blobToDataUrlLocal(blob){
+  return new Promise((res, rej)=>{
+    const r = new FileReader();
+    r.onload = ()=>res(r.result);
+    r.onerror = rej;
+    r.readAsDataURL(blob);
+  });
+}
+/* One action. "mode", "attachImage" and "loadRag" are implemented; the rest
+   still fall through the switch and do nothing, so an unknown type can never
+   throw mid-sequence and abort the steps after it. */
+async function runExampleAction(action){
+  if(!action || typeof action !== "object") return;
+  switch(action.type){
+    case "mode":
+      /* setAppMode may CREATE and activate a fresh chat for that mode, so the
+         caller must re-read currentChat() afterwards — never cache it across
+         this call. It also force-clears verify and closes the office stage. */
+      if(typeof setAppMode === "function") setAppMode(action.value);
+      break;
+    case "attachImage": {
+      /* A built-in demo image, NOT the camera. Same pendingAttachments shape the
+         picker produces, so the composer strip and the wire builder see nothing
+         unusual. detail:"auto" is the same default the wire builder assumes. */
+      const res = await fetchExampleAsset(action.value);
+      const blob = await res.blob();
+      const dataUrl = await blobToDataUrlLocal(blob);
+      pendingAttachments.push({
+        kind: "image",
+        name: action.value,
+        mime: blob.type || "image/jpeg",
+        dataUrl,
+        detail: "auto"
+      });
+      if(typeof renderAttachStrip === "function") renderAttachStrip();
+      break;
+    }
+    case "loadRag": {
+      /* A built-in RAG source. Fetched once, then handed to the EXISTING
+         ragSourceAddFile() — the same door the picker uses — so persistence,
+         the vault row and ingest all follow the normal path. No new ingest,
+         no canon write, no host bridge.
+         currentChat() is re-read HERE rather than trusting a value captured
+         before the "mode" step, because setAppMode may have just created the
+         RAG chat. Ingest is fire-and-forget inside ragSourceAddFile, so the
+         row may still be ingesting when the composer is pre-filled; the user's
+         first Send then lands on the vault gate until it turns ready, which is
+         the documented gate behaviour, not a new failure mode. */
+      const res = await fetchExampleAsset(action.value);
+      const text = await res.text();
+      const file = new File([text], action.value, { type: "text/markdown" });
+      if(typeof ragSourceAddFile === "function") await ragSourceAddFile(file);
+      break;
+    }
+    /* ---- Still stubs: intentionally empty. Do not implement here. ---- */
+    case "camera":        /* TODO: summon the camera input */          break;
+    case "continuity":    /* TODO: activate continuity + excerpt */    break;
+    case "verify":        /* TODO: rag verify entry */                 break;
+    default: break;
+  }
+}
+/* Run the whole sequence in order, then pre-fill. Awaited so a later phase can
+   slot async actions (ingest, fetch) into the same loop without a rewrite. */
+async function runExampleSetup(example){
+  const list = (example && Array.isArray(example.setup)) ? example.setup : [];
+  for(const action of list){
+    try{ await runExampleAction(action); }
+    catch(e){ console.warn("[example setup]", example && example.id, action, e); }
+  }
+  // Re-read AFTER setup: setAppMode may have swapped in a different chat.
+  const ta = document.getElementById("input");
+  if(!ta) return;
+  ta.value = String(example && example.prompt || "");
+  if(typeof autoresize === "function") autoresize(ta);
+  setTimeout(()=>ta.focus(), 50);
+  if(typeof flashStatus === "function"){
+    flashStatus(t("notepad.examples.ready"), 2400);
+  }
+}
+function selectExample(id){
+  const ex = EXAMPLES.find(e=>e.id===id);
+  if(!ex) return;
+  closeNotepad();
+  /* Deliberately not awaited: the overlay must close on the same tap. The
+     sequence itself is ordered internally, and the pre-fill happens last. */
+  Promise.resolve(runExampleSetup(ex)).catch(e=>console.warn("[example]", id, e));
+}
+function renderExamples(){
+  const list = document.getElementById("npExamplesList");
+  if(!list) return;
+  list.innerHTML = "";
+  if(!EXAMPLES.length){
+    const e = document.createElement("div"); e.className="np-empty";
+    e.textContent = t("notepad.examples.empty");
+    list.appendChild(e);
+    return;
+  }
+  for(const ex of EXAMPLES){
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "np-example";
+    row.dataset.exampleId = ex.id;
+    const lb = document.createElement("div"); lb.className = "np-example-label";
+    lb.textContent = ex.label;
+    const ds = document.createElement("div"); ds.className = "np-example-desc";
+    ds.textContent = ex.description;
+    row.appendChild(lb); row.appendChild(ds);
+    row.addEventListener("click", ()=>selectExample(ex.id));
+    list.appendChild(row);
+  }
 }
 
 /* ------------------------- First launch ------------------------- */
