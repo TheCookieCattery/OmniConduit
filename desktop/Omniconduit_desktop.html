@@ -2992,6 +2992,7 @@ const I18N = {
     "notepad.tab.examples":"Examples",
     "notepad.examples.empty":"No examples.",
     "notepad.examples.ready":"Example ready — press Send",
+    "notepad.examples.code.busy":"Code desk already has content — not overwritten",
     "notepad.back":"Back",
     "notepad.back.title":"Back to chat (Esc)",
     "notepad.note.title.placeholder":"Title (optional)",
@@ -3701,6 +3702,7 @@ const I18N = {
     "notepad.tab.examples":"示例",
     "notepad.examples.empty":"暂无示例。",
     "notepad.examples.ready":"示例已就绪 —— 请按发送",
+    "notepad.examples.code.busy":"代码桌面已有内容 —— 未覆盖",
     "notepad.back":"返回",
     "notepad.back.title":"返回对话（Esc）",
     "notepad.note.title.placeholder":"标题（可选）",
@@ -8820,7 +8822,7 @@ function verifyPostMortemPrompt(question, chunk, page){
     "SPAN: <an exact substring copied from the page, character for character, in the page's language>",
     "WHY: <one bracket of at most 20 words, written in the SAME LANGUAGE AS THE CHUNK, saying why this span bears on the chunk>",
     "Repeat the SPAN:/WHY: pair for every bearing span. Copy each span from the page.",
-    "LANGUAGE OF THE ANNOTATION: write every WHY in the language of the chunk above. The chunk is the answer the reader is already looking at, so its language is the one to match. Do not switch to the page's language, and do not fall back to English when the chunk is in another language. The SPAN stays in the page's language because it is copied text; only the WHY follows the chunk.",
+    "LANGUAGE OF THE ANNOTATION: Match the language of the chunk above for every WHY. Use the language the chunk is actually written in. The SPAN stays an exact substring of the page.",
     "If nothing on this page bears on the chunk, output exactly:",
     "NOTHING",
     "Do not cite another page. Do not rewrite the chunk. Do not put the chunk's own wording in a SPAN line unless that exact text is on the page."
@@ -21898,8 +21900,141 @@ const EXAMPLES = [
       { type: "mode", value: "rag" },
       { type: "loadRag", value: "cinderella.md" }
     ]
+  },
+  {
+    id: "plan-toggle",
+    label: "Plan: 0/1 toggle",
+    description: "Tests the plan → code pipeline.",
+    prompt: `I want you to make a very simple html that fills the screen with "0" and yellow background. Upon pressing, the "0" turns to "1" and background turns red. The pattern cycles at each tap. Please take the wheel and decide on all conditions. Do not ask user for further input.`,
+    setup: [
+      { type: "mode", value: "plan" }
+    ]
+  },
+  {
+    id: "code-toggle-exact",
+    label: "Code: 0/1 toggle (exact)",
+    description: "Loads known-good HTML into a fresh code chat. Does not rely on the model.",
+    prompt: "The toggle HTML is already loaded in the code desktop. Press Run when ready.",
+    setup: [
+      { type: "mode", value: "code" },
+      { type: "loadCode", value: "toggle01" }
+    ]
   }
 ];
+
+/* Known-good page for the "code-toggle-exact" example. It is written straight to
+   the Code desk, so this example never depends on the model emitting correct HTML.
+   Plain string, no interpolation: nothing here is escaped or templated. */
+const EXACT_CODE = {
+  toggle01: `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>0 / 1</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: #FFFF00;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    touch-action: manipulation;
+  }
+  #surface {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #FFFF00;
+    color: #000000;
+    font-family: -apple-system, "Roboto", "Helvetica Neue", Arial, sans-serif;
+    font-weight: 700;
+    font-size: 70vmin;
+    line-height: 1;
+    letter-spacing: 0;
+    overflow: hidden;
+    cursor: pointer;
+    transition: none;
+    will-change: background-color;
+  }
+  #digit {
+    display: block;
+    transition: none;
+    transform: translateZ(0);
+  }
+</style>
+</head>
+<body>
+  <div id="surface" role="button" aria-label="toggle">
+    <span id="digit">0</span>
+  </div>
+<script>
+(function () {
+  "use strict";
+  var YELLOW = "#FFFF00";
+  var RED = "#FF0000";
+  var surface = document.getElementById("surface");
+  var digit = document.getElementById("digit");
+  var state = false;
+  function render() {
+    if (state) {
+      surface.style.backgroundColor = RED;
+      digit.textContent = "1";
+    } else {
+      surface.style.backgroundColor = YELLOW;
+      digit.textContent = "0";
+    }
+  }
+  function toggle() {
+    state = !state;
+    render();
+  }
+  var lastHandled = 0;
+  var SUPPRESS_MS = 350;
+  function handleGesture(e) {
+    if (e) {
+      if (e.cancelable) e.preventDefault();
+      if (typeof e.stopPropagation === "function") e.stopPropagation();
+    }
+    var now = Date.now();
+    if (now - lastHandled < SUPPRESS_MS) return;
+    lastHandled = now;
+    toggle();
+  }
+  if (window.PointerEvent) {
+    surface.addEventListener("pointerup", handleGesture, { passive: false });
+  } else {
+    surface.addEventListener("touchend", handleGesture, { passive: false });
+  }
+  surface.addEventListener("click", handleGesture, false);
+  surface.addEventListener("dblclick", function (e) {
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+  surface.addEventListener("contextmenu", function (e) {
+    e.preventDefault();
+  }, false);
+  surface.addEventListener("gesturestart", function (e) {
+    e.preventDefault();
+  }, false);
+  document.addEventListener("touchmove", function (e) {
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+  render();
+})();
+<\/script>
+</body>
+</html>`
+};
 
 /* Built-in example assets live beside each host's own asset root: the Android
    WebView serves the APK asset dir at /assets/, the desktop server serves the
@@ -21969,6 +22104,11 @@ async function runExampleAction(action){
       if(typeof ragSourceAddFile === "function") await ragSourceAddFile(file);
       break;
     }
+    case "loadCode":
+      /* Known-good HTML straight onto the Code desk. Deliberately does NOT ask
+         the model for anything. */
+      await loadExactCode(action.value);
+      break;
     /* ---- Still stubs: intentionally empty. Do not implement here. ---- */
     case "camera":        /* TODO: summon the camera input */          break;
     case "continuity":    /* TODO: activate continuity + excerpt */    break;
@@ -21976,15 +22116,72 @@ async function runExampleAction(action){
     default: break;
   }
 }
+/* Put known-good HTML on the Code desk. This is the SAME store the Code editor
+   and the Run button read (chat.project.files["index.html"].content), so no new
+   content path and no host bridge is introduced.
+   currentChat() is re-read HERE, not captured before the "mode" step, because
+   setAppMode may have just created the Code chat. ensureProject() creates the
+   desk on demand, so this works on a session that has never held code.
+   deskFullWriteBlocked() only refuses a NON-EMPTY file being replaced wholesale,
+   so a fresh desk accepts this write. If the desk already holds user code the
+   gate would refuse — we then leave it alone rather than clobber it, and the
+   prompt's "already loaded" line is only accurate for the fresh case. */
+async function loadExactCode(key){
+  const html = EXACT_CODE && EXACT_CODE[key];
+  if(typeof html !== "string" || !html){ console.warn("[loadCode] unknown key", key); return false; }
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat || (typeof normalizeChatMode === "function" ? normalizeChatMode(chat.mode) : chat.mode) !== "code") return false;
+  const pr = (typeof ensureProject === "function") ? ensureProject(chat) : null;
+  if(!pr || !pr.files || !pr.files["index.html"]) return false;
+  const file = pr.files["index.html"];
+  const blocked = (typeof deskFullWriteBlocked === "function") ? deskFullWriteBlocked(chat, file, html) : null;
+  if(blocked && blocked.blocked){
+    if(typeof flashStatus === "function") flashStatus(t("notepad.examples.code.busy"), 2600);
+    return false;
+  }
+  if(typeof editorSnapshot === "function"){
+    try{ editorSnapshot(pr, "index.html", file.content, html, { tool:"example_load_code", prompt:"", userAt:null }, chat); }catch(e){ console.warn(e); }
+  }
+  file.content = html;
+  file.version = (Number(file.version) || 0) + 1;
+  pr.currentFile = "index.html";
+  /* Persist through the SAME desk write path the editor uses, then make sure the
+     session view (not Run) is showing so the user sees the desktop, not a
+     blank iframe. Run itself stays a user action. */
+  try{ if(typeof deskPersistTurn === "function") await deskPersistTurn(chat, "index.html"); }catch(e){ console.warn("[loadCode desk]", e); }
+  try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn(e); }
+  if(typeof codeSubMode !== "undefined") codeSubMode = "session";
+  if(typeof appMode !== "undefined") appMode = "code";
+  if(typeof applyModeUI === "function") applyModeUI();
+  return true;
+}
 /* Run the whole sequence in order, then pre-fill. Awaited so a later phase can
-   slot async actions (ingest, fetch) into the same loop without a rewrite. */
+   slot async actions (ingest, fetch) into the same loop without a rewrite.
+   EVERY example starts on a brand-new chat: a selected example must never write
+   into a thread the user already has. The order is forced and non-obvious:
+     1. the "mode" step must run FIRST, because the app's own newChat() reads
+        currentModeKey() to decide the mode (and seeds a Code desk / RAG vault);
+     2. then startExampleFreshChat() creates and activates that mode's chat;
+     3. only then do the remaining steps (attachImage / loadRag / loadCode) run,
+        so every one of them targets the new chat.
+   An example with no "mode" step still gets a fresh chat, in the current mode. */
 async function runExampleSetup(example){
   const list = (example && Array.isArray(example.setup)) ? example.setup : [];
-  for(const action of list){
+  /* Steps up to and including the FIRST mode step run before the fresh chat, so
+     newChat() sees the right mode. Everything after it lands on the new chat. */
+  const modeAt = list.findIndex(a => a && a.type === "mode");
+  const head = (modeAt >= 0) ? list.slice(0, modeAt + 1) : [];
+  const tail = (modeAt >= 0) ? list.slice(modeAt + 1) : list.slice();
+  for(const action of head){
     try{ await runExampleAction(action); }
     catch(e){ console.warn("[example setup]", example && example.id, action, e); }
   }
-  // Re-read AFTER setup: setAppMode may have swapped in a different chat.
+  startExampleFreshChat();
+  for(const action of tail){
+    try{ await runExampleAction(action); }
+    catch(e){ console.warn("[example setup]", example && example.id, action, e); }
+  }
+  // Re-read AFTER the tail: the steps above act on the freshly created chat.
   const ta = document.getElementById("input");
   if(!ta) return;
   ta.value = String(example && example.prompt || "");
@@ -21993,6 +22190,15 @@ async function runExampleSetup(example){
   if(typeof flashStatus === "function"){
     flashStatus(t("notepad.examples.ready"), 2400);
   }
+}
+/* Create and activate a brand-new chat for the CURRENT mode, using the app's own
+   newChat() — the same call the New chat button makes. No hand-rolled chat object
+   and no side-stepping of the per-mode active-id bookkeeping, so a Code example
+   still gets its desk and a RAG example still gets its sources array. */
+function startExampleFreshChat(){
+  if(typeof newChat !== "function") return;
+  try{ newChat(); }
+  catch(e){ console.warn("[example] newChat failed", e); }
 }
 function selectExample(id){
   const ex = EXAMPLES.find(e=>e.id===id);
