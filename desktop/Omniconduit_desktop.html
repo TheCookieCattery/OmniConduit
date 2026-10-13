@@ -1636,11 +1636,12 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         </div>
         <div class="form-row oc-power-user"><span class="hint" data-i18n="general.webSearch.dsFetch.hint">OFF-mode fetch on both Kimi and DeepSeek (Tavily extract, basic only) needs this same Tavily key field. ON-mode fetch is Tavily extract advanced. Without this key, OFF mode offers web_search only. The 🔍 lens still controls which engine is active.</span></div>
         <div class="form-row oc-power-user"><label data-i18n="general.harnessMode.label">Code harness</label>
-          <select id="cfg_harness_mode">
+          <!-- Auto is the only mode; manual is unreachable. The select is kept for the
+               label/hint but disabled, so there is no UI path that can persist "manual". -->
+          <select id="cfg_harness_mode" disabled>
             <option value="auto" data-i18n="general.harnessMode.auto">Auto — off on first send / Would you kindly, on after</option>
-            <option value="manual" data-i18n="general.harnessMode.manual">Manual — only the ⚙ button</option>
           </select>
-          <span class="hint" data-i18n="general.harnessMode.hint">Auto: first Code prompt and any message containing “Would you kindly” stay off (handoff/assemble). Later debug turns turn ⚙ on. Manual: ⚙ is the only switch.</span>
+          <span class="hint" data-i18n="general.harnessMode.hint">Auto: first Code prompt and any message containing “Would you kindly” stay off (handoff/assemble). Later turns turn the harness on.</span>
         </div>
         <div class="form-row oc-power-user"><label><input id="cfg_stream_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.streamDebug.label">Show stream debug HUD</span></label>
           <span class="hint" data-i18n="general.streamDebug.hint">Green overlay, upper right. Stays after the send with tool/DSML receipt. Off by default.</span>
@@ -5154,6 +5155,10 @@ function loadState(){
         gg.reasoningEffortCode = gg.reasoningEffort;
     }
     merged.general = gg;
+    /* Auto harness is always on: clamp AFTER the shallow general merge so a persisted
+       "manual" (older session, or a stray Settings write) can never survive boot and
+       bring the gear back. Manual is unreachable by design. */
+    if(merged.general) merged.general.codeHarnessMode = "auto";
     migrateTextColorKeys(merged);
     logSaveDebug("loadState() merged chats=" + (Array.isArray(merged.chats) ? merged.chats.length : 0), "ok");
     // C5-boot-await: remember whether localStorage actually handed us a chat with real
@@ -19502,7 +19507,9 @@ function saveSettings(){
   state.general.reasoningEffort = document.getElementById("cfg_reasoning_effort").value || "";
   state.general.webSearch = document.getElementById("cfg_web_search").checked;
   const hmSave = document.getElementById("cfg_harness_mode");
-  if(hmSave) state.general.codeHarnessMode = hmSave.value === "manual" ? "manual" : "auto";
+  /* Always "auto": the select is disabled and the manual option is gone, so no Settings
+     save can ever persist "manual" again. */
+  if(hmSave) state.general.codeHarnessMode = "auto";
   const sdSave = document.getElementById("cfg_stream_debug");
   if(sdSave){
     state.general.streamDebug = !!sdSave.checked;
@@ -19644,8 +19651,10 @@ function hasWouldYouKindly(text){
   return /would\s+you\s+kindly/i.test(String(text||""));
 }
 function codeHarnessMode(){
-  const m = state.general && state.general.codeHarnessMode;
-  return m === "manual" ? "manual" : "auto";
+  /* Auto is the ONLY mode. The manual gear path is disabled: a persisted "manual"
+     (from an older session, or a stray Settings write) must not be able to bring the
+     gear back. Always "auto", whatever the stored value says. */
+  return "auto";
 }
 function codeHarnessOn(chat, outgoingText){
   // Manual: the gear latch is the only source of truth.
@@ -21919,6 +21928,15 @@ const EXAMPLES = [
       { type: "mode", value: "code" },
       { type: "loadCode", value: "toggle01" }
     ]
+  },
+  {
+    id: "plan-image-resizer",
+    label: "Plan: image resizer",
+    description: "Tests plan mode with an upload download micro-app.",
+    prompt: `I want to make an image resizer and compressor. After I upload a photo, I should be able to freehand drag to crop it, and also lock the crop to common aspect ratios like 1:1 or 3:2, or just leave it freehand if I want. There should be a rotate button too. Once the crop looks right, I can adjust the JPEG compression quality so I can shrink the file size, then download the result. Keep the interface simple — just upload, crop/rotate, set quality, and save. Please take the wheel and decide the variables. Do not ask user for further input.`,
+    setup: [
+      { type: "mode", value: "plan" }
+    ]
   }
 ];
 
@@ -24158,21 +24176,13 @@ async function handoffPlanToCode(){
       return;
     }
     if(inCode){
-      if(codeHarnessMode() === "auto"){
-        // Auto is on-screen (lightbulb): a tap hands control to Manual and keeps the
-        // harness in its current active state so nothing unexpectedly turns on/off.
-        const wasOn = codeHarnessOn();
-        state.general.codeHarnessMode = "manual";
-        state.general.codeHarness = wasOn;            // preserve the live state
-        saveState(); updateSearchToggle();
-        bumpAndFlash(wasOn ? t("harness.toManual") + " · " + t("harness.toggle.on") : t("harness.toManual") + " · " + t("harness.toggle.off"));
-      }else{
-        // Manual (gear): the button is the switch.
-        state.general.codeHarness = !state.general.codeHarness;
-        const on = state.general.codeHarness;
-        saveState(); updateSearchToggle();
-        bumpAndFlash(on ? t("harness.toggle.on") : t("harness.toggle.off"));
-      }
+      /* Auto harness is the only mode. A tap here is INFORMATIONAL only: it repaints
+         the lightbulb (lit = harness active for this chat) and writes NOTHING. It must
+         never set codeHarnessMode = "manual" and never flip the mode latch, because the
+         gear face is exactly the bug this removes. The manual branch below is
+         unreachable while codeHarnessMode() is hard-wired to "auto". */
+      saveState(); updateSearchToggle();
+      bumpAndFlash(codeHarnessOn() ? t("harness.auto.on") : t("harness.auto.off"));
     }else{
       state.general.webSearch = !state.general.webSearch;
       saveState(); updateSearchToggle();
