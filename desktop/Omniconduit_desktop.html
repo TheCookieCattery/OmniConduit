@@ -914,6 +914,8 @@ html.verify-on .chat-view #messages.hide{display:none !important}
 .np-example:hover{border-color:var(--accent)}
 .np-example-label{font-size:14px;font-weight:600;color:var(--fg)}
 .np-example-desc{font-size:12px;line-height:1.45;color:var(--fg-2)}
+/* Static instructional bubble (not a row, not clickable). */
+.np-example-hint{font-size:12px;line-height:1.5;color:var(--fg-2);background:var(--bg-3);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
 .np-empty{text-align:center;color:var(--fg-2);font-size:13px;padding:40px 0}
 /* knowledge card */
 .np-note{background:var(--bg-2);border:1px solid var(--border);border-radius:12px;padding:12px 14px}
@@ -2992,6 +2994,22 @@ const I18N = {
     "notepad.tab.todos":"To-do",
     "notepad.tab.examples":"Examples",
     "notepad.examples.empty":"No examples.",
+    "notepad.examples.hint.send":"After choosing the example, press send ▶ button to test.",
+    "notepad.examples.hint.plan":"After choosing the plan prompts, press send ▶ button to draft the specs, long press send ▶ button while empty to handoff to code mode after specs are generated, then press send ▶ button in code mode to initiate HTML writing.",
+    "notepad.examples.basic-chat.label":"Basic chat",
+    "notepad.examples.basic-chat.desc":"Tests plain turn-taking in general mode.",
+    "notepad.examples.websearch.label":"Web search",
+    "notepad.examples.websearch.desc":"Tests native web search.",
+    "notepad.examples.image-cookie.label":"Image Recognition",
+    "notepad.examples.image-cookie.desc":"Tests vision + built-in image attach.",
+    "notepad.examples.rag-cinderella.label":"RAG (Cinderella)",
+    "notepad.examples.rag-cinderella.desc":"Test RAG mode with a built-in source.",
+    "notepad.examples.code-toggle-exact.label":"Code: 0/1 toggle (exact)",
+    "notepad.examples.code-toggle-exact.desc":"Loads known-good HTML directly to code chat",
+    "notepad.examples.plan-toggle.label":"Plan: 0/1 toggle",
+    "notepad.examples.plan-toggle.desc":"Test plan to code pipeline",
+    "notepad.examples.plan-image-resizer.label":"Plan: image resizer",
+    "notepad.examples.plan-image-resizer.desc":"Tests plan mode with an upload download micro-app.",
     "notepad.examples.ready":"Example ready — press Send",
     "notepad.examples.code.busy":"Code desk already has content — not overwritten",
     "notepad.back":"Back",
@@ -3702,6 +3720,22 @@ const I18N = {
     "notepad.tab.todos":"待办",
     "notepad.tab.examples":"示例",
     "notepad.examples.empty":"暂无示例。",
+    "notepad.examples.hint.send":"选择示例后，按发送 ▶ 按钮开始测试。",
+    "notepad.examples.hint.plan":"选择计划类提示后，按发送 ▶ 按钮起草规格；规格生成后，在输入框为空时长按发送 ▶ 按钮即可交接给代码模式；然后在代码模式下按发送 ▶ 按钮开始生成 HTML。",
+    "notepad.examples.basic-chat.label":"基础对话",
+    "notepad.examples.basic-chat.desc":"测试普通模式下的一问一答。",
+    "notepad.examples.websearch.label":"联网搜索",
+    "notepad.examples.websearch.desc":"测试原生联网搜索。",
+    "notepad.examples.image-cookie.label":"图像识别",
+    "notepad.examples.image-cookie.desc":"测试视觉能力与内置图片附件。",
+    "notepad.examples.rag-cinderella.label":"RAG（灰姑娘）",
+    "notepad.examples.rag-cinderella.desc":"用内置来源测试 RAG 模式。",
+    "notepad.examples.code-toggle-exact.label":"代码：0/1 切换（精确）",
+    "notepad.examples.code-toggle-exact.desc":"将已知可用的 HTML 直接载入代码对话",
+    "notepad.examples.plan-toggle.label":"计划：0/1 切换",
+    "notepad.examples.plan-toggle.desc":"测试计划到代码的流程",
+    "notepad.examples.plan-image-resizer.label":"计划：图片缩放",
+    "notepad.examples.plan-image-resizer.desc":"用上传下载类小程序测试计划模式。",
     "notepad.examples.ready":"示例已就绪 —— 请按发送",
     "notepad.examples.code.busy":"代码桌面已有内容 —— 未覆盖",
     "notepad.back":"返回",
@@ -21870,12 +21904,19 @@ function setNotepadTab(tab){
    Phase 1 implements ONE action type, "mode". The other branches are deliberate
    no-op stubs so the runner is already a switch on action.type and later phases
    only fill them in. Nothing here touches RAG ingest, image persistence,
-   continuity canon, or verify. */
+   continuity canon, or verify.
+
+   DISPLAY vs TEST DATA: labelKey/descriptionKey are i18n keys and are the ONLY
+   translatable part of an entry. `prompt` is the test input itself and is
+   English by design — never route it through t() and never translate it, or the
+   example stops testing the same thing across locales.
+   ORDER is deliberate: the three single-mode openers first, then the Code
+   exact-load, then the Plan entries last (they carry the plan handoff bubble). */
 const EXAMPLES = [
   {
     id: "basic-chat",
-    label: "Basic chat",
-    description: "Tests plain turn-taking in general mode.",
+    labelKey: "notepad.examples.basic-chat.label",
+    descriptionKey: "notepad.examples.basic-chat.desc",
     prompt: "Tell me something about domestic cats.",
     setup: [
       { type: "mode", value: "general" }
@@ -21883,8 +21924,8 @@ const EXAMPLES = [
   },
   {
     id: "websearch",
-    label: "Web search",
-    description: "Tests native web search.",
+    labelKey: "notepad.examples.websearch.label",
+    descriptionKey: "notepad.examples.websearch.desc",
     prompt: "Tell me about the development in AI this week.",
     setup: [
       { type: "mode", value: "general" }
@@ -21892,8 +21933,8 @@ const EXAMPLES = [
   },
   {
     id: "image-cookie",
-    label: "Image (cookie)",
-    description: "Tests vision + built-in image attach.",
+    labelKey: "notepad.examples.image-cookie.label",
+    descriptionKey: "notepad.examples.image-cookie.desc",
     prompt: "Describe this photo in one or two sentences. Then name the main object.",
     setup: [
       { type: "mode", value: "general" },
@@ -21902,27 +21943,20 @@ const EXAMPLES = [
   },
   {
     id: "rag-cinderella",
-    label: "RAG (Cinderella)",
-    description: "Tests RAG bag with a built-in source. Asks about the shoes.",
+    labelKey: "notepad.examples.rag-cinderella.label",
+    descriptionKey: "notepad.examples.rag-cinderella.desc",
     prompt: "According to the source, what material are Cinderella’s shoes made of? Quote the exact phrase.",
     setup: [
       { type: "mode", value: "rag" },
       { type: "loadRag", value: "cinderella.md" }
     ]
   },
-  {
-    id: "plan-toggle",
-    label: "Plan: 0/1 toggle",
-    description: "Tests the plan → code pipeline.",
-    prompt: `I want you to make a very simple html that fills the screen with "0" and yellow background. Upon pressing, the "0" turns to "1" and background turns red. The pattern cycles at each tap. Please take the wheel and decide on all conditions. Do not ask user for further input.`,
-    setup: [
-      { type: "mode", value: "plan" }
-    ]
-  },
+  /* Moved up: the Code exact-load sits directly after the RAG example, before
+     any Plan entry, so the two Plan examples stay adjacent for the plan bubble. */
   {
     id: "code-toggle-exact",
-    label: "Code: 0/1 toggle (exact)",
-    description: "Loads known-good HTML into a fresh code chat. Does not rely on the model.",
+    labelKey: "notepad.examples.code-toggle-exact.label",
+    descriptionKey: "notepad.examples.code-toggle-exact.desc",
     prompt: "The toggle HTML is already loaded in the code desktop. Press Run when ready.",
     setup: [
       { type: "mode", value: "code" },
@@ -21930,9 +21964,18 @@ const EXAMPLES = [
     ]
   },
   {
+    id: "plan-toggle",
+    labelKey: "notepad.examples.plan-toggle.label",
+    descriptionKey: "notepad.examples.plan-toggle.desc",
+    prompt: `I want you to make a very simple html that fills the screen with "0" and yellow background. Upon pressing, the "0" turns to "1" and background turns red. The pattern cycles at each tap. Please take the wheel and decide on all conditions. Do not ask user for further input.`,
+    setup: [
+      { type: "mode", value: "plan" }
+    ]
+  },
+  {
     id: "plan-image-resizer",
-    label: "Plan: image resizer",
-    description: "Tests plan mode with an upload download micro-app.",
+    labelKey: "notepad.examples.plan-image-resizer.label",
+    descriptionKey: "notepad.examples.plan-image-resizer.desc",
     prompt: `I want to make an image resizer and compressor. After I upload a photo, I should be able to freehand drag to crop it, and also lock the crop to common aspect ratios like 1:1 or 3:2, or just leave it freehand if I want. There should be a rotate button too. Once the crop looks right, I can adjust the JPEG compression quality so I can shrink the file size, then download the result. Keep the interface simple — just upload, crop/rotate, set quality, and save. Please take the wheel and decide the variables. Do not ask user for further input.`,
     setup: [
       { type: "mode", value: "plan" }
@@ -22226,6 +22269,14 @@ function selectExample(id){
      sequence itself is ordered internally, and the pre-fill happens last. */
   Promise.resolve(runExampleSetup(ex)).catch(e=>console.warn("[example]", id, e));
 }
+/* A static instructional bubble. NOT a button and NOT an example: it carries no
+   id, no dataset and no click handler, so it can never be selected or run. */
+function exampleHintEl(key){
+  const el = document.createElement("div");
+  el.className = "np-example-hint";
+  el.textContent = t(key);
+  return el;
+}
 function renderExamples(){
   const list = document.getElementById("npExamplesList");
   if(!list) return;
@@ -22236,15 +22287,25 @@ function renderExamples(){
     list.appendChild(e);
     return;
   }
+  /* Bubble 1 sits above the WHOLE list. */
+  list.appendChild(exampleHintEl("notepad.examples.hint.send"));
   for(const ex of EXAMPLES){
+    /* Bubble 2 sits immediately above the FIRST plan example — the entries are
+       ordered so every plan example follows it, and no re-sort is needed. */
+    if(ex.setup && ex.setup[0] && ex.setup[0].type === "mode" &&
+       ex.setup[0].value === "plan" && !list.querySelector(".np-example-hint-plan")){
+      const planHint = exampleHintEl("notepad.examples.hint.plan");
+      planHint.classList.add("np-example-hint-plan");
+      list.appendChild(planHint);
+    }
     const row = document.createElement("button");
     row.type = "button";
     row.className = "np-example";
     row.dataset.exampleId = ex.id;
     const lb = document.createElement("div"); lb.className = "np-example-label";
-    lb.textContent = ex.label;
+    lb.textContent = t(ex.labelKey);
     const ds = document.createElement("div"); ds.className = "np-example-desc";
-    ds.textContent = ex.description;
+    ds.textContent = t(ex.descriptionKey);
     row.appendChild(lb); row.appendChild(ds);
     row.addEventListener("click", ()=>selectExample(ex.id));
     list.appendChild(row);
