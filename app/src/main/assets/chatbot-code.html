@@ -675,7 +675,11 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
 .attach-chip .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:120px}
 .attach-chip .x{cursor:pointer;color:var(--fg-2);font-size:14px;line-height:1}
 .attach-chip .x:hover{color:var(--danger)}
-.composer textarea{border:none;background:transparent;resize:none;padding:8px;min-height:24px;max-height:240px;width:100%;font-size:14.5px;line-height:1.5}
+/* 5-row growth cap: 5 × (14.5px × 1.5) ≈ 109px of text + 16px padding ≈ 125px.
+   Past this the textarea scrolls internally instead of squeezing .messages.
+   Must stay in sync with the literal in autoresize() and above the
+   standalone-only min-height:92px override below. */
+.composer textarea{border:none;background:transparent;resize:none;padding:8px;min-height:24px;max-height:125px;width:100%;font-size:14.5px;line-height:1.5}
 .composer-actions{display:flex;align-items:center;gap:4px;padding:0 4px}
 /* Composer toggles: .hide is used for view/modal containers only, so give the
    action buttons their own scoped rule (.icon-btn sets display:inline-flex). */
@@ -19205,11 +19209,15 @@ function setSending(on, phase){
     streamEnd(id);
   }
 }
+/* 5-row cap. Keep this literal equal to .composer textarea max-height (125px).
+   Beyond it the textarea scrolls internally rather than growing the composer
+   and shrinking .messages while the virtual keyboard is open. */
+const COMPOSER_MAX_H = 125;
 function autoresize(el){
   el.style.height="auto";
   // Honor CSS min-height so PWA standalone mode keeps a tall idle textarea
   const minH = parseFloat(getComputedStyle(el).minHeight) || 0;
-  el.style.height = Math.min(240, Math.max(minH, el.scrollHeight))+"px";
+  el.style.height = Math.min(COMPOSER_MAX_H, Math.max(minH, el.scrollHeight))+"px";
 }
 
 /* ------------------- Composer draft (survives Activity finish) -------------------
