@@ -153,10 +153,117 @@ class MainActivity : ComponentActivity() {
                             "(window.onOfficeStageBack && window.onOfficeStageBack()) === true"
                         ) { office ->
                             if (office == "true") return@evaluateJavascript
-                            if (binding.webView.canGoBack()) {
-                                binding.webView.goBack()
-                            } else {
-                                finish()
+                            // Fourth page-owned layer: the Help overlay.
+                            binding.webView.evaluateJavascript(
+                                "(window.onHelpBack && window.onHelpBack()) === true"
+                            ) { help ->
+                                if (help == "true") return@evaluateJavascript
+                                // Fifth page-owned layer: the rate-card modal, which
+                                // sits on top of Settings.
+                                binding.webView.evaluateJavascript(
+                                    "(window.onCostCardBack && window.onCostCardBack()) === true"
+                                ) { cost ->
+                                    if (cost == "true") return@evaluateJavascript
+                                    // Sixth: the Settings modal itself.
+                                    binding.webView.evaluateJavascript(
+                                        "(window.onSettingsBack && window.onSettingsBack()) === true"
+                                    ) { settings ->
+                                        if (settings == "true") return@evaluateJavascript
+                                        // Seventh: Notepad.
+                                        binding.webView.evaluateJavascript(
+                                            "(window.onNotepadBack && window.onNotepadBack()) === true"
+                                        ) { notepad ->
+                                            if (notepad == "true") return@evaluateJavascript
+                                            // Eighth: Search.
+                                            binding.webView.evaluateJavascript(
+                                                "(window.onSearchBack && window.onSearchBack()) === true"
+                                            ) { search ->
+                                                if (search == "true") return@evaluateJavascript
+                                                // Ninth: version history.
+                                                binding.webView.evaluateJavascript(
+                                                    "(window.onVersionsBack && window.onVersionsBack()) === true"
+                                                ) { versions ->
+                                                    if (versions == "true") return@evaluateJavascript
+                                                    // Tenth: the scenario (new-chat) modal.
+                                                    binding.webView.evaluateJavascript(
+                                                        "(window.onScenarioBack && window.onScenarioBack()) === true"
+                                                    ) { scenario ->
+                                                        if (scenario == "true") return@evaluateJavascript
+                                                        // Eleventh: export confirm.
+                                                        binding.webView.evaluateJavascript(
+                                                            "(window.onExportConfirmBack && window.onExportConfirmBack()) === true"
+                                                        ) { export ->
+                                                            if (export == "true") return@evaluateJavascript
+                                                            // Twelfth: import confirm.
+                                                            binding.webView.evaluateJavascript(
+                                                                "(window.onImportConfirmBack && window.onImportConfirmBack()) === true"
+                                                            ) { import_ ->
+                                                                if (import_ == "true") return@evaluateJavascript
+                                                                // Thirteenth: the reset-first-launch modal.
+                                                                binding.webView.evaluateJavascript(
+                                                                    "(window.onResetFirstLaunchBack && window.onResetFirstLaunchBack()) === true"
+                                                                ) { reset ->
+                                                                    if (reset == "true") return@evaluateJavascript
+                                                                    // Fourteenth: the RAG verify page.
+                                                                    binding.webView.evaluateJavascript(
+                                                                        "(window.onVerifyBack && window.onVerifyBack()) === true"
+                                                                    ) { verify ->
+                                                                        if (verify == "true") return@evaluateJavascript
+                                                                        // Fifteenth: the RAG vault ("bag") modal.
+                                                                        binding.webView.evaluateJavascript(
+                                                                            "(window.onRagVaultBack && window.onRagVaultBack()) === true"
+                                                                        ) { vault ->
+                                                                            if (vault == "true") return@evaluateJavascript
+                                                                            // Sixteenth: the RAG empty-vault dialog.
+                                                                            binding.webView.evaluateJavascript(
+                                                                                "(window.onRagEmptyVaultBack && window.onRagEmptyVaultBack()) === true"
+                                                                            ) { emptyVault ->
+                                                                                if (emptyVault == "true") return@evaluateJavascript
+                                                                                // No page-owned layer consumed the
+                                                                                // press: fall back to WebView
+                                                                                // history, then exit.
+                                                                                if (binding.webView.canGoBack()) {
+                                                                                    binding.webView.goBack()
+                                                                                } else {
+                                                                                    /* Explicit Back is the ONLY termination
+                                                                                       allowed to bring the composer draft AND
+                                                                                       the last mode/session back.
+                                                                                       evaluateJavascript is asynchronous, so
+                                                                                       finish() happens in its callback: that
+                                                                                       ordering is what makes the localStorage
+                                                                                       writes complete before the WebView dies.
+                                                                                       A Recents swipe or process kill never
+                                                                                       runs this, leaving both keys unset so the
+                                                                                       page discards the draft and opens a new
+                                                                                       general chat instead.
+                                                                                       Both keys are written in ONE evaluate, so
+                                                                                       they can never disagree about whether this
+                                                                                       was a Back finish. The page re-validates
+                                                                                       the id against its own chat list. */
+                                                                                    binding.webView.evaluateJavascript(
+                                                                                        "(function(){try{" +
+                                                                                            "localStorage.setItem('chatbox_lite_composer_draft_from_back','1');" +
+                                                                                            "var m=(typeof appMode==='undefined')?'':appMode;" +
+                                                                                            "var c=(typeof state!=='undefined'&&state)?state.activeChatId:null;" +
+                                                                                            "var p=JSON.stringify({mode:m,activeChatId:(c==null?'':String(c))});" +
+                                                                                            "localStorage.setItem('chatbox_lite_last_session_from_back',p);" +
+                                                                                        "}catch(e){}return 'ok';})()"
+                                                                                    ) { _ ->
+                                                                                        finish()
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

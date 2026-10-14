@@ -2283,6 +2283,27 @@ const CORE_BUILD = "2026.09.22-h";
 const CORE_BUILD_TITLE = "OmniConduit core " + CORE_BUILD;
 
 const LS_KEY = "chatbox_lite_v1";
+/* Unsent composer text, kept OUT of the LS_KEY blob on purpose: the blob is
+   cloneStateForStorage()-trimmed and can be dropped whole under quota pressure,
+   while a draft is small, single-value, and must never take a trim path down with
+   it. A dedicated key also means a draft restore can never resurrect a half-written
+   state blob. Cleared on a successful send. */
+const COMPOSER_DRAFT_KEY = "chatbox_lite_composer_draft";
+/* One-shot intent flag, written by MainActivity immediately BEFORE its finish() on a
+   system Back press. Only a genuine Back may bring the draft back: a swipe from
+   Recents or a process death leaves the draft on disk but never sets this flag, so
+   that text is discarded rather than resurrected on the next launch. Consumed
+   (deleted) as soon as it is read, so it can never authorize a second restore. */
+const COMPOSER_DRAFT_FROM_BACK_KEY = "chatbox_lite_composer_draft_from_back";
+/* The mode + session the user was on, written by MainActivity in the SAME single
+   callback that writes COMPOSER_DRAFT_FROM_BACK_KEY, immediately before finish().
+   Read exactly once, on the next launch, and only when that one-shot flag is present:
+   a swipe from Recents, a force-stop or a process death never writes it, so boot keeps
+   its existing cold-start path. Kept OUT of the LS_KEY blob for the same reason the
+   draft is (2286-2290): it is small, single-value, and must not ride a quota trim.
+   Shape: {"mode":"plan|code|general|rag","activeChatId":"<id>"}. Never authoritative —
+   the id is re-validated against state.chats before it is trusted. */
+const LAST_SESSION_FROM_BACK_KEY = "chatbox_lite_last_session_from_back";
 const detectLang = () => {
   try{
     const saved = localStorage.getItem("chatbox_lite_lang");
@@ -4774,6 +4795,13 @@ document.addEventListener("visibilitychange", ()=>{
   if(document.visibilityState === "hidden" && typeof _chatDiskReady !== "undefined" && _chatDiskReady){
     try{ if(typeof flushAllChatsToDisk === "function") flushAllChatsToDisk(); }catch(e){}
   }
+  /* Composer draft, unprefixed on purpose: this one must fire even before init() has
+     run, because hide can arrive during load. It is the hard guarantee for the Back
+     case — flush the debounce and write now, so a finish() that follows immediately
+     still leaves the text on disk. Never throws. */
+  if(document.visibilityState === "hidden"){
+    try{ if(typeof saveComposerDraft === "function") saveComposerDraft(); }catch(e){}
+  }
 });
 
 /* -------- Cheap streaming UI (plain text) vs expensive final render -------- */
@@ -5076,7 +5104,13 @@ function loadState(){
     if(Array.isArray(merged.chats)){
       for(const c of merged.chats){
         if(c.mode === "chat") c.mode = "plan";
-        if(c.mode !== "plan" && c.mode !== "code" && c.mode !== "general") c.mode = "plan";
+        /* "rag" MUST be in this allowlist. It was omitted here while init()'s own
+           migration (the loop below, ~24004) already accepted it, so every RAG chat
+           was silently rewritten to "plan" at parse time — before init() ever ran.
+           That is what made a restored RAG session boot as a general/plan chat, and
+           it also corrupted the persisted blob on the next save. Keep the two
+           allowlists in step: a mode init() accepts must survive loadState(). */
+        if(c.mode !== "plan" && c.mode !== "code" && c.mode !== "general" && c.mode !== "rag") c.mode = "plan";
       }
       // Project desk migration: every Code chat gets a desk. Legacy chats without
       // one are seeded from the newest full HTML in their transcript (no re-run needed
@@ -6870,6 +6904,113 @@ window.onChatDebugBack = function(){
 window.onOfficeStageBack = function(){
   if(typeof officeStageIsOpen === "function" && officeStageIsOpen()){
     if(typeof officeStageClose === "function") officeStageClose();
+    return true;
+  }
+  return false;
+};
+/* Everything below is the same "true consumes the press" contract, extended to the
+   modal/overlay layers that previously fell through to canGoBack()/finish() and took
+   the whole app down. Each one closes ONLY its own layer and returns; the main chat
+   view is already behind it (these are all .modal-mask / overlay layers over the
+   transcript), so restoring the chat is just hiding the layer. Order matters: the
+   host probes these in the same order as the layers stack, topmost first. */
+/* Settings modal. Its compat click handler routes Close to closeSettings(), so back
+   uses the same single closer. */
+window.onSettingsBack = function(){
+  const el = document.getElementById("settingsModal");
+  if(el && !el.classList.contains("hide")){
+    if(typeof closeSettings === "function") closeSettings();
+    return true;
+  }
+  return false;
+};
+/* Notepad overlay: predicate and closer both already existed. */
+window.onNotepadBack = function(){
+  if(typeof isNotepadOpen === "function" && isNotepadOpen()){
+    if(typeof closeNotepad === "function") closeNotepad();
+    return true;
+  }
+  return false;
+};
+/* Search overlay: predicate and closer both already existed. */
+window.onSearchBack = function(){
+  if(typeof isSearchOpen === "function" && isSearchOpen()){
+    if(typeof closeSearch === "function") closeSearch();
+    return true;
+  }
+  return false;
+};
+/* Version history + scenario modals: plain .modal-mask layers. */
+window.onVersionsBack = function(){
+  const el = document.getElementById("versionsModal");
+  if(el && !el.classList.contains("hide")){
+    if(typeof versionsClose === "function") versionsClose();
+    return true;
+  }
+  return false;
+};
+window.onScenarioBack = function(){
+  const el = document.getElementById("scenarioModal");
+  if(el && !el.classList.contains("hide")){
+    if(typeof closeScenarioModal === "function") closeScenarioModal();
+    return true;
+  }
+  return false;
+};
+/* Export / import confirm modals. Cancel is the correct semantic for back: these are
+   the same dialogs' non-committing exits, so dismissing them must not run the
+   export/import they were asking about. */
+window.onExportConfirmBack = function(){
+  const el = document.getElementById("exportConfirmModal");
+  if(el && !el.classList.contains("hide")){
+    if(typeof closeExportConfirmModal === "function") closeExportConfirmModal();
+    return true;
+  }
+  return false;
+};
+window.onImportConfirmBack = function(){
+  const el = document.getElementById("importConfirmModal");
+  if(el && !el.classList.contains("hide")){
+    if(typeof closeImportConfirmModal === "function") closeImportConfirmModal();
+    return true;
+  }
+  return false;
+};
+/* Reset-first-launch modal: same hide-only closer its Cancel button uses. */
+window.onResetFirstLaunchBack = function(){
+  const el = document.getElementById("resetFirstLaunchModal");
+  if(el && !el.classList.contains("hide")){
+    if(typeof closeResetFirstLaunch === "function") closeResetFirstLaunch();
+    return true;
+  }
+  return false;
+};
+/* RAG verify page. It is a full-column view, not a mask, so leaving it means clearing
+   the verify state — exactly what closeAllOverlays() already does for it. verifyClear()
+   is idempotent, so this is safe to probe on every press. */
+window.onVerifyBack = function(){
+  if(typeof verifyOn !== "undefined" && verifyOn){
+    if(typeof verifyClear === "function") verifyClear();
+    return true;
+  }
+  return false;
+};
+/* RAG vault ("bag") modal. It had an opener (ragVaultOpen) but no closer of its own,
+   so back just hides the mask — the same single hider the empty-vault dialog uses. */
+window.onRagVaultBack = function(){
+  const el = document.getElementById("ragVaultModal");
+  if(el && !el.classList.contains("hide")){
+    if(typeof ragVaultClose === "function") ragVaultClose();
+    else el.classList.add("hide");
+    return true;
+  }
+  return false;
+};
+/* RAG empty-vault dialog: closer already existed. */
+window.onRagEmptyVaultBack = function(){
+  const el = document.getElementById("ragEmptyVaultModal");
+  if(el && !el.classList.contains("hide")){
+    if(typeof ragEmptyVaultClose === "function") ragEmptyVaultClose();
     return true;
   }
   return false;
@@ -9136,6 +9277,9 @@ function verifyClear(){
     ta.value = "";
     ta.readOnly = false;
     if(typeof autoresize === "function") autoresize(ta);
+    /* The composer was emptied here too, so the stored draft must go with it —
+       otherwise a draft the user no longer sees would reappear on the next launch. */
+    if(typeof clearComposerDraft === "function") clearComposerDraft();
   }
   applyVerifyUI();
   if(!wasOn) return;          /* already clear: no repaint, no churn */
@@ -13919,6 +14063,8 @@ async function sendMessage(){
   chat.messages.push(userMsg);
   pendingAttachments = []; renderAttachStrip();
   ta.value = ""; autoresize(ta);
+  // The text became a real message, so the draft must not come back on next launch.
+  if(typeof clearComposerDraft === "function") clearComposerDraft();
   // The session is no longer fresh now that a user row exists, so the Chat
   // placeholder must drop its Continuity hint in the same tick as the first send.
   if(typeof updateComposerPlaceholder === "function") updateComposerPlaceholder();
@@ -19066,6 +19212,192 @@ function autoresize(el){
   el.style.height = Math.min(240, Math.max(minH, el.scrollHeight))+"px";
 }
 
+/* ------------------- Composer draft (survives Activity finish) -------------------
+   Home and task-switch already keep the text because the WebView stays alive. System
+   Back calls finish() in MainActivity, which destroys the WebView and takes the
+   in-memory #input value with it unless it was written somewhere first. This is that
+   somewhere.
+
+   localStorage, not sessionStorage: sessionStorage is scoped to the page session and
+   is NOT reliably kept across a WebView teardown/relaunch, which is exactly the case
+   we need to survive. localStorage already backs all other chat state in this app.
+
+   Both functions never throw and never surface UI: a draft is a convenience, and a
+   quota or privacy-mode failure must not break typing or sending. */
+let _composerDraftTimer = null;
+function saveComposerDraft(){
+  try{
+    const ta = document.getElementById("input");
+    if(!ta){ return; }
+    const v = String(ta.value == null ? "" : ta.value);
+    if(v === "") localStorage.removeItem(COMPOSER_DRAFT_KEY);
+    else localStorage.setItem(COMPOSER_DRAFT_KEY, v);
+  }catch(e){ /* storage unavailable: drafts silently off, composer unaffected */ }
+}
+function saveComposerDraftDebounced(){
+  /* 400 ms: long enough that ordinary typing is one write, short enough that a Back
+     press right after a keystroke still lands (the hidden path below is the hard
+     guarantee; this one keeps the stored value fresh during a long-lived session). */
+  clearTimeout(_composerDraftTimer);
+  _composerDraftTimer = setTimeout(saveComposerDraft, 400);
+}
+function clearComposerDraft(){
+  clearTimeout(_composerDraftTimer);
+  try{ localStorage.removeItem(COMPOSER_DRAFT_KEY); }catch(e){}
+}
+/* Consume the one-shot Back flag. THE single reader in the page: both the draft restore
+   and the last-session restore go through it, so the two can never disagree, and the
+   draft can never be dropped merely because another consumer read the flag first.
+
+   The flag is deleted on the FIRST read, unconditionally, and the answer is then
+   memoized for the rest of this run:
+     - an unreadable store answers false once and is never retried (cannot prove Back);
+     - a crash or relaunch immediately after a restore cannot replay it.
+   Returns true only when this launch is the one immediately after an explicit Back. */
+let _backFinishVerdict = null;
+function consumeBackFinishFlag(){
+  if(_backFinishVerdict !== null) return _backFinishVerdict;
+  try{
+    const v = localStorage.getItem(COMPOSER_DRAFT_FROM_BACK_KEY) === "1";
+    localStorage.removeItem(COMPOSER_DRAFT_FROM_BACK_KEY);
+    _backFinishVerdict = v;
+  }catch(e){
+    /* storage unreadable: cannot prove Back, so do not restore anything this run */
+    _backFinishVerdict = false;
+  }
+  return _backFinishVerdict;
+}
+/* Minimal last-session payload: {mode, activeChatId}. `mode` is a cross-check only —
+   appMode is derived from the chat, so the id is what actually restores the view. */
+function readLastSessionFromBack(){
+  try{
+    const raw = localStorage.getItem(LAST_SESSION_FROM_BACK_KEY);
+    if(!raw) return null;
+    const o = JSON.parse(raw);
+    if(!o || typeof o !== "object" || Array.isArray(o)) return null;
+    return o;
+  }catch(e){ return null; }
+}
+function clearLastSessionFromBack(){
+  try{ localStorage.removeItem(LAST_SESSION_FROM_BACK_KEY); }catch(e){}
+}
+/* Set by restoreLastSessionFromBack() when the target chat was not in the LS payload
+   yet (C5-evict: chats[] omitted, real chats arrive from disk later in init()).
+   Consumed once by applyPendingLastSession() in the empty-LS recovery path. Null on
+   every other launch, including every non-finish termination. */
+let _pendingLastSession = null;
+/* Restore one stored draft into #input, but ONLY when the previous termination was an
+   explicit Back press (the host set COMPOSER_DRAFT_FROM_BACK_KEY just before finish()).
+   Called once from init(), after loadState(), so the composer it paints into is the one
+   the user ends up with.
+
+   The flag is consumed first and unconditionally, through the shared
+   consumeBackFinishFlag() above, so a crash or relaunch immediately after a restore
+   cannot replay it. When the flag is absent — swipe from Recents, process kill, a normal
+   cold launch — the draft key is cleared instead, which is what makes "discarded on other
+   terminations" true without leaving stale text behind to restore later. Never overwrites
+   text already in the box. */
+function restoreComposerDraft(){
+  /* Reads the shared one-shot flag through consumeBackFinishFlag(), so this and
+     restoreLastSessionFromBack() can never disagree about whether the last
+     termination was an explicit Back press. */
+  try{
+    if(!consumeBackFinishFlag()) return;
+    const ta = document.getElementById("input");
+    if(!ta) return;
+    if(String(ta.value || "") !== "") return;
+    const v = localStorage.getItem(COMPOSER_DRAFT_KEY);
+    if(!v) return;
+    ta.value = v;
+    if(typeof autoresize === "function") autoresize(ta);
+  }catch(e){}
+}
+
+/* ------------------- Last mode + session (Back finish only) -------------------
+   Counterpart of restoreComposerDraft() for the VIEW rather than the text: if the
+   previous termination was an explicit Back press, put the user back on the mode and
+   session they left, instead of letting boot fall through to a fresh general chat.
+
+   Only the Back path may do this. A swipe from Recents, a force-stop or a process
+   death never sets the flag (MainActivity writes it in the same callback as finish()),
+   so those terminations keep the existing boot behaviour untouched.
+
+   appMode is RAM-only and never persisted: it is DERIVED by init() from whichever chat
+   is active. So this function only has to re-point the active id; the caller's existing
+   mode-follow block then derives appMode from it. That is why no appMode is stored.
+
+   Called from init() right after the empty-chats check and BEFORE the per-mode id
+   seeding, so the seeding and the mode-follow block both observe the restored id.
+   Never throws, never surfaces UI: a bad/expired payload just leaves boot alone. */
+function restoreLastSessionFromBack(){
+  try{
+    const fromBack = consumeBackFinishFlag();
+    /* The flag is consumed here, once, for the whole run — the draft restore reads the
+       memoized verdict, so it can never be starved by this call. */
+    if(!fromBack){ clearLastSessionFromBack(); return; }
+    const last = readLastSessionFromBack();
+    clearLastSessionFromBack();   // one Back authorizes exactly one restore
+    if(!last) return;
+    const id = String(last.activeChatId || "");
+    if(!id) return;
+
+    /* Resolve against live state. Returns true only when it actually applied. */
+    const apply = ()=>{
+      const chat = (state.chats || []).find(c => c && c.id === id);
+      if(!chat) return false;
+      /* Trust the chat's OWN mode over the stored one: normalizeChatMode() is the same
+         single-valued mapping the rest of the app uses, and chat.mode is the field
+         loadState()/init() already migrated. The stored mode is only a cross-check. */
+      const mode = normalizeChatMode(chat.mode);
+      if(last.mode && normalizeChatMode(last.mode) !== mode) return false;  // inconsistent payload
+      state.activeChatId = id;
+      /* Point the mode's own slot at the restored chat UNCONDITIONALLY. An earlier
+         `if(!getActiveIdForMode(mode))` guard only filled a NULL slot, so when the
+         persisted blob named a different chat of the same mode the pointer was left
+         stale and later re-derives moved the user off the restored session. */
+      setActiveIdForMode(mode, id);
+      appMode = mode === "code" ? "code" : mode === "rag" ? "rag" : mode === "plan" ? "plan" : "general";
+      return true;
+    };
+
+    if(apply()) return;
+
+    /* Not resolvable YET. When chats[] is omitted from the LS payload (C5-evict) the
+       blob loadState() returns has an EMPTY chats array, and the real chats only come
+       back from disk in the C5c hydrate/merge that runs LATE in init() (after
+       _chatDiskReady). Deciding here would see an empty workspace, and init()'s
+       empty-chats check would then mint a blank chat in the current mode — which is
+       exactly the "Back always lands on a blank new chat" symptom. So the intent is
+       parked and re-applied once disk has settled. The early call site performs the
+       resolve inline (the normal, LS-full case); _pendingLastSession is only consulted
+       by the deferred pass below. */
+    _pendingLastSession = { id, mode: String(last.mode || "") };
+  }catch(e){
+  }finally{
+    clearLastSessionFromBack();
+  }
+}
+/* Second half of the Back-finish view restore. Called ONLY from the empty-LS recovery
+   path, after hydrate/merge has repopulated state.chats, and before that path decides
+   which chat/mode to show. Returns true when it re-pointed the view, so the caller can
+   skip its own "newest chat" fallback. */
+function applyPendingLastSession(){
+  const p = _pendingLastSession;
+  _pendingLastSession = null;
+  if(!p || !p.id) return false;
+  try{
+    const chat = (state.chats || []).find(c => c && c.id === p.id);
+    if(!chat) return false;
+    const mode = normalizeChatMode(chat.mode);
+    if(p.mode && normalizeChatMode(p.mode) !== mode) return false;
+    state.activeChatId = p.id;
+    setActiveIdForMode(mode, p.id);
+    appMode = mode === "code" ? "code" : mode === "rag" ? "rag" : mode === "plan" ? "plan" : "general";
+    applyModeUI();
+    return true;
+  }catch(e){ return false; }
+}
+
 function applyTheme(){
   document.documentElement.dataset.theme = state.theme;
   applyTextColors();
@@ -23697,6 +24029,14 @@ function init(){
     if(hasConfiguredLLM()) newChat();
     else createWelcomeChat();
   }
+  /* Back-finish view restore, BEFORE the per-mode seeding below and before the
+     mode-follow block further down. Putting it here means those two need no change:
+     they simply observe the restored state.activeChatId and derive appMode from it.
+     On any other termination the one-shot flag is absent, this returns immediately, and
+     boot keeps its existing cold-start path (fresh chat -> general). The shared flag
+     consumer also serves the draft restore called later in init(), so reading it here
+     cannot make that one discard a legitimate draft. */
+  try{ restoreLastSessionFromBack(); }catch(e){ console.warn("[lastSession] restore", e); }
   populateModelSelect();
   // Ensure every chat has a mode; seed per-mode active ids
   for(const c of state.chats){
@@ -24680,7 +25020,12 @@ async function handoffPlanToCode(){
       });
     }catch(e){}
   });
-  ta.addEventListener("input",()=>autoresize(ta));
+  ta.addEventListener("input",()=>{
+    autoresize(ta);
+    // Persist the draft as it changes (debounced) so system Back — which finishes the
+    // Activity and destroys this WebView — cannot lose what the user has typed.
+    if(typeof saveComposerDraftDebounced === "function") saveComposerDraftDebounced();
+  });
   ta.addEventListener("keydown",(e)=>{
     // Mobile-friendly: Enter always inserts a newline. Send via the button,
     // or Ctrl/Cmd+Enter on desktop keyboards.
@@ -24833,6 +25178,12 @@ async function handoffPlanToCode(){
   // Ensure send/stop wiring is correct after all listeners are attached
   try{ syncComposerUI(); updateEffortSelect(); updateLengthBtn(); updateComposerPlaceholder(); }catch(e){ console.warn(e); }
 
+  /* Draft restore, gated on the one-shot Back flag the host writes before finish().
+     If the previous run ended in a Back press this restores the text; on any other
+     termination it clears the stored draft instead, so Home returns, Recents swipes
+     and process death never resurrect it. A completed send already cleared the key. */
+  try{ restoreComposerDraft(); }catch(e){ console.warn("[composerDraft] restore", e); }
+
   // Boot is done: chat shadow-writes may now touch disk. Until this line every
   // chatPersistNow() is a no-op, so nothing runs at parse time or first paint.
   _chatDiskReady = true;
@@ -24895,7 +25246,15 @@ async function handoffPlanToCode(){
           // real chat can never be removed here.
           const before = state.chats.length;
           state.chats = state.chats.filter(c => !(c && c.isWelcome && !chatHasWritableContent(c)));
-          if(state.chats.length !== before){
+          /* Back-finish view restore, deferred half. The chats only became visible just
+             now (they came from disk, not from LS). If the previous termination was an
+             explicit Back press, this re-points the view at the session the user left and
+             repaints. It must be tried FIRST and independently of whether the placeholder
+             was dropped — otherwise the "newest chat" fallback below wins and Back lands
+             on a blank chat again. Returns false on every non-finish launch (nothing
+             pending), leaving this recovery path exactly as it was. */
+          const restoredBack = applyPendingLastSession();
+          if(!restoredBack && state.chats.length !== before){
             // The active id may have pointed at the placeholder; re-point at newest.
             if(!state.chats.some(c => c && c.id === state.activeChatId)){
               const newest = newestChatIdFor(state.chats);
