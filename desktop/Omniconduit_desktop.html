@@ -19119,7 +19119,7 @@ function fitTokenBudget(list, chat){
    2) Otherwise Code mode uses its light/heavy budget.
    3) Otherwise null = omit the field entirely so the provider default applies — what
       general/plan do, and what Code did before light/heavy existed. */
-const CODE_MAX_OUTPUT_TOKENS = { light: 16384, heavy: 65536 };
+const CODE_MAX_OUTPUT_TOKENS = { light: 65536, heavy: 393216 };
 const MAX_OUTPUT_TOKENS_CEILING = 393216;
 function outputTokenCap(chat){
   const raw = Number((state.general && state.general.maxTokens) ?? "");
