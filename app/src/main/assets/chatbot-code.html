@@ -720,9 +720,13 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
    Chat/general keeps --accent (the :root default of --mode-send). */
 html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-btn:disabled{background:var(--bg-3);color:var(--fg-2)}
 .stop-btn{background:var(--danger);color:#fff}
-/* The RAG lock emoji (⏸️ / ⏹️) sits where the send triangle was. Sized to the same
-   18px box the SVG used so the button never changes shape between faces. */
-.rag-lock-face{font-size:16px;line-height:1;display:block;pointer-events:none}
+/* The RAG lock face (⏸️ emoji / stop square SVG) sits where the send triangle was.
+   Sized to the same 18px box the triangle's SVG used so the button never changes
+   shape between faces. font-size still sizes the ⏸️ emoji; the SVG has no intrinsic
+   size of its own, so it is pinned to the triangle's 18px explicitly and centred
+   with flex (the old line-height:1 did that job for a text glyph only). */
+.rag-lock-face{font-size:16px;line-height:1;display:flex;align-items:center;justify-content:center;width:18px;height:18px;pointer-events:none}
+.rag-lock-face svg{width:18px;height:18px;display:block;pointer-events:none;flex-shrink:0}
 /* RAG verify (post-mortem on a COPY of the assistant bubbles). Display only: the
    middle column swaps #messages for the page view, and the send button turns into
    the exit. The up-triangle is the same SVG rotated anticlockwise — no new icon. */
@@ -8484,11 +8488,17 @@ function ragLockFace(chat){
 function ragSourceNeedsGlitter(chat){
   return ragLockFace(chat) === "stop";
 }
-/* The two locked faces. Kept next to ragLockFace so the emoji and the branch can
-   never drift apart. */
+/* The two locked faces. Kept next to ragLockFace so the icons and the branch can
+   never drift apart.
+   "stop" is an inline SVG square, NOT the ⏹️ emoji: the emoji rendered as a colour
+   glyph at the platform's own weight and never matched the send triangle beside it.
+   fill="currentColor" is what makes it take the button's colour exactly like the
+   triangle's path does, so a mode/badge repaint needs no second rule here.
+   "pause" stays the ⏸️ emoji — untouched. */
+const RAG_LOCK_STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 3h18v18H3z"/></svg>';
 function ragLockFaceText(face){
   if(face === "pause") return "⏸️";
-  if(face === "stop") return "⏹️";
+  if(face === "stop") return RAG_LOCK_STOP_SVG;
   return "";
 }
 /* Repaint both lock faces from live state. ragVaultRender() paints the vault MODAL,
