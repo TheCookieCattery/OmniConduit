@@ -19,6 +19,24 @@
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+<!-- Theme anti-flash. Runs before <body> and before the main CSS is applied to
+     any content, so the first paint is already the saved theme instead of the
+     :root light default. Self-contained on purpose: no calls into the app, no
+     dependency on anything defined later. Kept in sync with
+     app/src/main/assets/chatbot-code.html. -->
+<script>
+(function(){
+  var t = "dark";
+  try{
+    var raw = localStorage.getItem("chatbox_lite_v1");
+    if(raw){
+      var s = JSON.parse(raw);
+      if(s && (s.theme === "light" || s.theme === "dark")) t = s.theme;
+    }
+  }catch(e){}
+  document.documentElement.dataset.theme = t;
+})();
+</script>
 <style>
 :root{
   --kb-inset:0px;         /* visualViewport keyboard overlap; 0 when adjustResize already shrank the WebView */
@@ -1308,9 +1326,9 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <select id="lengthSelect" data-i18n-title="reply.length.title" title="Reply length"></select>
       </div>
       <div class="mode-switch" role="tablist" aria-label="View mode">
-        <button type="button" class="mode-tab" id="generalModeBtn" data-mode="general" data-i18n="mode.general">Chat</button>
+        <button type="button" class="mode-tab active" id="generalModeBtn" data-mode="general" data-i18n="mode.general">Chat</button>
         <button type="button" class="mode-tab" id="ragModeBtn" data-mode="rag" data-i18n="mode.rag">RAG</button>
-        <button type="button" class="mode-tab active" id="planModeBtn" data-mode="plan" data-i18n="mode.plan">Plan</button>
+        <button type="button" class="mode-tab" id="planModeBtn" data-mode="plan" data-i18n="mode.plan">Plan</button>
         <button type="button" class="mode-tab" id="codeModeBtn" data-mode="code" data-i18n="mode.code">Code</button>
       </div>
     </div>
@@ -1338,7 +1356,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <button type="button" class="scroll-bottom-btn" id="scrollBottomBtn" data-i18n-title="scroll.bottom.title" data-i18n-aria="scroll.bottom.aria" title="Scroll to latest" aria-label="Scroll to latest">↓<span class="new-dot"></span></button>
         <div class="composer">
           <div class="attach-strip" id="attachStrip"></div>
-          <textarea id="input" rows="1" data-i18n-placeholder="composer.input.placeholder" placeholder="Plan mode — design your micro-app. Long-press empty send to hand off finalized specs to Code mode."></textarea>
+          <textarea id="input" rows="1" data-i18n-placeholder="composer.input.placeholder" placeholder="Chat mode — ask anything. 🔍 for Tavily search. Long-press empty send on a fresh session to enter Continuity mode."></textarea>
           <div class="composer-actions">
             <label class="icon-btn" id="attachImageBtn" for="cameraInput" data-i18n-title="attach.image.title" title="Take photo">📷</label>
             <button class="icon-btn" id="attachFileBtn" data-i18n-title="attach.file.title" title="Upload file (PDF/Word/TXT/code)">📎</button>
