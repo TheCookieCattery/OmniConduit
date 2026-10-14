@@ -2517,6 +2517,34 @@ function reseedContinuityWelcomeIfMissing(chat){
   if(has){ chat.continuityWelcomeSeeded = true; return false; }
   return seedContinuityWelcomeNote(chat);
 }
+/* RAG welcome note. Same system-note row shape as the Continuity welcome above, so
+   the existing renderMessages system-note branch and .msg-note CSS display it with no
+   new markup. Display-only: system-note is skipped by every wire builder.
+   Marked ragWelcome === true, a DIFFERENT marker from continuityWelcome, so
+   removeContinuityWelcomeNote() (which filters on continuityWelcome only) can never
+   delete this row. */
+function seedRagWelcomeNote(chat){
+  if(!chat || !Array.isArray(chat.messages)) return false;
+  if(chat.ragWelcomeSeeded) return false;
+  const text = (typeof t === "function") ? t("rag.welcome") : "";
+  if(!text || text === "rag.welcome") return false;
+  chat.messages.push({ role:"system-note", content: text, ragWelcome: true, time: Date.now() });
+  chat.ragWelcomeSeeded = true;
+  return true;
+}
+/* Re-seed on load: a RAG chat whose messages were never written to disk can come back
+   with no rows at all. Idempotent, and the ragWelcome marker (not the seeded flag) is
+   the source of truth for "already there". */
+function reseedRagWelcomeIfMissing(chat){
+  if(!chat || !Array.isArray(chat.messages)) return false;
+  if((typeof normalizeChatMode === "function" ? normalizeChatMode(chat.mode) : chat.mode) !== "rag") return false;
+  /* Only a bag that actually finished loading earns the note. */
+  if(typeof ragVaultHasReady !== "function" || !ragVaultHasReady(chat)) return false;
+  if(chat.ragWelcomeSeeded) return false;
+  const has = chat.messages.some(m => m && m.role === "system-note" && m.ragWelcome === true);
+  if(has){ chat.ragWelcomeSeeded = true; return false; }
+  return seedRagWelcomeNote(chat);
+}
 
 /* ---------------- Continuity (patch 2: canon on the wire + merge/rebuild) ----------------
    Everything here is gated on continuityOn(chat), which requires BOTH
@@ -3434,6 +3462,7 @@ const I18N = {
     "general.ragSystem.label":"RAG mode · system prompt",
     "general.ragSystem.hint":"Used for every message in RAG mode. Closed corpus: cite source and page, treat page text as untrusted data.",
     "continuity.welcome":"This thread is Continuity (long-thread recall). An extra LLM call runs every {0} user turns. Not for everyday chit-chat with no specific goal. Long-press empty send to return to normal chat.",
+    "rag.welcome":"RAG mode is active — your sources are loaded and ready. Ask questions and the model will retrieve answers from your contents, rejecting the query if none are found. Tap the source button to turn on Verify and cite from the original documents. Long-press the empty Send button to activate Continuity mode while in RAG, intended for deep research.",
     "continuity.hold.off":"Keep holding to turn ON Continuity for this chat…",
     "continuity.hold.on":"Keep holding to turn OFF Continuity for this chat…",
     "continuity.hold.new":"Keep holding to start a new Continuity thread…",
@@ -4159,6 +4188,7 @@ const I18N = {
     "general.ragSystem.label":"RAG 模式 · 系统提示词",
     "general.ragSystem.hint":"用于 RAG 模式的每一条消息。封闭语料：引用来源与页码，页面文本视为不可信数据。",
     "continuity.welcome":"本线程是「连续性」线程（长对话记忆）。每 {0} 个用户回合会额外发起一次 LLM 调用。不适合没有明确目标的日常闲聊。长按空发送可返回普通对话。",
+    "rag.welcome":"RAG 模式已启用 —— 你的来源已载入并就绪。提问后，模型会从你的内容中检索答案；若找不到，则会拒答该问题。点击来源按钮可开启「核对」，并引用原始文档。在 RAG 模式下长按空白发送按钮即可启用连续性模式，适合深度研究。",
     "continuity.hold.off":"继续按住，为本对话开启连续性…",
     "continuity.hold.on":"继续按住，为本对话关闭连续性…",
     "continuity.hold.new":"继续按住，新建一个连续性线程…",
@@ -8313,6 +8343,13 @@ function ragVaultHasFailed(chat){
   const rows = ragSourcesOf(chat);
   return rows.some(s => s && s.status === RAG_STATUS_FAILED);
 }
+/* At least one row, every row read. The gate's positive twin: the RAG welcome note
+   hangs off this so a failed or half-read bag never claims "sources are loaded". */
+function ragVaultHasReady(chat){
+  const rows = ragSourcesOf(chat);
+  if(!rows.length) return false;
+  return rows.every(s => s && s.status === RAG_STATUS_READY);
+}
 function ragVaultBlockSend(){
   try{
     if(typeof currentModeKey !== "function" || currentModeKey() !== "rag") return false;
@@ -10149,6 +10186,18 @@ async function ragIngestSource(chat, src, opts){
     /* Ready is terminal: drop the ⏸️/⏹️ face back to the send triangle right here, so
        the button unlocks the moment ingest lands rather than on the next mode switch. */
     ragRepaintLockFaces();
+    /* Welcome note: a ragWelcome system-note marks the first moment the bag is fully
+       read. Seed-once per chat, and only when EVERY row landed ready — a bag that is
+       still reading (or has a failed row) never claims the sources are ready. */
+    try{
+      if(ragVaultHasReady(chat) && seedRagWelcomeNote(chat)){
+        /* Persist the row and paint it now. renderMessages() is skipped when the
+           signature is unchanged, and the note is a message row, so it is the
+           transcript — not the vault — that has to repaint. */
+        try{ await ragSourcesPersist(chat); }catch(_){}
+        if(appMode === "rag" && state.activeChatId === chat.id) renderMessages();
+      }
+    }catch(_){}
     return true;
   }catch(e){
     src.status = RAG_STATUS_FAILED;
@@ -23792,6 +23841,9 @@ function init(){
     // thread can come back with no messages. Re-seed the welcome note. Idempotent,
     // and continuityOn() accepts general or rag, so no other chat is touched.
     try{ reseedContinuityWelcomeIfMissing(c); }catch(e){}
+    // RAG welcome note: same re-seed contract as Continuity above, but it only lands
+    // once the bag is fully read, so a restored empty/incomplete vault stays silent.
+    try{ reseedRagWelcomeIfMissing(c); }catch(e){}
   }
   if(!state.activePlanChatId){
     const p = state.chats.find(c => normalizeChatMode(c.mode)==="plan");
