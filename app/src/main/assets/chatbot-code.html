@@ -19362,28 +19362,36 @@ function deskAssistantContentForModel(chat, m){
 }
 /* Persistent "search if you must" instruction, wired as ONE role:"system" node placed
    immediately before the newest user message (the CANON slot), never in message[0].
-   Two cache rules, both enforced here and nowhere else:
+   Three cache rules, all enforced here and nowhere else:
      1. It appears only AFTER the first user/model exchange — an assistant turn must
         already exist in the transcript — so turn 1 is unchanged.
-     2. Its bytes are constant across turns. The only volatile part is
-        chat.searchNoteTime, frozen ONCE on first emit (same pattern as chat.liveStamp
-        in stampLiveDateOnce) and reused verbatim after that; the rest is literals.
-   Never written to chat.messages; wire clones only. Returns null when not yet due. */
-const SEARCH_FALLBACK_NOTE = [
-  "AFTER THE FIRST USER MESSAGE: if you cannot answer the question from existing knowledge, use web_search (max 3 times total). Otherwise answer directly.",
-  "This instruction was injected at: "
-].join("\n");
+     2. Its bytes are fully static: SEARCH_FALLBACK_NOTE is a literal with no date, no
+        counter, no per-chat value, and it is the SAME object each time.
+     3. Once inserted it is never removed and never rewritten. chat.searchNoteOnlatched
+        is the write-once marker (stampLiveDateOnce pattern): it flips true on the first
+        eligible turn and only ever gates that first insertion. After that the note is
+        emitted on EVERY later request at the same slot, so the prefix bytes up to the
+        newest user message stay identical and the provider's cache survives. Dropping
+        the node after one turn (an earlier revision did exactly that) shows up as a
+        removed system node in Chat Debug and is the cache break this guards against.
+   No counters for the "max 3" limit — that is enforced by the note's own text.
+   Never written to chat.messages; wire clones only. */
+const SEARCH_FALLBACK_NOTE = "AFTER THE FIRST USER MESSAGE:\n"
+  + "if you cannot answer the question from existing knowledge, use web_search (max 3 times total). Otherwise answer directly.";
+const SEARCH_FALLBACK_BLOCK = { role: "system", content: SEARCH_FALLBACK_NOTE };
 function searchFallbackWireBlock(chat){
   if(!chat || !Array.isArray(chat.messages)) return null;
-  let sawAssistant = false;
-  for(const m of chat.messages){
-    if(m && m.role === "assistant"){ sawAssistant = true; break; }
+  if(chat.searchNoteOnlatched !== true){
+    // Not yet inserted: only a completed exchange makes the chat eligible.
+    let sawAssistant = false;
+    for(const m of chat.messages){
+      if(m && m.role === "assistant"){ sawAssistant = true; break; }
+    }
+    if(!sawAssistant) return null;            // turn 1: nothing injected
+    chat.searchNoteOnlatched = true;          // write-once, mirrors chat.liveStamp
   }
-  if(!sawAssistant) return null;              // turn 1: nothing injected
-  if(!chat.searchNoteTime){
-    chat.searchNoteTime = new Date().toISOString();  // frozen once per chat
-  }
-  return { role: "system", content: SEARCH_FALLBACK_NOTE + chat.searchNoteTime };
+  // Latched: stay on the wire forever, byte-identical, at the CANON slot.
+  return SEARCH_FALLBACK_BLOCK;
 }
 function buildOpenAIMessages(chat, opts){
   opts = opts || {};
@@ -19476,10 +19484,9 @@ function buildOpenAIMessages(chat, opts){
   }
   // After the FIRST user/model exchange, ONE persistent system node rides immediately
   // before the newest user message — same splice as CANON above, so message[0], the
-  // RAG pack and the whole earlier transcript keep their exact bytes and indexes. The
-  // node is skipped until an assistant turn exists, and its bytes are fixed by
-  // constants + the once-per-chat chat.searchNoteTime (stampLiveDateOnce pattern), so
-  // later turns re-send identical prefix bytes instead of re-pricing them.
+  // RAG pack and the whole earlier transcript keep their exact bytes and indexes. It is
+  // skipped until an assistant turn exists, then stays on the wire byte-identical on
+  // every later request (chat.searchNoteOnlatched), so the prefix never moves.
   const searchNote = searchFallbackWireBlock(chat);
   if(searchNote){
     const insertAt = (typeof continuityLastUserIndex === "function")
