@@ -809,6 +809,31 @@ html.verify-on .chat-view #messages.hide{display:none !important}
 .version-row .vr-actions .btn.restore:hover{background:var(--accent-2)}
 .version-row .vr-actions .btn.fork{background:var(--bg-3);color:var(--fg)}
 .version-row .vr-actions .btn.fork:hover{background:var(--bg)}
+/* View button + snapshot viewer. View pulls left so Restore/Fork stay grouped at
+   the right edge (the .vr-actions row is justify-content:flex-end). */
+.version-row .vr-actions .btn.view{background:var(--bg-3);color:var(--fg);margin-right:auto}
+.version-row .vr-actions .btn.view:hover{background:var(--bg)}
+/* Snapshot viewer: a plain .modal-mask sibling, so it inherits the modal look and
+   stacks above #versionsModal by DOM order. */
+.snapshot-meta{font-size:12px;color:var(--fg-2);margin:0 0 8px}
+.snapshot-meta b{color:var(--fg);font-weight:600}
+.snapshot-body{width:100%;min-height:240px;max-height:56vh;resize:vertical;box-sizing:border-box;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;background:var(--bg-2);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:10px;white-space:pre;overflow:auto}
+.snapshot-missing{padding:22px 10px;text-align:center;color:var(--fg-2);font-size:13px;background:var(--bg-2);border:1px dashed var(--border);border-radius:10px}
+/* Diff: footer button pinned left (the footer is justify-content:flex-end, so the
+   Done button keeps the right edge), selection state, and the diff overlay. */
+#versionsDiffBtn{margin-right:auto}
+#versionsDiffBtn.is-armed{background:var(--accent);color:#fff;border-color:var(--accent)}
+.version-list.is-selecting .version-row{cursor:pointer}
+.version-list.is-selecting .version-row:hover{border-color:var(--accent)}
+.version-row.is-selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.diff-head{font-size:12px;color:var(--fg-2);margin:0 0 8px;line-height:1.5}
+.diff-head b{color:var(--fg);font-weight:600}
+.diff-body{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;background:var(--bg-2);border:1px solid var(--border);border-radius:8px;padding:10px;white-space:pre;overflow:auto;max-height:56vh;min-height:160px;box-sizing:border-box}
+.diff-line{white-space:pre}
+.diff-line.add{background:rgba(46,160,67,.16);color:var(--fg)}
+.diff-line.del{background:rgba(248,81,73,.16);color:var(--fg)}
+.diff-line.meta{color:var(--fg-2);font-style:italic}
+.diff-empty{padding:22px 10px;text-align:center;color:var(--fg-2);font-size:13px;background:var(--bg-2);border:1px dashed var(--border);border-radius:10px}
 
 /* ------- Notepad (full-screen overlay) ------- */
 .notepad-overlay{position:fixed;inset:0;z-index:150;background:var(--bg);display:flex;flex-direction:column;animation:npSlideIn .22s ease;padding-bottom:var(--bottom-inset)}
@@ -1949,7 +1974,41 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <div id="versionList" class="version-list"></div>
     </div>
     <div class="modal-footer">
+      <button type="button" class="btn ghost" id="versionsDiffBtn" data-i18n="versions.diff">Diff</button>
       <button type="button" class="btn ghost" id="versionsDoneBtn" data-i18n="versions.done">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Snapshot viewer (Version history → View). A sibling .modal-mask AFTER
+     #versionsModal, so it paints on top of it by DOM order at the same z-index.
+     Closing it only hides this node; the Versions panel underneath is untouched. -->
+<div class="modal-mask hide" id="snapshotViewModal">
+  <div class="modal">
+    <div class="modal-header"><h3 id="snapshotViewTitle">Snapshot</h3><button type="button" class="icon-btn" id="snapshotViewClose" aria-label="Close">✕</button></div>
+    <div class="modal-body">
+      <p class="snapshot-meta" id="snapshotViewMeta"></p>
+      <div id="snapshotViewBody"></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn ghost" id="snapshotViewCopy">Copy</button>
+      <button type="button" class="btn ghost" id="snapshotViewDone" data-i18n="versions.done">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Snapshot diff (Version history → Diff). Sibling .modal-mask AFTER #versionsModal,
+     so Done/✕ here close only this node and the panel underneath stays open. -->
+<div class="modal-mask hide" id="versionsDiffModal">
+  <div class="modal">
+    <div class="modal-header"><h3 id="versionsDiffTitle" data-i18n="versions.diff">Diff</h3><button type="button" class="icon-btn" id="versionsDiffClose" aria-label="Close">✕</button></div>
+    <div class="modal-body">
+      <p class="diff-head" id="versionsDiffHead"></p>
+      <div id="versionsDiffBody"></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn ghost" id="versionsDiffCopy">Copy</button>
+      <button type="button" class="btn ghost" id="versionsDiffDone" data-i18n="versions.done">Done</button>
     </div>
   </div>
 </div>
@@ -3319,6 +3378,18 @@ const I18N = {
     "versions.forked":"Rolled back. Continue from this version.",
     "versions.sizeFmt":"{0} → {1} bytes",
     "versions.noPrompt":"(edit via tools)",
+    "versions.view":"View",
+    "versions.viewHint":"Show this snapshot's content (read-only).",
+    "versions.viewTitle":"Snapshot",
+    "versions.viewMissing":"Snapshot not on disk",
+    "versions.bytes":"bytes",
+    "versions.diff":"Diff",
+    "versions.diffOlder":"Older",
+    "versions.diffNewer":"Newer",
+    "versions.diffMissing":"Cannot diff — {0} snapshot is not on disk.",
+    "versions.diffIdentical":"No differences between these two snapshots.",
+    "versions.diffUnavailable":"Diff unavailable.",
+    "versions.diffNothingToCopy":"Nothing to copy",
     "code.system.hint":"You are coding HTML micro-apps that run inside a real Chromium WebView (camera, sensors, video, etc. work). Always output a complete self-contained HTML document inside a single ```html code fence when the user asks for an app or page.",
 
     "plan.handoff.prompt":"Summarize this conversation into a code-ready specification for a self-contained HTML micro-app.\n\nOutput ONLY the following sections (no preamble, no meta commentary):\n\n## Goal\nOne short paragraph.\n\n## Features\nBullet list of must-have features.\n\n## UI / UX\nLayout, interactions, mobile considerations.\n\n## Host AI\nOne of: none | host.\nIf host: require MicroApp.ai.complete (never vendor fetch / parent.state / user API keys). If images are needed, pass image data URLs in the images array. Model ids come only from MicroApp.ai.models(); never hardcode one. Include a model <select> from MicroApp.ai.models(). If the app needs live facts, the spec must require the finished page to call MicroApp.search(query) (alias Omni.search) and render sources with createElement/textContent; never fetch Google/Tavily or use API keys, and degrade to \"search unavailable\".\n\n## Constraints\nTarget: desktop browser (Chrome/Edge, localhost). Mouse/keyboard UI. Normal browser CORS applies.\nPermissions, offline/online, performance.\n\n## Implementation prompt\nA single ready-to-send prompt that a coding model can follow. It MUST begin with the exact phrase \"Would you kindly\" so the coder will assemble a full HTML document in one ```html fence. Be specific and complete. If Host AI is not none, the prompt must require MicroApp.ai.complete and a model picker.\n\nFILE LIBRARY (Run iframe; host writes under Download/OmniConduit/):\n- Saved app files live in Download/OmniConduit/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/OmniConduit/Drafts/.\n- Chat-uploaded photos go to Download/OmniConduit/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
@@ -4047,6 +4118,18 @@ const I18N = {
     "versions.forked":"已回滚。请从这一版本继续。",
     "versions.sizeFmt":"{0} → {1} 字节",
     "versions.noPrompt":"（通过工具修改）",
+    "versions.view":"查看",
+    "versions.viewHint":"查看此快照的内容（只读）。",
+    "versions.viewTitle":"快照",
+    "versions.viewMissing":"快照不在磁盘上",
+    "versions.bytes":"字节",
+    "versions.diff":"对比",
+    "versions.diffOlder":"较早",
+    "versions.diffNewer":"较新",
+    "versions.diffMissing":"无法对比 — {0} 快照不在磁盘上。",
+    "versions.diffIdentical":"这两个快照没有差异。",
+    "versions.diffUnavailable":"无法生成对比。",
+    "versions.diffNothingToCopy":"没有可复制的内容",
     "code.system.hint":"你在编写可在真实 Chromium WebView 中运行的 HTML 微应用（摄像头、传感器、视频等可用）。当用户要应用或页面时，请始终用单个 ```html 代码围栏输出完整自包含 HTML 文档。",
 
     "plan.handoff.prompt":"请把本次对话总结成一份可直接交给编程模型的 HTML 微应用规格说明。\n\n只输出以下章节（不要前言、不要元评论）：\n\n## 目标\n一段话说明要做什么。\n\n## 功能\n必须实现的功能列表。\n\n## UI / 交互\n布局、交互、移动端注意点。\n\n## Host AI\n填写 none | host 之一。\n若为 host：必须用 MicroApp.ai.complete，禁止自己 fetch 厂商、禁止读 parent.state、禁止向用户要 API key。若需要图片，把图片 data URL 放进 images 数组。模型 id 只能来自 MicroApp.ai.models()，不要写死某个 id。用 MicroApp.ai.models() 做模型下拉框。若应用需要实时信息（新闻、今日日期、价格），规格必须要求成品页面调用 MicroApp.search(query)（别名 Omni.search），用 createElement/textContent 渲染结果；禁止在页面里自己 fetch 厂商或使用 API key，缺少该接口时降级提示 search unavailable。\n\n## 约束\nTarget: desktop browser (Chrome/Edge, localhost). Mouse/keyboard UI. Normal browser CORS applies.\n权限、离线/在线、性能等。\n\n## 实现提示词\n一段可直接发送给编程模型的完整提示词，必须以精确短语 \"Would you kindly\" 开头，以便编程模型输出单个 ```html 围栏内的完整 HTML 文档。要具体、完整。若 Host AI 不是 none，提示词必须要求使用 MicroApp.ai.complete 和模型选择器。\n\nFILE LIBRARY (Run iframe; host writes under Download/OmniConduit/):\n- Saved app files live in Download/OmniConduit/<appSlug>/ (MicroApp.appName).\n- Unnamed work goes to Download/OmniConduit/Drafts/.\n- Chat-uploaded photos go to Download/OmniConduit/media/ (host-owned, not the app folder).\n- await MicroApp.saveFile(filename, blobOrDataUrl) writes into this app folder. Do not pass paths with slashes.\n- await MicroApp.listFiles() → [{name, folder, mime, size, mtime}]\n- await MicroApp.readFile(filename) → {ok, name, folder, mime, size, blob, dataUrl, error}\nNever parent.HtmlShell / parent.Android / file:// / /sdcard paths, never mkdir yourself.\nIf listFiles/readFile throw, fall back to <input type=file>.\nFilenames: unique, prefixed by feature (photo_, notes_, data_, rec_), not export.bin. Each saved app has its own folder, so notes.json in App A does not collide with App B.\nAny app may persist or reload images, JSON, CSV, audio, text.\n\n## Files\nnone | save | load | save+load\nIf load or save+load: use MicroApp.listFiles / MicroApp.readFile; fallback <input type=file>.",
@@ -15726,7 +15809,7 @@ function runFromCurrentChat(){
    reverse-chronologically-capped edit log on each Code chat. Every
    full rewrite and harness edit (edit_file/write_file) already pushes
    { id, path, before, after, prompt, fullRewrite, userAt, at }. */
-function versionsOpen(chat){
+async function versionsOpen(chat){
   const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
   if(!c) return;
   const pr = ensureProject(c);
@@ -15735,8 +15818,32 @@ function versionsOpen(chat){
   if(titleEl) titleEl.textContent = (c.title && c.title !== t("chat.new.default")) ? String(c.title) : "";
   const listEl = document.getElementById("versionList");
   if(!listEl) return;
-  renderVersionList(listEl, pr);
+  /* Snapshot bodies for the rows about to be painted, so View/Copy/Diff can read
+     entry.after from RAM. Two readers on this port:
+       - HtmlShell / Android bridge present -> synchronous, same as the phone port;
+       - no bridge -> the bodies live in OPFS and every OPFS reader is async, so the
+         panel shows a loading line, awaits the reads, then renders.
+     Restore/Fork below still call versionBeforeContent themselves and are unaffected.
+     A load that throws or finds nothing leaves the row bodyless and flagged. */
   const mask = document.getElementById("versionsModal");
+  let hydrated = false;
+  try{
+    const sync = hydrateVersionBodiesSync(c, pr, versionExpectedMissing(c, pr));
+    hydrated = sync.bridge;
+    if(!hydrated && deskHistoryUsesOpfs(c, pr)){
+      const rows = versionDisplayRows(pr);
+      versionsLoadingState(listEl, 0, rows.length);
+      if(mask){ closeAllOverlays("versionsModal"); mask.classList.remove("hide"); }
+      const expMissing = versionExpectedMissing(c, pr);
+      await hydrateVersionBodiesAsync(c, pr, (e)=>readDeskHistoryAfterAsync(c, pr, e), null, (e)=>expMissing.has(e));
+      // Close may have been hit while the reads were in flight: still render, the
+      // mask is just hidden and the next open paints fresh. Rendering never forces
+      // the panel open.
+      renderVersionList(listEl, pr);
+      return;
+    }
+  }catch(e){ console.warn("[versionsOpen] hydrate", e); }
+  renderVersionList(listEl, pr);
   if(mask){
     closeAllOverlays("versionsModal");
     mask.classList.remove("hide");
@@ -15745,6 +15852,440 @@ function versionsOpen(chat){
 function versionsClose(){
   const mask = document.getElementById("versionsModal");
   if(mask) mask.classList.add("hide");
+}
+/* ---------------------------------------------------------------- Versions: body hydration
+   Load the snapshot bodies for the rows the panel is about to paint, so a later
+   View / Copy / Diff can read entry.after straight out of RAM. Nothing here
+   writes, trims or reorders anything: the only mutation is entry.after (fill) and
+   entry._bodyMissing / _bodyLoaded (bookkeeping for a "not on disk" label).
+
+   Scope is versionDisplayRows(pr) — the same rows renderVersionList will paint —
+   so hidden intermediate per-turn snapshots are never read off disk.
+
+   "Before" is deliberately NOT loaded. versionBeforeContent already derives it from
+   the PREVIOUS row's after, and every row is filled in history order below, so the
+   derivation keeps working unchanged. */
+/* NOTE: kept for reference, no longer used as a gate. _histFile is set only when a
+   snapshot is written this session (deskHistoryToDisk) and slimDeskHistoryEntry never
+   persists it, so after a restart it is absent on every row while the file it marks
+   is still on disk. Hydration must not require it. */
+function deskHistoryIsDiskBacked(e){
+  return !!(e && e._histFile);
+}
+function deskHistoryHasBody(e){
+  return !!(e && e.after != null && String(e.after) !== "");
+}
+/* Clear stale bookkeeping on a row that now carries a live body. An in-session row
+   keeps its own `after`; hydration never touches it. */
+function deskHistoryMarkHasBody(e){
+  if(!e) return;
+  e._bodyMissing = false;
+  e._bodyLoaded = true;
+}
+/* Synchronous hydration: the HtmlShell / Android bridge path, identical in intent to
+   the phone port. Used whenever deskBridgeRead() exists — that reader wins over OPFS
+   in both deskHistoryToDisk and deskPersistFile, so it is the reader that can answer
+   for these files. When the bridge is absent this returns bridge:false and loads
+   nothing; the caller then falls through to the async OPFS path. */
+function hydrateVersionBodiesSync(chat, pr, expectedMissing){
+  const out = { loaded:0, missing:0, bridge:false };
+  if(!chat || !pr) return out;
+  const rows = versionDisplayRows(pr);
+  if(!rows.length) return out;
+  const cur = pr.files && pr.files[pr.currentFile || "index.html"];
+  const folder = (cur && cur.folder) || (chat ? deskFolderForChat(chat) : "");
+  out.bridge = !!(folder && deskBridgeRead());
+  if(!out.bridge) return out;                     // caller decides: OPFS async or nothing
+  /* Gate-free on purpose: _histFile is session-only (slimDeskHistoryEntry never
+     persists it), so requiring it made every row look bodyless after a restart even
+     though history/<id>.html was on disk. The read alone decides; a missing file
+     returns empty and the row is flagged _bodyMissing. expectedMissing is the set of
+     rows hydrateDeskHistoryCounts already proved have no file, so the counter is not
+     inflated by files that were never written. */
+  for(const e of rows){
+    if(!e || !e.id) continue;
+    if(deskHistoryHasBody(e)){ deskHistoryMarkHasBody(e); continue; }
+    const body = (typeof readDeskHistoryAfter === "function") ? readDeskHistoryAfter(chat, pr, e) : null;
+    if(body != null && String(body) !== ""){
+      e.after = String(body);
+      deskHistoryMarkHasBody(e);
+      out.loaded++;
+    }else{
+      e._bodyMissing = true;
+      if(!(expectedMissing && expectedMissing.has(e))) out.missing++;
+    }
+  }
+  return out;
+}
+/* Asynchronous twin, used by the desktop port when the only reader is OPFS.
+   resolveBody(entry) returns a Promise<string|null>; the caller supplies it so the
+   port-specific storage stays in one place. Same scope, same ordering, same
+   bookkeeping as the synchronous version — and the same gate-free rule: no _histFile
+   means nothing, the read result alone decides.
+   `isExpectedMissing(entry)` is consulted only to keep the diagnostic counter honest. */
+async function hydrateVersionBodiesAsync(chat, pr, resolveBody, onProgress, isExpectedMissing){
+  const out = { loaded:0, missing:0 };
+  if(!chat || !pr || typeof resolveBody !== "function") return out;
+  const rows = versionDisplayRows(pr);
+  if(!rows.length) return out;
+  for(const e of rows){
+    if(!e || !e.id) continue;
+    if(deskHistoryHasBody(e)){ deskHistoryMarkHasBody(e); continue; }
+    let body = null;
+    try{ body = await resolveBody(e); }catch(err){ body = null; }
+    if(body != null && String(body) !== ""){
+      e.after = String(body);
+      deskHistoryMarkHasBody(e);
+      out.loaded++;
+    }else{
+      e._bodyMissing = true;
+      let expected = false;
+      try{ expected = !!(expectedMissingCheck(isExpectedMissing, e)); }catch(err){ expected = false; }
+      if(!expected) out.missing++;
+    }
+    if(typeof onProgress === "function"){
+      try{ onProgress(out); }catch(err){}
+    }
+  }
+  return out;
+}
+/* Diagnostic helper: whether the caller says this row's file is already known gone. */
+function expectedMissingCheck(isExpectedMissing, entry){
+  if(typeof isExpectedMissing !== "function") return false;
+  return !!isExpectedMissing(entry);
+}
+/* Desktop-only: is OPFS the reader for this chat's snapshots? True only when there is
+   no HtmlShell/Android bridge (the bridge wins in deskHistoryToDisk) and OPFS exists. */
+function deskHistoryUsesOpfs(chat, pr){
+  if(deskBridgeSave()) return false;
+  if(typeof opfsSupported !== "function" || !opfsSupported()) return false;
+  const cur = pr && pr.files && pr.files[pr.currentFile || "index.html"];
+  const folder = (cur && cur.folder) || (chat ? deskFolderForChat(chat) : "");
+  return !!folder;
+}
+/* Async body reader for ONE history entry, addressed exactly like deskHistoryToDisk
+   wrote it: <folder>/history/<entryId>.html. Resolves null when the file is gone. */
+async function readDeskHistoryAfterAsync(chat, pr, entry){
+  if(!entry || !entry.id) return null;
+  if(typeof opfsReadText !== "function") return null;
+  const cur = pr && pr.files && pr.files[pr.currentFile || "index.html"];
+  const folder = (cur && cur.folder) || (chat ? deskFolderForChat(chat) : "");
+  if(!folder) return null;
+  try{
+    const txt = await opfsReadText(String(folder) + "/history/" + String(entry.id) + ".html");
+    return (txt == null) ? null : String(txt);
+  }catch(e){ return null; }
+}
+function versionsLoadingState(listEl, done, total){
+  if(!listEl) return;
+  listEl.innerHTML = "";
+  const box = document.createElement("div"); box.className = "version-empty";
+  box.textContent = "Loading snapshots…" + (total ? " (" + done + "/" + total + ")" : "");
+  listEl.appendChild(box);
+}
+/* ---------------------------------------------------------------- Versions: snapshot viewer
+   Read-only. Opens #snapshotViewModal and paints that entry's AFTER body. Never
+   mutates pr.history, never writes, never touches Restore/Fork. A row whose body was
+   flagged _bodyMissing (or that simply has no after) shows "Snapshot not on disk"
+   instead of an empty box. The content is kept in snapshotViewText for Copy. */
+let snapshotViewText = "";
+function snapshotViewClose(){
+  const mask = document.getElementById("snapshotViewModal");
+  if(mask) mask.classList.add("hide");
+  snapshotViewText = "";
+}
+function snapshotViewIsOpen(){
+  const mask = document.getElementById("snapshotViewModal");
+  return !!(mask && !mask.classList.contains("hide"));
+}
+function snapshotViewOpen(entryId){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat) return;
+  const { pr, entry } = findVersionEntry(chat, entryId);
+  if(!pr || !entry) return;
+  const mask = document.getElementById("snapshotViewModal");
+  if(!mask) return;
+  const titleEl = document.getElementById("snapshotViewTitle");
+  const metaEl = document.getElementById("snapshotViewMeta");
+  const bodyEl = document.getElementById("snapshotViewBody");
+  const copyBtn = document.getElementById("snapshotViewCopy");
+  // Live body wins; a missing one is never invented.
+  const body = deskHistoryHasBody(entry) ? String(entry.after) : null;
+  const missing = (body == null) || entry._bodyMissing === true;
+  snapshotViewText = missing ? "" : body;
+  if(titleEl) titleEl.textContent = t("versions.view");
+  if(metaEl){
+    metaEl.innerHTML = "";
+    const when = document.createElement("span"); when.textContent = versionTimeText(entry.at) + " · " + versionLabel(entry);
+    const size = document.createElement("b");
+    size.textContent = missing ? "" : (String(body).length + " " + t("versions.bytes"));
+    metaEl.appendChild(when);
+    if(!missing){ metaEl.appendChild(document.createTextNode(" · ")); metaEl.appendChild(size); }
+  }
+  if(bodyEl){
+    bodyEl.innerHTML = "";
+    if(missing){
+      const box = document.createElement("div"); box.className = "snapshot-missing";
+      box.textContent = t("versions.viewMissing");
+      bodyEl.appendChild(box);
+    }else{
+      /* A textarea, not innerHTML: the body is arbitrary HTML and must never be
+         parsed or executed here, and it stays selectable. */
+      const ta = document.createElement("textarea");
+      ta.className = "snapshot-body";
+      ta.readOnly = true;
+      ta.spellcheck = false;
+      ta.value = body;
+      bodyEl.appendChild(ta);
+    }
+  }
+  if(copyBtn) copyBtn.disabled = missing;
+  /* Open WITHOUT closeAllOverlays. That helper takes a single exception and hides
+     every other overlay, including #versionsModal — so "closeAllOverlays('snapshotViewModal')"
+     used to close the Version history panel underneath, and Done/✕ then landed the user
+     back on the chat. The viewer is opened on top of the panel by DOM order at the same
+     z-index; hide only the panels it actually needs to cover. */
+  ["settingsModal", "scenarioModal", "costCardModal"].forEach((id)=>{
+    const el = document.getElementById(id);
+    if(el) el.classList.add("hide");
+  });
+  mask.classList.remove("hide");
+}
+/* Copy the full body. Reuses costCardClipboard (clipboard API + execCommand
+   fallback + flashStatus). Never copies a placeholder. */
+function snapshotViewCopy(){
+  if(!snapshotViewText){
+    if(typeof flashStatus === "function") flashStatus(t("versions.viewMissing"), 2000);
+    return;
+  }
+  if(typeof costCardClipboard === "function"){
+    costCardClipboard(snapshotViewText, t("msg.copied"), "Copy failed");
+    return;
+  }
+  try{ navigator.clipboard.writeText(snapshotViewText); }catch(e){}
+}
+function wireSnapshotView(){
+  document.getElementById("snapshotViewClose")?.addEventListener("click", snapshotViewClose);
+  document.getElementById("snapshotViewDone")?.addEventListener("click", snapshotViewClose);
+  document.getElementById("snapshotViewCopy")?.addEventListener("click", snapshotViewCopy);
+  // Backdrop click: close only this overlay, and only when the press STARTED on the
+  // mask itself (so a drag that ends outside a textarea does not close it).
+  const mask = document.getElementById("snapshotViewModal");
+  if(mask && !mask.__wired){
+    mask.__wired = true;
+    let downOnMask = false;
+    mask.addEventListener("mousedown", (e)=>{ downOnMask = (e.target === mask); });
+    mask.addEventListener("click", (e)=>{ if(downOnMask && e.target === mask) snapshotViewClose(); downOnMask = false; });
+  }
+}
+/* ---------------------------------------------------------------- Versions: diff
+   Selection state lives here, not on the rows, so a re-render never strands it.
+   Flow: footer Diff toggles mode on/off (off clears the pick). In mode, tapping a row
+   selects it, tapping it again deselects, and tapping any OTHER row opens the diff
+   immediately — no confirm button, no count bar, no checkboxes.
+   Read-only: never mutates pr.history, never touches Restore/Fork or the loader. */
+let versionsPickMode = false;
+let versionsPickId = null;
+let versionsDiffText = "";
+let versionsDiffIds = null;      // { older, newer } entry ids for the open overlay
+function versionsPickClear(){
+  versionsPickId = null;
+  versionsPickMode = false;
+  versionsPickSyncUI();
+}
+/* Reflect mode/selection onto the panel without rebuilding the whole list. */
+function versionsPickSyncUI(){
+  const listEl = document.getElementById("versionList");
+  if(listEl){
+    listEl.classList.toggle("is-selecting", !!versionsPickMode);
+    const rows = listEl.querySelectorAll("#versionList .version-row");
+    for(const row of rows){
+      const id = row.getAttribute("data-version-id");
+      row.classList.toggle("is-selected", !!(versionsPickMode && versionsPickId && id === versionsPickId));
+    }
+  }
+  const btn = document.getElementById("versionsDiffBtn");
+  if(btn) btn.classList.toggle("is-armed", !!versionsPickMode);
+}
+function versionsDiffToggle(){
+  if(versionsPickMode){
+    // Turning mode OFF clears any selected row.
+    versionsPickClear();
+    return;
+  }
+  versionsPickMode = true;
+  versionsPickId = null;
+  versionsPickSyncUI();
+}
+/* One tap on a row while in selection mode. */
+function versionsPickRow(entryId){
+  if(!versionsPickMode || !entryId) return;
+  if(versionsPickId === entryId){         // same row again: deselect
+    versionsPickId = null;
+    versionsPickSyncUI();
+    return;
+  }
+  if(!versionsPickId){                    // first pick
+    versionsPickId = entryId;
+    versionsPickSyncUI();
+    return;
+  }
+  // Second row: open the diff straight away.
+  versionsDiffOpen(versionsPickId, entryId);
+}
+function versionsDiffClose(){
+  const mask = document.getElementById("versionsDiffModal");
+  if(mask) mask.classList.add("hide");
+  versionsDiffText = "";
+  versionsDiffIds = null;
+  // Done/✕ on the diff return to the panel with the selection cleared.
+  versionsPickClear();
+}
+function versionsDiffIsOpen(){
+  const mask = document.getElementById("versionsDiffModal");
+  return !!(mask && !mask.classList.contains("hide"));
+}
+function versionsDiffLines(hunks){
+  // Flatten to the same text the overlay shows: "+ " / "− " / "  " per line.
+  return (hunks || []).map(h => {
+    const tag = h.t === "add" ? "+ " : h.t === "del" ? "− " : "  ";
+    return tag + (h.text == null ? "" : String(h.text));
+  }).join("\n");
+}
+/* Body for a row, or null when it is not in memory. Never invents content. */
+function versionsDiffBodyOf(entry){
+  if(!entry || entry._bodyMissing === true) return null;
+  if(!deskHistoryHasBody(entry)) return null;
+  return String(entry.after);
+}
+function versionsDiffOpen(idA, idB){
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat) return;
+  const mask = document.getElementById("versionsDiffModal");
+  if(!mask) return;
+  const pr = ensureProject(chat);
+  const find = (id)=>{ const r = findVersionEntry(chat, id); return (r && r.entry) || null; };
+  const eA = find(idA), eB = find(idB);
+  if(!eA || !eB) return;
+  // Older first, newer second. Ties fall back to history order so the pair is stable.
+  const atOf = (e)=> Number(e.at) || 0;
+  let older = eA, newer = eB;
+  if(atOf(eB) < atOf(eA)){ older = eB; newer = eA; }
+  else if(atOf(eA) === atOf(eB)){
+    const hist = (pr && pr.history) || [];
+    if(hist.indexOf(eA) > hist.indexOf(eB)){ older = eB; newer = eA; }
+  }
+  versionsDiffIds = { older: older.id, newer: newer.id };
+  const headEl = document.getElementById("versionsDiffHead");
+  const bodyEl = document.getElementById("versionsDiffBody");
+  const copyBtn = document.getElementById("versionsDiffCopy");
+  const oBody = versionsDiffBodyOf(older);
+  const nBody = versionsDiffBodyOf(newer);
+  const label = (e)=> versionTimeText(e.at) + " · " + versionLabel(e);
+  if(headEl){
+    headEl.innerHTML = "";
+    const mk = (tag, text)=>{ const el = document.createElement(tag); el.textContent = text; return el; };
+    headEl.appendChild(mk("b", t("versions.diffOlder") + ": "));
+    headEl.appendChild(mk("span", label(older)));
+    headEl.appendChild(mk("span", "  →  "));
+    headEl.appendChild(mk("b", t("versions.diffNewer") + ": "));
+    headEl.appendChild(mk("span", label(newer)));
+  }
+  versionsDiffText = "";
+  if(bodyEl){
+    bodyEl.innerHTML = "";
+    // Any missing side: one clear message instead of a broken diff. Done still works.
+    const missingNames = [];
+    if(oBody == null) missingNames.push(t("versions.diffOlder"));
+    if(nBody == null) missingNames.push(t("versions.diffNewer"));
+    if(missingNames.length){
+      const box = document.createElement("div"); box.className = "diff-empty";
+      box.textContent = t("versions.diffMissing", missingNames.join(" + "));
+      bodyEl.appendChild(box);
+      if(copyBtn) copyBtn.disabled = true;
+    }else{
+      const aLines = oBody.split(/\r?\n/);
+      const bLines = nBody.split(/\r?\n/);
+      const d = (typeof debugLineDiff === "function") ? debugLineDiff(aLines, bLines) : null;
+      if(d && d.identical){
+        const box = document.createElement("div"); box.className = "diff-empty";
+        box.textContent = t("versions.diffIdentical");
+        bodyEl.appendChild(box);
+        if(copyBtn) copyBtn.disabled = true;
+      }else if(d){
+        const wrap = document.createElement("div"); wrap.className = "diff-body";
+        for(const h of (d.hunks || [])){
+          const line = document.createElement("div");
+          line.className = "diff-line" + (h.t === "add" ? " add" : h.t === "del" ? " del" : h.t === "meta" ? " meta" : "");
+          line.textContent = (h.t === "add" ? "+ " : h.t === "del" ? "− " : "  ") + (h.text == null ? "" : h.text);
+          wrap.appendChild(line);
+        }
+        bodyEl.appendChild(wrap);
+        versionsDiffText = versionsDiffLines(d.hunks);
+        if(copyBtn) copyBtn.disabled = !versionsDiffText;
+      }else{
+        const box = document.createElement("div"); box.className = "diff-empty";
+        box.textContent = t("versions.diffUnavailable");
+        bodyEl.appendChild(box);
+        if(copyBtn) copyBtn.disabled = true;
+      }
+    }
+  }
+  /* Opened on top of the panel. Same rule as the viewer: hide only the siblings that
+     sit LATER in DOM order (they would paint over this overlay); never touch
+     #versionsModal, so Done/✕ here return to Version history. */
+  ["costCardModal", "scenarioModal"].forEach((id)=>{
+    const el = document.getElementById(id);
+    if(el) el.classList.add("hide");
+  });
+  mask.classList.remove("hide");
+}
+function versionsDiffCopy(){
+  if(!versionsDiffText){
+    if(typeof flashStatus === "function") flashStatus(t("versions.diffNothingToCopy"), 2000);
+    return;
+  }
+  if(typeof costCardClipboard === "function"){
+    costCardClipboard(versionsDiffText, t("msg.copied"), "Copy failed");
+    return;
+  }
+  try{ navigator.clipboard.writeText(versionsDiffText); }catch(e){}
+}
+function wireVersionsDiff(){
+  document.getElementById("versionsDiffBtn")?.addEventListener("click", versionsDiffToggle);
+  document.getElementById("versionsDiffClose")?.addEventListener("click", versionsDiffClose);
+  document.getElementById("versionsDiffDone")?.addEventListener("click", versionsDiffClose);
+  document.getElementById("versionsDiffCopy")?.addEventListener("click", versionsDiffCopy);
+  // Backdrop: only when the press started on the mask itself.
+  const mask = document.getElementById("versionsDiffModal");
+  if(mask && !mask.__wired){
+    mask.__wired = true;
+    let downOnMask = false;
+    mask.addEventListener("mousedown", (e)=>{ downOnMask = (e.target === mask); });
+    mask.addEventListener("click", (e)=>{ if(downOnMask && e.target === mask) versionsDiffClose(); downOnMask = false; });
+  }
+  /* Row picks for selection mode, delegated once on the list in the CAPTURE phase.
+     Capture is what lets a tap anywhere on the row (including on the View / Restore /
+     Fork buttons) select instead of acting, only while mode is on. Outside mode this
+     returns immediately and every existing button behaves exactly as before. */
+  const listEl = document.getElementById("versionList");
+  if(listEl && !listEl.__pickWired){
+    listEl.__pickWired = true;
+    listEl.addEventListener("click", (e)=>{
+      if(!versionsPickMode) return;
+      const row = e.target && e.target.closest ? e.target.closest(".version-row") : null;
+      if(!row) return;
+      e.preventDefault();
+      e.stopPropagation();
+      versionsPickRow(row.getAttribute("data-version-id"));
+    }, true);
+    // A row is a div: stop pointerdown from starting a text selection mid-pick.
+    listEl.addEventListener("mousedown", (e)=>{
+      if(!versionsPickMode) return;
+      const row = e.target && e.target.closest ? e.target.closest(".version-row") : null;
+      if(row) e.preventDefault();
+    }, true);
+  }
 }
 function versionLabel(entry){
   if(entry && entry.fullRewrite) return t("versions.rewrite");
@@ -15784,6 +16325,22 @@ function versionDisplayRows(pr){
   }
   return out;
 }
+/* Rows whose snapshot file hydrateDeskHistoryCounts already proved absent: it sets
+   afterLen only for ids it found in the folder listing, so a displayed row with no
+   after and no afterLen never had a history/<id>.html. Hydration still attempts the
+   read for these (nothing is skipped); the set only keeps the diagnostic "missing"
+   counter from being inflated by files that were never written. */
+function versionExpectedMissing(chat, pr){
+  const set = new Set();
+  try{
+    for(const e of versionDisplayRows(pr)){
+      if(!e || !e.id) continue;
+      if(deskHistoryHasBody(e)) continue;
+      if(!(Number(e.afterLen) > 0)) set.add(e);
+    }
+  }catch(err){}
+  return set;
+}
 function renderVersionList(listEl, pr){
   if(!listEl) return;
   listEl.innerHTML = "";
@@ -15797,6 +16354,9 @@ function renderVersionList(listEl, pr){
   const curContent = file ? (file.content||"") : "";
   for(const entry of history){
     const row = document.createElement("div"); row.className = "version-row";
+    // Selection mode (Diff) reads this, and the tap never reaches View/Restore/Fork
+    // because it runs on the row in the capture phase only while mode is on.
+    if(entry && entry.id) row.setAttribute("data-version-id", String(entry.id));
     const isCurrent = (entry.after === curContent);
     if(isCurrent) row.classList.add("is-current");
     const top = document.createElement("div"); top.className = "vr-top";
@@ -15814,6 +16374,12 @@ function renderVersionList(listEl, pr){
     size.textContent = t("versions.sizeFmt", String(beforeN), String(afterN))
       + (entry.assistantTurnId != null ? " · " + t("versions.latestPerTurn") : "");
     const actions = document.createElement("div"); actions.className = "vr-actions";
+    // View first, pulled left by CSS; Restore/Fork keep the right edge.
+    // Opens the read-only viewer WITHOUT closing this panel.
+    const view = document.createElement("button"); view.type = "button"; view.className = "btn view"; view.textContent = t("versions.view");
+    view.title = t("versions.viewHint");
+    view.addEventListener("click", ()=>{ snapshotViewOpen(entry.id); });
+    actions.appendChild(view);
     const restore = document.createElement("button"); restore.type = "button"; restore.className = "btn restore"; restore.textContent = t("versions.restore");
     restore.title = "File only — chat stays. Context divider added.";
     restore.addEventListener("click", ()=>{ versionsClose(); restoreVersion(entry.id); });
@@ -23880,6 +24446,8 @@ function closeAllOverlays(except){
   hide("resetFirstLaunchModal");
   hide("settingsModal");
   hide("versionsModal");
+  hide("snapshotViewModal");
+  hide("versionsDiffModal");
   hide("scenarioModal");
   if(skip !== "chatDebugOverlay"){
     if(typeof chatDebugClose === "function") chatDebugClose();
@@ -24138,6 +24706,8 @@ function init(){
   document.getElementById("codeVersionsBtn")?.addEventListener("click", ()=>versionsOpen());
   document.getElementById("closeVersionsBtn")?.addEventListener("click", versionsClose);
   if(typeof wireCostCardUI === "function") wireCostCardUI();
+  if(typeof wireSnapshotView === "function") wireSnapshotView();
+  if(typeof wireVersionsDiff === "function") wireVersionsDiff();
   document.getElementById("versionsDoneBtn")?.addEventListener("click", versionsClose);
   window.addEventListener("resize", ()=>{ if(codeSubMode === "run") layoutRunRotation(); }, {passive:true});
   document.getElementById("runSaveBtn")?.addEventListener("click", runSaveCurrent);
@@ -25069,6 +25639,10 @@ async function handoffPlanToCode(){
 
   // Notepad / Help: Esc to close
   window.addEventListener("keydown",(e)=>{
+    // Snapshot viewer sits on top of Version history: Esc closes it FIRST and
+    // nothing else, so the panel underneath survives.
+    if(e.key==="Escape" && typeof versionsDiffIsOpen === "function" && versionsDiffIsOpen()){ e.preventDefault(); versionsDiffClose(); return; }
+    if(e.key==="Escape" && typeof snapshotViewIsOpen === "function" && snapshotViewIsOpen()){ e.preventDefault(); snapshotViewClose(); return; }
     if(e.key==="Escape" && isHelpOpen()){ closeHelp(); return; }
     if(e.key==="Escape" && isSearchOpen()){ closeSearch(); return; }
     if(e.key==="Escape" && isNotepadOpen()){
