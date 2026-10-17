@@ -5907,6 +5907,14 @@ function chatDiskWarn(what, err){
    the serializer is faithful, so the only way to write a shell is to hand it a chat
    with no text. Refusing here means a shell can never overwrite a good file. */
 function chatHasWritableContent(chat){
+  /* A RAG chat IS its source vault: sources[] holds the rows (and the media/ fileRefs
+     those rows point at), while its messages may legitimately still be empty — the RAG
+     welcome note is only seeded AFTER the ingest that follows the first
+     ragSourcesPersist(). Judging such a chat by messages alone called it "empty" and
+     deleted its body on every early persist. A non-empty sources[] therefore counts as
+     writable content on its own. Reads only; never mutates the chat. */
+  const sources = (chat && Array.isArray(chat.sources)) ? chat.sources : null;
+  if(sources && sources.length > 0) return true;
   const msgs = (chat && Array.isArray(chat.messages)) ? chat.messages : null;
   if(!msgs || !msgs.length) return false;
   for(const m of msgs){
@@ -5934,7 +5942,11 @@ async function chatPersistNow(chat){
   // re-hydrated and the deleted messages come back.
   if(!chatHasWritableContent(chat)){
     chatDiskWarn("empty chat " + name, null);
-    try{ if(typeof chatBodyRemove === "function") chatBodyRemove(chat); }catch(e){}
+    // Awaited on purpose: the delete must be finished before this call returns, so a
+    // persist queued right behind it (a debounce, a flush, a later sources/note write)
+    // cannot have its freshly written body removed by an orphan delete that was still
+    // in flight. Awaiting is also what makes the surrounding try/catch real.
+    try{ if(typeof chatBodyRemove === "function") await chatBodyRemove(chat); }catch(e){}
     return 0;
   }
   let json = "";
