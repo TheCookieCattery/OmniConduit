@@ -19346,6 +19346,31 @@ function deskAssistantContentForModel(chat, m){
   const marker = "[Full HTML is kept on the project desk as index.html — read it with view_file; it is not inlined here.]";
   return (lead && lead.length <= 200) ? (lead + " " + marker) : marker;
 }
+/* Persistent "search if you must" instruction, wired as ONE role:"system" node placed
+   immediately before the newest user message (the CANON slot), never in message[0].
+   Two cache rules, both enforced here and nowhere else:
+     1. It appears only AFTER the first user/model exchange — an assistant turn must
+        already exist in the transcript — so turn 1 is unchanged.
+     2. Its bytes are constant across turns. The only volatile part is
+        chat.searchNoteTime, frozen ONCE on first emit (same pattern as chat.liveStamp
+        in stampLiveDateOnce) and reused verbatim after that; the rest is literals.
+   Never written to chat.messages; wire clones only. Returns null when not yet due. */
+const SEARCH_FALLBACK_NOTE = [
+  "AFTER THE FIRST USER MESSAGE: if you cannot answer the question from existing knowledge, use web_search (max 3 times total). Otherwise answer directly.",
+  "This instruction was injected at: "
+].join("\n");
+function searchFallbackWireBlock(chat){
+  if(!chat || !Array.isArray(chat.messages)) return null;
+  let sawAssistant = false;
+  for(const m of chat.messages){
+    if(m && m.role === "assistant"){ sawAssistant = true; break; }
+  }
+  if(!sawAssistant) return null;              // turn 1: nothing injected
+  if(!chat.searchNoteTime){
+    chat.searchNoteTime = new Date().toISOString();  // frozen once per chat
+  }
+  return { role: "system", content: SEARCH_FALLBACK_NOTE + chat.searchNoteTime };
+}
 function buildOpenAIMessages(chat, opts){
   opts = opts || {};
   const replayReasoning = !!opts.replayReasoning;
@@ -19434,6 +19459,18 @@ function buildOpenAIMessages(chat, opts){
       // No user message yet -> nothing to anchor before, so skip entirely.
       if(insertAt >= 0) out.splice(insertAt, 0, canonBlock);
     }
+  }
+  // After the FIRST user/model exchange, ONE persistent system node rides immediately
+  // before the newest user message — same splice as CANON above, so message[0], the
+  // RAG pack and the whole earlier transcript keep their exact bytes and indexes. The
+  // node is skipped until an assistant turn exists, and its bytes are fixed by
+  // constants + the once-per-chat chat.searchNoteTime (stampLiveDateOnce pattern), so
+  // later turns re-send identical prefix bytes instead of re-pricing them.
+  const searchNote = searchFallbackWireBlock(chat);
+  if(searchNote){
+    const insertAt = (typeof continuityLastUserIndex === "function")
+      ? continuityLastUserIndex(out) : -1;
+    if(insertAt >= 0) out.splice(insertAt, 0, searchNote);
   }
   // 丢弃错误轮次后可能留下连续 user 消息；部分本地 chat template
   // （Gemma / Mistral 系）会直接报 "roles must alternate"。合并掉。
