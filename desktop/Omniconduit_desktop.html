@@ -3413,6 +3413,8 @@ const I18N = {
     "thinking.streaming.hidden":"Thinking… (content hidden)",
     "thinking.done":"Thinking",
     "thinking.done.hidden":"Thinking · hidden",
+    "search.streaming":"Web searching\u2026",
+    "search.done":"Web searched",
     "scroll.bottom.title":"Scroll to latest",
     "scroll.bottom.aria":"Scroll to latest content",
     "composer.input.placeholder":"Plan mode — design your micro-app. Long-press empty send to hand off finalized specs to Code mode.",
@@ -4153,6 +4155,8 @@ const I18N = {
     "thinking.streaming.hidden":"思考中…（内容已隐藏）",
     "thinking.done":"思考过程",
     "thinking.done.hidden":"思考过程·已隐藏",
+    "search.streaming":"联网搜索中…",
+    "search.done":"已联网搜索",
     "scroll.bottom.title":"滚到最新",
     "scroll.bottom.aria":"滚到最新内容",
     "composer.input.placeholder":"规划模式 —— 设计你的微应用。长按空发送，把定稿的规格交给代码模式。",
@@ -13804,6 +13808,12 @@ function renderMessageEl(m, idx){
     if(showContent) det.querySelector(".thinking-content").textContent = m.reasoning;
     slot.appendChild(det);
   }
+  // render existing web-search indicator (历史消息), appended after the thinking panel
+  if(m.role==="assistant" && Number(m.searchCount) > 0){
+    div.querySelector(".thinking-slot").appendChild(
+      buildSearchPanel(false, Number(m.searchMs) || 0, m.searchQuery || "")
+    );
+  }
   const contentEl = div.querySelector(".content");
   // virtualized content: messages with i18nKey re-translate at render time
   const liveContent = m.i18nKey ? t(m.i18nKey) : (m.content || "");
@@ -13948,7 +13958,7 @@ async function regenerateAssistant(idx){
   if(regenRevert && regenRevert.reverted && typeof deskNote === "function"){
     deskNote(chat, "Desk reverted to before assistant #" + idx + " (" + regenRevert.path + ", " + regenRevert.bytes + " bytes). Regenerating.");
   }
-  const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
+  const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now(), searchMs:0, searchQuery:"", searchCount:0 };
   chat.messages.push(aiMsg);
   saveState(); renderMessages();
   await streamResponse(chat, aiMsg, sel);
@@ -14170,7 +14180,7 @@ async function sendMessage(){
     chat.title = clipChatTitle(text || userMsg.attachments[0]?.name || t("chat.new.default"), 48);
   }
 
-  const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
+  const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now(), searchMs:0, searchQuery:"", searchCount:0 };
   chat.messages.push(aiMsg);
   saveState(); renderChatList(); renderMessages(); updateTopBar();
 
@@ -14380,6 +14390,90 @@ function isRetryableLLM(err){
   return false;                                  // 4xx, auth, parse errors → don't hammer
 }
 
+/* -------- Web-search indicator (mirrors the thinking bubble) --------
+   The search bubble is a second <details class="thinking-panel"> mounted in the
+   same .thinking-slot. It reuses the existing .thinking-panel / summary / .dot /
+   .streaming / .thinking-content rules, so it looks identical to the thinking
+   bubble and the two coexist (thinking holds history, this holds the live state).
+   "Still searching" = the .streaming class, exactly as thinking uses it. */
+function searchQueryFromArgs(rawArgs){
+  try{
+    const a = typeof rawArgs === "string" ? JSON.parse(rawArgs || "{}") : (rawArgs || {});
+    if(!a || typeof a !== "object") return "";
+    return String(a.query || a.q || "").trim();
+  }catch{ return ""; }
+}
+/* Tavily fetch (basic or advanced) passes a page URL, not a query. Mirrors
+   runTavilyExtract's own arg parsing so the box shows the same target URL. */
+function fetchUrlFromArgs(rawArgs){
+  try{
+    const a = typeof rawArgs === "string" ? JSON.parse(rawArgs || "{}") : (rawArgs || {});
+    if(!a || typeof a !== "object") return "";
+    return String(a.url || (Array.isArray(a.urls) ? a.urls[0] : a.urls) || a.link || "").trim();
+  }catch{ return ""; }
+}
+/* Which dispatches belong in the web-search box. web_search covers Tavily search
+   and the native engines; web_fetch/extract cover Tavily basic + advanced extract. */
+function isWebSearchTool(name){
+  return name === "web_search" || name === "web_fetch" || name === "extract";
+}
+/* Every search in one turn keeps its own line. The history rides in the existing
+   newline-free searchQuery field as \n-separated lines (newest last), so old stored
+   messages that hold a single query still render exactly as before. */
+function appendSearchQuery(prev, query){
+  const q = String(query || "").trim();
+  if(!q) return prev || "";
+  const base = String(prev || "").replace(/\s+$/,"");
+  return base ? (base + "\n" + q) : q;
+}
+function searchQueryLines(query){
+  return String(query || "").split("\n").map(s => s.trim()).filter(Boolean);
+}
+function buildSearchPanel(streaming, ms, query){
+  const panel = document.createElement("details");
+  panel.className = "thinking-panel search-panel" + (streaming ? " streaming" : "");
+  panel.open = streaming;
+  const label = streaming ? t("search.streaming") : t("search.done");
+  panel.innerHTML = `<summary><span class="dot"></span><span class="label">${escapeHtml(label)}</span></summary><div class="thinking-content"></div>`;
+  if(!streaming){
+    panel.querySelector(".label").textContent = `${label}${ms?` · ${(ms/1000).toFixed(1)}s`:""}`;
+  }
+  const lines = searchQueryLines(query);
+  if(lines.length){
+    panel.querySelector(".thinking-content").textContent = lines.join("\n");
+    if(!streaming) panel.open = false;
+  }
+  return panel;
+}
+/* Paint (or advance) the search bubble on the live last message. Reads
+   aiMsg.searchCount / searchMs / searchQuery, so it is idempotent. */
+function paintSearchIndicator(chatId, aiMsg, streaming){
+  if(!chatId || !aiMsg) return;               // no live message (non-streaming caller)
+  if(state.activeChatId !== chatId) return;   // background chat: data only
+  const msgEl = document.querySelector(".messages .msg-wrap .msg:last-child");
+  if(!msgEl) return;
+  const slot = msgEl.querySelector(".thinking-slot");
+  if(!slot) return;
+  let panel = slot.querySelector(".search-panel");
+  if(streaming){
+    if(!panel){
+      panel = buildSearchPanel(true, 0, aiMsg.searchQuery);
+      slot.appendChild(panel);
+    }else{
+      panel.classList.add("streaming");
+      panel.open = true;
+      panel.querySelector(".label").textContent = t("search.streaming");
+      const tc = panel.querySelector(".thinking-content");
+      if(tc) tc.textContent = searchQueryLines(aiMsg.searchQuery).join("\n");
+    }
+  }else{
+    if(!panel) return;
+    const fresh = buildSearchPanel(false, aiMsg.searchMs, aiMsg.searchQuery);
+    fresh.replaceWith ? panel.replaceWith(fresh) : slot.replaceChild(fresh, panel);
+  }
+  maybeAutoScroll();
+}
+
 async function streamResponse(chat, aiMsg, modelId){
   const [provider, model] = modelId.split("::");
   aiMsg.modelId = modelId;
@@ -14422,13 +14516,13 @@ async function streamResponse(chat, aiMsg, modelId){
       const due0 = !st0 || !st0.lastUiAt || (now0 - st0.lastUiAt) >= int0;
       const reasonDue = !st0 || !st0._lastReasonUi || (now0 - (st0._lastReasonUi||0)) >= int0;
       // Still allow first thought panel creation
-      const needThoughtChrome = aiMsg.thought && !document.querySelector(".messages .msg-wrap .msg:last-child .thinking-panel");
+      const needThoughtChrome = aiMsg.thought && !document.querySelector(".messages .msg-wrap .msg:last-child .thinking-panel:not(.search-panel)");
       if(!due0 && !reasonDue && !needThoughtChrome) return;
     }
     const msgEl = document.querySelector(".messages .msg-wrap .msg:last-child");
     if(!msgEl) return;
     const body = msgEl.querySelector(".body");
-    let panel = body.querySelector(".thinking-panel");
+    let panel = body.querySelector(".thinking-panel:not(.search-panel)");
     // 思考指示：只要模型在思考就显示（无论开关）
     if(aiMsg.thought){
       if(!panel){
@@ -14508,8 +14602,8 @@ async function streamResponse(chat, aiMsg, modelId){
     if(!onActive()) return;
     const msgEl = document.querySelector(".messages .msg-wrap .msg:last-child");
     if(!msgEl) return;
-    const panel = msgEl.querySelector(".thinking-panel");
-    if(panel) panel.remove();
+    // Remove both indicators: the thinking panel and the web-search panel.
+    msgEl.querySelectorAll(".thinking-panel").forEach(p => p.remove());
     const c = msgEl.querySelector(".content");
     if(c) c.innerHTML = `<span class="typing-dots" aria-label="${escapeHtml(t("waiting.aria"))}"><span></span><span></span><span></span></span>`;
   };
@@ -14559,7 +14653,7 @@ async function streamResponse(chat, aiMsg, modelId){
     const useNative = await pickLocalProtocol(cfg);
     runOnce = useNative
       ? (signal)=>callOllamaNative({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onTruncated})
-      : (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider:"ollama", onTruncated});
+      : (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider:"ollama", onTruncated, aiMsg});
   }else if(isOpenAICompatProvider(provider)){
     // DeepSeek search (webSearch OFF) now runs on Chat Completions with the
     // host-executed web_search tool, so the Responses runner is never selected for
@@ -14572,7 +14666,7 @@ async function streamResponse(chat, aiMsg, modelId){
     if(dsNative && typeof callDeepSeekResponses === "function"){
       runOnce = (signal)=>callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated});
     }else{
-      runOnce = (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider, onTruncated});
+      runOnce = (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider, onTruncated, aiMsg});
     }
   }else if(provider==="claude"){
     runOnce = (signal)=>callClaude({cfg, model, chat, signal, onContent, onReasoning, onTruncated});
@@ -14596,6 +14690,7 @@ async function streamResponse(chat, aiMsg, modelId){
   for(let attempt=1; attempt<=maxAttempts; attempt++){
     // Reset accumulation + indicators for this attempt.
     aiMsg.content = ""; aiMsg.reasoning = ""; aiMsg.thought = false; aiMsg.reasoningMs = 0;
+    aiMsg.searchMs = 0; aiMsg.searchQuery = ""; aiMsg.searchCount = 0;
     aiMsg.error = false;
     // A retry re-asks the model, so last attempt's cut-off verdict is void.
     aiMsg.truncated = false;
@@ -14680,7 +14775,7 @@ async function streamResponse(chat, aiMsg, modelId){
   if(onActive()){
     const msgEl = document.querySelector(".messages .msg-wrap .msg:last-child");
     if(msgEl){
-      const panel = msgEl.querySelector(".thinking-panel");
+      const panel = msgEl.querySelector(".thinking-panel:not(.search-panel)");
       if(panel){
         panel.classList.remove("streaming");
         panel.open = false;
@@ -18937,7 +19032,7 @@ async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onRea
   if(incompleteReason === "max_output_tokens"){ if(typeof onTruncated === "function") onTruncated(); }
   else if(incompleteReason === "content_filter") onContent("\n\n> ⚠️ " + t("msg.blocked"));
 }
-async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider, onTruncated}){
+async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider, onTruncated, aiMsg}){
   const url = normalizeBase(cfg.base, provider) + "/chat/completions";
   const onKimi = provider === "kimi" || isMoonshotEndpoint(cfg.base) || /kimi|moonshot/i.test(model||"");
   const onDeepSeek = isDeepSeekEndpoint(cfg.base);
@@ -19178,7 +19273,23 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     });
     messages.push(assistantMsg);
     for(const tc of assistantMsg.tool_calls){
+      // Web-search indicator: mirror the thinking bubble for a web_search dispatch.
+      // aiMsg is absent on the non-streaming callers (cost card, RAG ask), which have
+      // no live message to paint — the guard keeps those calls byte-for-byte unchanged.
+      const _isSearch = !!aiMsg && isWebSearchTool(tc.function.name);
+      const _searchStart = _isSearch ? Date.now() : 0;
+      if(_isSearch){
+        aiMsg.searchCount = (Number(aiMsg.searchCount) || 0) + 1;
+        // Append, never overwrite: one line per search, newest last.
+        aiMsg.searchQuery = appendSearchQuery(aiMsg.searchQuery,
+          searchQueryFromArgs(tc.function.arguments) || fetchUrlFromArgs(tc.function.arguments));
+        paintSearchIndicator(chat && chat.id, aiMsg, true);
+      }
       const result = await resolveToolResult((harnessPack && harnessPack.kind) || (search && search.kind), tc.function.name, tc.function.arguments, cfg, chat, model);
+      if(_isSearch){
+        aiMsg.searchMs = (Number(aiMsg.searchMs) || 0) + Math.max(0, Date.now() - _searchStart);
+        paintSearchIndicator(chat && chat.id, aiMsg, false);
+      }
       try{
         toolDebug.chatTools = (toolDebug.chatTools || 0) + 1;
         const failed = result && typeof result === "object" && result.ok === false;
@@ -19263,7 +19374,20 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
       }));
       messages.push(assistantMsg);
       for(const tc of assistantMsg.tool_calls){
+        const _isSearch2 = !!aiMsg && isWebSearchTool(tc.function.name);
+        const _searchStart2 = _isSearch2 ? Date.now() : 0;
+        if(_isSearch2){
+          aiMsg.searchCount = (Number(aiMsg.searchCount) || 0) + 1;
+          // Append, never overwrite: one line per search, newest last.
+          aiMsg.searchQuery = appendSearchQuery(aiMsg.searchQuery,
+            searchQueryFromArgs(tc.function.arguments) || fetchUrlFromArgs(tc.function.arguments));
+          paintSearchIndicator(chat && chat.id, aiMsg, true);
+        }
         const result = await resolveToolResult(harnessPack.kind, tc.function.name, tc.function.arguments, cfg, chat, model);
+        if(_isSearch2){
+          aiMsg.searchMs = (Number(aiMsg.searchMs) || 0) + Math.max(0, Date.now() - _searchStart2);
+          paintSearchIndicator(chat && chat.id, aiMsg, false);
+        }
         try{
           toolDebug.chatTools = (toolDebug.chatTools || 0) + 1;
           const failed = result && typeof result === "object" && result.ok === false;
@@ -24794,7 +24918,7 @@ async function handoffPlanToCode(){
   const userMsg = { role:"user", content:prompt, time:Date.now(), isHandoff:true };
   if(typeof stampUserSessionTag === "function") stampUserSessionTag(chat, userMsg);
   chat.messages.push(userMsg);
-  const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now() };
+  const aiMsg = { role:"assistant", content:"", reasoning:"", reasoningMs:0, thought:false, time:Date.now(), searchMs:0, searchQuery:"", searchCount:0 };
   chat.messages.push(aiMsg);
   // Do NOT overwrite Plan session's preferred model with the Code model.
   saveState(); renderChatList(); renderMessages(); updateTopBar();
