@@ -2428,6 +2428,17 @@ const RAG_NEIGHBOR_PAGES = 1;
    at the render site — there is no compiled-in limit. RAG_PDF_RENDER_SCALE stays the
    render scale; the JPEG quality rides the existing Image upload quality preset. */
 const RAG_PDF_RENDER_SCALE = 2;
+/* Resume memory bound. Only the last N page JPEGs are held on the source once a page is
+   persisted; earlier pages keep their text but their image data is cleared. A kill then
+   reuses the most recent pages without the heap holding one JPEG per page — 340 pages at
+   ~300 KB each is ~100 MB of base64 strings. 0 still resumes (text only). */
+const RAG_PDF_IMAGE_RESUME_LIMIT = 12;
+/* Checkpoint cadence. Every page used to trigger ragSourcesPersist, i.e. a full
+   saveState() + per-chat file write 340 times, each one serializing the whole growing
+   vault. Now the pages accumulate in memory and the checkpoint fires only every N pages
+   that finish the rail, plus once at the end of the loop. A kill therefore loses at most
+   N-1 pages of vision work, and never more than one checkpoint behind. */
+const RAG_PDF_CHECKPOINT_EVERY = 10;
 /* The PDF vision job. Exact and closed: transcribe what is written, then describe every
    picture under its own [image] marker. No breed notes, no captions the page does not
    have, no paraphrase, and no essay — a picture gets a few lines, not a rewrite. */
@@ -5005,8 +5016,34 @@ let pendingAttachments = []; // {kind:'image'|'file', name, mime, dataUrl?, text
 // 这样不同会话的输出互不干扰，可以同时进行。
 const activeStreams = new Map();
 
-/* -------- Screen Wake Lock (keep phone awake during long streams) -------- */
+/* -------- Screen Wake Lock (keep phone awake during long streams AND ingests) --------
+   The lock is held while either reason is live:
+     · activeStreams  — a chat reply is streaming;
+     · activeIngests  — a RAG ingest is running (the PDF render+vision loop is minutes
+                        of work with no stream, so it needs its own reason, or the screen
+                        dims mid-ingest and the page goes hidden — which is exactly what
+                        makes the platform drop the lock).
+   Every acquire and every release goes through syncWakeLock(), which tests BOTH
+   reasons, so a stream ending never drops the lock out from under a running ingest and
+   a finishing ingest never drops it out from under a running stream. */
 let _wakeLock = null;
+const activeIngests = new Set();
+function wakeLockWanted(){
+  return activeStreams.size > 0 || activeIngests.size > 0;
+}
+function syncWakeLock(){
+  if(wakeLockWanted()) acquireWakeLock();
+  else releaseWakeLock();
+}
+/* Mark ONE ingest live (key) or, with live=false, finished. Idempotent, and the lock is
+   re-derived from the full set, so a double start or a stray finish both settle right. */
+function wakeIngestMark(key, live){
+  const k = String(key || "");
+  if(!k) return;
+  if(live) activeIngests.add(k);
+  else activeIngests.delete(k);
+  syncWakeLock();
+}
 async function acquireWakeLock(){
   try{
     if(!("wakeLock" in navigator)) return;
@@ -5020,7 +5057,9 @@ function releaseWakeLock(){
   _wakeLock = null;
 }
 document.addEventListener("visibilitychange", ()=>{
-  if(document.visibilityState === "visible" && activeStreams.size > 0) acquireWakeLock();
+  /* Re-acquire for EITHER reason: the platform drops the lock whenever the page hides,
+     so coming back to a still-running ingest must take it again just like a stream. */
+  if(document.visibilityState === "visible" && wakeLockWanted()) acquireWakeLock();
   // Shadow copy: flush pending chat writes immediately when the page hides, so a
   // backgrounded/killed WebView does not lose the last turn's disk copy. Skipping the
   // debounce here is deliberate. Never throws. The ready flag also stops this firing
@@ -5221,7 +5260,7 @@ function streamStart(chatId, controller, phase){
     lastUiMs: 0,
     startedAt: Date.now()
   });
-  acquireWakeLock();
+  syncWakeLock();
   if(state.activeChatId === chatId) syncComposerUI();
   renderChatList();
 }
@@ -5233,7 +5272,8 @@ function streamPhase(chatId, phase){
 }
 function streamEnd(chatId){
   activeStreams.delete(chatId);
-  if(activeStreams.size === 0) releaseWakeLock();
+  /* Re-derived, not "if no stream": an ingest may still be holding the lock. */
+  syncWakeLock();
   if(state.activeChatId === chatId) syncComposerUI();
   renderChatList();
   // HUD stays briefly if final render updates it; otherwise clear soon
@@ -8211,6 +8251,11 @@ function ragVaultRender(){
          page to name: "reading…" then "reading page 3" then "reading page 3/12". */
       if(pageN > 0) parts.push((pageT > 0) ? t("rag.progress.pageOf", pageN, pageT) : t("rag.progress.page", pageN));
       else parts.push(st);
+      /* Pages already read and SAVED (a resumed pass starts at the first one missing), so
+         the row says "✓ 3" beside the live counter instead of looking like it restarted
+         from nothing. Empty for a first pass: nothing is saved yet. */
+      const saved = ragPdfProgressPages(s).length;
+      if(saved > 0 && pageN < saved) parts.push("✓ " + saved);
     }else if(liveStatus === RAG_STATUS_READY && Array.isArray(s.pages) && s.pages.length){
       /* Ready replaces the bare "ready" word and the old separate pages line with one
          page-count fragment. The fragment must NOT repeat the kind word: the kind is
@@ -9849,8 +9894,14 @@ async function ragHashOf(text){
 /* Read a stored file source back as text (or as an image for the vision pass).
    Desktop reads through the SAME OPFS path chat attachments already use.
    `modelId` and `signal` are threaded in only for the PDF path, which needs a vision
-   call per page; every other branch ignores them. */
-async function ragReadSourceFile(src, modelId, signal){
+   call per page. `ctx` is the incremental-persistence context, also PDF-only:
+   { chat, resume } — `chat` is the owner of the row whose per-page flush goes through
+   ragSourcesPersist, and `resume` says the PDF loop may skip pages this source already
+   holds (only set when the caller's hash matches the row's). Every other branch ignores
+   all three. */
+async function ragReadSourceFile(src, modelId, signal, ctx){
+  const chatRef = (ctx && ctx.chat) || null;
+  const resume = !!(ctx && ctx.resume);
   const out = { ok:false, text:"", image:null, mime:"", error:"" };
   const name = src && (src.fileRef || src.name);
   if(!name){ out.error = "no file ref"; return out; }
@@ -9923,10 +9974,46 @@ async function ragReadSourceFile(src, modelId, signal){
       /* JPEG quality rides the existing Image upload quality preset — no PDF-only knob. */
       const jpegQuality = (typeof imagePreset === "function") ? imagePreset().quality : 0.82;
       const pages = [];
+      /* ---- RESUME ----------------------------------------------------------------
+         A re-entered run for the SAME hash skips every page it already holds a
+         transcript for, and continues at the first missing one. `resume` is false for a
+         fresh source, for different bytes (the hash is compared by the caller), and
+         whenever `ragPdfDropProgressPages` was called — so a failed row's retry is one
+         clean whole-document pass, exactly as before. */
+      const existing0 = Array.isArray(src.pages) ? src.pages : [];
+      const done = new Set();
+      let resumed = 0;
+      /* Pages that came through the rail since the last checkpoint. Local to this pass on
+         purpose: it drives the write cadence only, never what counts as done. */
+      let pagesSinceCheckpoint = 0;
+      for(const p of existing0){
+        if(ragPdfPageIsDone(p)) done.add(Number(p.index));
+      }
+      const canResume = !!resume;
+      const carried = canResume ? [] : null;
+      for(const p of existing0){
+        if(!p || !Number.isFinite(Number(p.index))) continue;
+        const n0 = Number(p.index);
+        if(n0 < 1 || n0 > last) continue;
+        /* Skip pages that are done. A page that is NOT done is retried by the loop, so
+           it must not be carried over — it would otherwise be stored twice. */
+        if(canResume && done.has(n0)) carried.push(p);
+      }
+      resumed = carried ? carried.length : 0;
+      if(resumed){
+        /* Re-seed with what was already read, in page order, so the returned array is
+           the same shape a whole run would have produced. */
+        carried.sort((a, b)=>Number(a.index) - Number(b.index));
+        for(const p of carried) pages.push(p);
+        ragIngestProgress(src, { page: resumed, total: total });
+      }
       for(let n = 1; n <= last; n++){
         /* Live progress: the total is known here, before page 1 is rendered, so the
            row can say "reading page 1/42…" from the very first page. */
         ragIngestProgress(src, { page: n, total: total });
+        /* Already read on an earlier pass and still persisted: never re-render it.
+           A page that FAILED is not in `done`, so it is retried here like any other. */
+        if(canResume && done.has(n)) continue;
         /* PER-PAGE RAIL: a page that will not render, or whose vision call throws, is
            marked not read and the loop CONTINUES. Nothing is invented for it and there
            is no retry in this pass — Reread failed is the retry. Never a text fallback. */
@@ -9943,46 +10030,109 @@ async function ragReadSourceFile(src, modelId, signal){
           jpeg = canvas.toDataURL("image/jpeg", jpegQuality);
           if(!jpeg || jpeg.length < 32) throw new Error("render produced no image");
         }catch(e){
-          pages.push(ragPdfFailedPage(n, "render failed", ""));
+          /* Render failed: the page is not re-sent, but it is still stored as not read so
+             the row and Reread failed agree with what this pass saw. It goes through the
+             SAME checkpoint cadence as a page that was read — this branch continues the
+             loop, so it must not bypass the counter or the batch would never advance. */
+          const failed = ragPdfFailedPage(n, "render failed", "");
+          pages.push(failed);
+          ragPdfStorePage(src, failed, ragPdfPageIsDone(failed));
+          pagesSinceCheckpoint++;
+          if(pagesSinceCheckpoint >= RAG_PDF_CHECKPOINT_EVERY){
+            pagesSinceCheckpoint = 0;
+            try{ await ragSourcesPersist(chatRef); }catch(e2){ console.warn("[ragIngestSource] checkpoint", e2); }
+          }
+          ragPdfPruneImages(src, []);
           continue;
         }
         /* Render worked. A vision throw still keeps the JPEG on the failed page. */
         let transcript = "";
+        let ok = false;
         try{
           transcript = await oneShotLLM(modelId, RAG_PDF_VISION_SYS, RAG_PDF_VISION_USR, signal, {
             think:"off", effort:"low", noStream:true, images:[jpeg],
             onUsage: (u)=>ragAccumulateUsage(src, u, modelId)
           });
+          ok = true;
         }catch(e){
           pages.push(ragPdfFailedPage(n, "vision failed", jpeg));
-          continue;
         }
         transcript = String(transcript || "").trim();
-        /* The JPEG did not reach the model: it refused for want of an image. That is a
-           vision failure, NOT a transcript — keep the JPEG, mark not read, and never let
-           the gloss pass describe the refusal. */
-        if(ragPdfReplyIsNoImage(transcript)){
-          pages.push(ragPdfFailedPage(n, "vision failed", jpeg));
-          continue;
+        if(ok){
+          /* The JPEG did not reach the model: it refused for want of an image. That is a
+             vision failure, NOT a transcript — keep the JPEG, mark not read, and never let
+             the gloss pass describe the refusal. */
+          if(ragPdfReplyIsNoImage(transcript)){
+            pages.push(ragPdfFailedPage(n, "vision failed", jpeg));
+          }else{
+            /* A page is text when the vision pass returned words. "figure" is NOT set just
+               because the text came from vision — only a page with no words at all is a
+               figure, and even then the JPEG is kept. */
+            const words = ragCountUnits(transcript) > 0 && !/^FIGURE$/i.test(transcript);
+            pages.push({
+              index: n,
+              text: words ? transcript : "",
+              overlap: "",
+              figure: !words,
+              transcript: words ? transcript : "FIGURE",
+              situating: "",
+              image: jpeg
+            });
+          }
         }
-        /* A page is text when the vision pass returned words. "figure" is NOT set just
-           because the text came from vision — only a page with no words at all is a
-           figure, and even then the JPEG is kept. */
-        const words = ragCountUnits(transcript) > 0 && !/^FIGURE$/i.test(transcript);
-        pages.push({
-          index: n,
-          text: words ? transcript : "",
-          overlap: "",
-          figure: !words,
-          transcript: words ? transcript : "FIGURE",
-          situating: "",
-          image: jpeg
-        });
+        /* ---- WRITE THIS PAGE ONTO THE SOURCE (memory only) ----
+           The page goes onto src.pages immediately so the checkpoint below and the heap
+           prune both see it, but the SAVE is not per-page any more: it fires only every
+           RAG_PDF_CHECKPOINT_EVERY pages. A page that FAILED is recorded too (notRead), so
+           the row and Reread failed agree with what the first pass saw. */
+        const stored = pages[pages.length - 1];
+        ragPdfStorePage(src, stored, ragPdfPageIsDone(stored));
+        /* ---- CHECKPOINT EVERY 10 PAGES ----
+           ragSourcesPersist is the one save path and it does BOTH copies: saveState()
+           (localStorage) and flushChatToDisk() (the per-chat JSON file on disk). Doing it
+           per page meant 340 full-vault serializations; batching it means the same resume
+           guarantee for a tenth of the writes. The count is of pages that came through the
+           rail in this pass, not of page numbers, so a resumed run checkpoints on the same
+           cadence as a fresh one. */
+        pagesSinceCheckpoint++;
+        if(pagesSinceCheckpoint >= RAG_PDF_CHECKPOINT_EVERY){
+          pagesSinceCheckpoint = 0;
+          try{
+            await ragSourcesPersist(chatRef);
+          }catch(e){ console.warn("[ragIngestSource] checkpoint", e); }
+        }
+        /* Bound the heap every page, not only on a checkpoint: an unwritten page still
+           holds its JPEG until its batch is flushed, so the prune runs on whatever is
+           stored so far. Clears base64 only — text, transcript and figure stay. */
+        ragPdfPruneImages(src, []);
       }
+      /* THE END-OF-LOOP CHECKPOINT. Always runs, so the last partial batch (up to 9 pages
+         on a run that finished, and the same on one whose tail all failed) is on disk
+         before the gloss pass and the hash/index work begin. On a kill this is the one that
+         leaves pages 331–340 saved after a checkpoint at 330; without it a clean finish
+         would hand the caller pages it never wrote. */
+      try{
+        await ragSourcesPersist(chatRef);
+      }catch(e){ console.warn("[ragIngestSource] final checkpoint", e); }
       /* ALL pages failed is the only full abort. One page read = the row is usable. */
       const readAny = pages.some(p => p && !p.notRead);
-      if(!readAny){
+      /* NOTHING READ, BUT SOMETHING ALREADY SAVED. A resumed run whose remaining pages
+         all failed still read pages earlier — those are on the source and must not be
+         handed to the caller's abort-and-mark-failed path, or a good partial ingest would
+         be thrown away because the retry tail failed. The caller keeps what is stored. */
+      const resumable = !readAny && resumed > 0 &&
+        (Array.isArray(src.pages) ? src.pages.some(p => p && !p.notRead) : false);
+      if(!readAny && !resumable){
         out.error = "no PDF page could be read";
+        return out;
+      }
+      if(resumable){
+        /* The row keeps the pages it already has; the caller does not re-assign them.
+           `resumable` tells ragIngestSource to skip the page hand-off entirely. */
+        out.resumable = true;
+        out.pdfPages = total;
+        out.pdfCapped = total > last;
+        out.ok = true;
         return out;
       }
       out.pages = pages;
@@ -10027,6 +10177,130 @@ function ragPdfFailedPage(n, why, jpeg){
     notRead: true,
     notReadWhy: /vision/i.test(String(why)) ? "vision failed" : "render failed"
   };
+}
+/* ---------------- Incremental PDF page persistence (resume across a kill) -----------
+   The PDF loop used to build pages[] in memory and hand it over only after the LAST
+   page, so a kill at page 339 threw away 339 pages of paid vision work. Now every page
+   that finishes the rail is written onto src.pages immediately, and the whole source is
+   CHECKPOINTED to disk every RAG_PDF_CHECKPOINT_EVERY pages plus once at the end of the
+   loop — so a kill at page 337 leaves a checkpoint covering pages 1-330, and a later
+   ingest for the same hash resumes at the first page it does not have.
+
+   The index (`ragPdfProgressPages`) is the part that SURVIVES the success path, because
+   it is the only thing that says "already done" when `statusHashReady` is true. On a
+   failure it is wiped WITH the pages (same terminal rule as progressPage: a failed row
+   keeps nothing), so the retry is one clean whole-document pass. */
+function ragPdfDropProgressPages(src){
+  if(!src) return;
+  delete src.progressPages;
+}
+/* Promote the loop's done list onto the READY row. Only a set that covers every page on
+   a source marked ready is kept: anything else (a partial row, a non-PDF row) carries the
+   list as "not fully read", so a later ingest cannot take the whole-document hash skip.
+
+   COVERAGE is tested on the raw list, not on the filtered one: a row whose page count
+   shrank against a list that used to cover it (pages removed by hand) must NOT be
+   promoted back — the pages that went away were never read again, so the row is no
+   longer whole and the next ingest has to re-read it. */
+function ragPdfSyncProgressPages(src){
+  if(!src) return;
+  const pages = Array.isArray(src.pages) ? src.pages : [];
+  const raw = Array.isArray(src.progressPages) ? src.progressPages : [];
+  const have = new Set(pages.map(p => Number(p && p.index)).filter(n => isFinite(n)));
+  const done = raw.map(Number).filter(n => have.has(n));
+  const covers = raw.length === have.size && new Set(raw.map(Number)).size === have.size;
+  if(src.status === RAG_STATUS_READY && pages.length && covers){
+    src.progressPages = done.sort((a, b)=>a - b);
+    src.statusHashReady = true;
+    return;
+  }
+  ragPdfDropProgressPages(src);
+  src.statusHashReady = false;
+}
+function ragPdfProgressPages(src){
+  return (src && Array.isArray(src.progressPages)) ? src.progressPages : [];
+}
+/* Is a page good enough to skip on a later pass? A page that failed is NOT done: its
+   number stays missing, so a resume retries it exactly like a fresh pass would. */
+function ragPdfPageIsDone(p){
+  if(!p || typeof p !== "object") return false;
+  if(p.notRead) return false;
+  const n = Number(p.index);
+  if(!isFinite(n) || n <= 0) return false;
+  return p.figure === true || String(p.transcript || "").trim().length > 0;
+}
+/* Record ONE finished page on the source. The caller has already run the page through
+   its rail; this only decides "done" vs "keep for reread" and stores it. */
+function ragPdfStorePage(src, page, done){
+  if(!src || !page) return;
+  if(!Array.isArray(src.pages)) src.pages = [];
+  const n = Number(page.index);
+  const at = src.pages.findIndex(p => p && Number(p.index) === n);
+  if(at >= 0) src.pages[at] = page;
+  else src.pages.push(page);
+  if(!done) return;
+  if(!Array.isArray(src.progressPages)) src.progressPages = [];
+  if(src.progressPages.indexOf(n) < 0) src.progressPages.push(n);
+  src.progressPages.sort((a, b)=>a - b);
+}
+/* Can this source resume, i.e. may the PDF loop skip pages it already holds? Only a
+   source whose OWN hash matches: a replaced file must re-read from page 1, because the
+   page numbers held belong to the old bytes. */
+function ragPdfResumeAllowed(src, hash){
+  return !!(src && hash && src.hash === hash && Array.isArray(src.pages) && src.pages.length);
+}
+/* ---------------- The DISK checkpoint (authoritative for resume) --------------------
+   A checkpoint is one ragSourcesPersist() call: saveState() for localStorage PLUS
+   flushChatToDisk() for the per-chat JSON file. The FILE is what resume trusts, because
+   localStorage is the copy that gets trimmed when it is full — a resumed run must not
+   depend on a row that a quota fallback may have rewritten.
+
+   ragPdfDiskCheckpoint(chat, src) reads that file back through the path this build
+   already uses for per-chat JSON (chatReadFileOpfs on OPFS hosts, else the bridge
+   chatReadFile) and returns this source's row from it. Only the page data and the done
+   list are taken: tokens/usd are display-only and the live row's counters are fresher, so
+   money never crosses over. Returns a PROMISE — OPFS is async, so callers await it. */
+async function ragPdfDiskCheckpoint(chat, src){
+  try{
+    if(!chat || !chat.id || !src || !src.id) return null;
+    const want = String(src.id);
+    const pick = (disk) => {
+      if(!disk || !Array.isArray(disk.sources)) return null;
+      const row = disk.sources.find(s => s && String(s.id) === want);
+      return (row && Array.isArray(row.pages) && row.pages.length) ? row : null;
+    };
+    /* OPFS first on a desktop host that has no bridge: that is where chatPersistNow put
+       the checkpoint. The bridge reader is the fallback and is also what mobile uses. */
+    if(typeof chatReadFileOpfs === "function" && typeof opfsSupported === "function" && opfsSupported()){
+      const row = pick(await chatReadFileOpfs(chat));
+      if(row) return row;
+    }
+    if(typeof chatReadFile === "function") return pick(chatReadFile(chat));
+    return null;
+  }catch(e){ console.warn("[ragPdfDiskCheckpoint]", e); return null; }
+}
+/* Hold only the LAST RAG_PDF_IMAGE_RESUME_LIMIT JPEGs, so a kill near the end of a long
+   run reuses the recent pages without the heap ever holding hundreds of base64 strings.
+   Clears the DATA, never the page: index, text, transcript and figure stay, which is what
+   the gloss pass, the index and the pack actually read. With the limit at 0 every page is
+   cleared after its save (text-only resume) and the peak heap is one page's JPEG.
+
+   `skip` protects a page whose JPEG is still owed to the caller (the gloss pass does not
+   use images; a failed page is kept so Reread has something to show). */
+function ragPdfPruneImages(src, skip){
+  if(!src || !Array.isArray(src.pages)) return;
+  const limit = Math.max(0, Math.floor(Number(RAG_PDF_IMAGE_RESUME_LIMIT) || 0));
+  const keep = new Set(Array.isArray(skip) ? skip.map(Number) : []);
+  /* WALK FROM THE NEWEST PAGE BACKWARDS and clear every JPEG past the first `limit` that
+     carry one. The counter counts KEPT images, not cleared ones — an unread page earlier in
+     the document has no JPEG at all, and it must not eat one of the kept slots. */
+  let kept = 0;
+  for(let i = src.pages.length - 1; i >= 0; i--){
+    const p = src.pages[i];
+    if(!p || !p.image || keep.has(Number(p.index))) continue;
+    if(kept < limit){ kept++; continue; }
+    p.image = "";
+  }
 }
 /* Every page number on a source that is marked not read, ascending. Display and the
    reread worker both read this, so the button's label and the work can never disagree. */
@@ -10197,6 +10471,12 @@ async function ragIngestSource(chat, src, opts){
   const signal = (opts && opts.signal) || undefined;
   const modelId = (chat.model || "").trim() ||
     ((typeof lastModelForMode === "function") ? lastModelForMode("rag") : "");
+  /* The ingest holds the screen awake for as long as it runs — a PDF page loop is minutes
+     of render+vision work with no stream, and a locked screen hides the page, which is
+     what costs the resume its last unflushed page. `finally` is the release, so the early
+     returns (hash skip, all-failed) and the catch cannot strand the lock. */
+  const wakeKey = "ingest:" + String(src.id || "");
+  wakeIngestMark(wakeKey, true);
   try{
     src.status = RAG_STATUS_INGESTING;
     /* Fresh counters for this pass. Never persisted; cleared again on both exits. */
@@ -10217,9 +10497,43 @@ async function ragIngestSource(chat, src, opts){
         src.thin = true;
       }
     }else{
-      const rd = await ragReadSourceFile(src, modelId, signal);
+      /* ---- RESUME FROM THE DISK CHECKPOINT, BEFORE THE BYTES ARE READ ----
+         The resumed pages come from the per-chat JSON file first, and only fall back to
+         what localStorage gave us. That order is the point of the checkpoint: when LS was
+         quota-trimmed it may hold no page data at all, while the file still holds the last
+         checkpoint. Nothing is copied unless the row on disk is for the SAME bytes (hash
+         match) and actually carries pages; a stale or foreign file changes nothing.
+         AWAITED: the OPFS reader is async. */
+      if(src.hash){
+        const ck = await ragPdfDiskCheckpoint(chat, src);
+        if(ck && String(ck.hash || "") === String(src.hash)){
+          const livePages = Array.isArray(src.pages) ? src.pages.length : 0;
+          /* Disk wins when it holds at least as many pages as the in-memory row — the
+             normal case, because the two are written by the same checkpoint and LS is the
+             copy that can come back trimmed. Money is NOT taken from it. */
+          if(ck.pages.length >= livePages){
+            src.pages = ck.pages;
+            if(Array.isArray(ck.progressPages)) src.progressPages = ck.progressPages.slice();
+            ragPdfSyncProgressPages(src);
+            console.info("[ragIngestSource] resumed from disk checkpoint: " +
+              ck.pages.length + " page(s)");
+          }
+        }
+      }
+      /* Resume is offered ONLY when this row's stored hash still matches, i.e. the pages
+         it already holds came from these same bytes. A replaced file re-reads from page 1.
+         The loop itself decides which pages to skip and checkpoints every N as it goes. */
+      const rd = await ragReadSourceFile(src, modelId, signal, {
+        chat,
+        resume: ragPdfResumeAllowed(src, src.hash)
+      });
       if(!rd.ok) throw new Error(rd.error || "read failed");
-      if(rd.pages && rd.pages.length){
+      if(rd.resumable){
+        /* Every page of the retried tail failed, but earlier pages are already stored on
+           the row. Keep them: no page hand-off, no re-assignment from an empty array. */
+        src.resumable = true;
+      }
+      else if(rd.pages && rd.pages.length){
         prebuiltPages = rd.pages;
         pdfPagesTotal = Number(rd.pdfPages) || rd.pages.length;
         pdfCapped = !!rd.pdfCapped;
@@ -10247,10 +10561,18 @@ async function ragIngestSource(chat, src, opts){
     src.statusHashReady = false;
 
     // --- a real page image is already a page: keep it, do not cut it ---
-    if(prebuiltPages){
+    if(src.resumable){
+      /* A resumed run with a failed tail: the pages already on the row are the result.
+         Nothing to hand over — `src.pages` is left exactly as the loop persisted it. */
+      src.pdfPages = src.pdfPages || 0;
+      original = "";
+    }else if(prebuiltPages){
       /* PDF: each page is already an image + its own vision transcript. Keep the page
-         objects whole — never joined into one string, never re-split. */
-      src.pages = prebuiltPages;
+         objects whole — never joined into one string, never re-split.
+         `src.pages` is NOT re-assigned here any more: the loop wrote every page onto the
+         source as it finished it, so assigning the returned array would only overwrite
+         the same objects. A page that the loop failed to store is still in that array,
+         so a page never goes missing from the final result. */
       src.pdfPages = pdfPagesTotal;
       src.pdfCapped = pdfCapped;
       // A PDF is not one image: no single src.image, and no text to split or title from.
@@ -10334,6 +10656,12 @@ async function ragIngestSource(chat, src, opts){
     src.statusHashReady = true;
     src.ingestedAt = Date.now();
     src.error = "";
+    delete src.resumable;
+    /* THE DONE LIST SURVIVES ONLY A SUCCESSFUL RUN. On a ready row it is the set of pages
+       that are read, so the hash skip above can answer "fully done?" with a page count
+       instead of a stale flag. A pages edit that removes rows shrinks it (and drops the
+       ready flag) so the next ingest re-reads what is missing. */
+    ragPdfSyncProgressPages(src);
     /* Persist the cost of this run, then clear the transient counters — both before
        the save, so progressPage/progressTotal are never written. */
     ragKeepProgressAsIngestTotals(src);
@@ -10360,11 +10688,23 @@ async function ragIngestSource(chat, src, opts){
     src.status = RAG_STATUS_FAILED;
     src.error = (e && e.message) || String(e);
     ragClearProgress(src);
+    /* A FAILED RUN KEEPS NOTHING. Its partial pages AND their done list go together, so
+       the next attempt is one clean whole-document pass — the same terminal rule that
+       progressPage already followed, and what stops a failed row from being resumed as if
+       it were half-read. (A KILLED run is not this branch: nothing runs, and the pages the
+       loop already flushed are exactly what the next run resumes from.) */
+    src.pages = [];
+    ragPdfDropProgressPages(src);
+    delete src.resumable;
     try{ await ragSourcesPersist(chat); }catch(_){}
     if(!opts || opts.render !== false) ragVaultRender();
     /* Failed is the other terminal state: ⏹️ plus the source ring. */
     ragRepaintLockFaces();
     return false;
+  }finally{
+    /* EVERY exit: success, all-failed, hash skip, or a throw. The lock only drops when no
+       other ingest and no stream still wants it. */
+    wakeIngestMark(wakeKey, false);
   }
 }
 
@@ -10393,8 +10733,12 @@ async function ragRereadFailedPages(chat, src, opts){
   }
   try{
     src.status = RAG_STATUS_INGESTING;
-    /* Reread is an ingest pass too: same transient counters, same clear on exit. */
+    /* Reread is an ingest pass too: same transient counters, same clear on exit. The done
+       list is re-derived at the end from the page rail, so it is dropped here: a reread
+       that dies part-way leaves a row the next ingest re-reads whole rather than one that
+       claims pages it may not still hold. */
     ragClearProgress(src);
+    ragPdfDropProgressPages(src);
     src.progressTotal = want.length;
     if(!opts || opts.render !== false) ragVaultRender();
 
@@ -10483,6 +10827,9 @@ async function ragRereadFailedPages(chat, src, opts){
       src.progressUsd = (Number(src.ingestUsd) || 0) + (Number(src.progressUsd) || 0);
       ragKeepProgressAsIngestTotals(src);
     }
+    /* The done list is re-derived from the patched pages: a page this pass rescued is now
+       done, and a row that is still whole is again eligible for the hash skip. */
+    ragPdfSyncProgressPages(src);
     ragClearProgress(src);
     await ragSourcesPersist(chat);
     if(!opts || opts.render !== false) ragVaultRender();
