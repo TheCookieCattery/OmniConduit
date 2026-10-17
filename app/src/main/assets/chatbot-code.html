@@ -2308,6 +2308,28 @@ window.__pdfjsLib = pdfjsLib;
 const CORE_BUILD = "2026.09.22-h";
 const CORE_BUILD_TITLE = "OmniConduit core " + CORE_BUILD;
 
+const HS_FOLDER_DRAFTS = "Drafts";
+const HS_FOLDER_MEDIA = "media";
+/* Sentinel: save to the SYSTEM Downloads root (Download/), NOT Download/OmniConduit/.
+   The native bridge maps this to the top-level Downloads collection; for the web
+   <a download> path it is simply ignored (a download already lands in Downloads). */
+const HS_FOLDER_DOWNLOADS = "\u0000downloads";
+/* New-write prefixes only. Files already on disk keep their old paths: an app named
+   "Foo" saved before this change lives in OmniConduit/Foo/ and is still read from
+   item.folder. Only saves that have no stored folder get the prefixed path. */
+const HS_PREFIX_MICROAPPS = "microapps";
+const HS_PREFIX_CODEHISTORY = "codehistory";
+/* Workspace exports land in OmniConduit/chats/. Same two-level convention as
+   microapps/ and codehistory/ (see HtmlShellSaver.NESTED_PARENTS). */
+const HS_PREFIX_CHATS = "chats";
+const HS_RESERVED_FOLDERS = new Set([
+  String(HS_FOLDER_DRAFTS).toLowerCase(),
+  String(HS_FOLDER_MEDIA).toLowerCase(),
+  HS_PREFIX_MICROAPPS,
+  HS_PREFIX_CODEHISTORY,
+  HS_PREFIX_CHATS
+]);
+
 const LS_KEY = "chatbox_lite_v1";
 /* Unsent composer text, kept OUT of the LS_KEY blob on purpose: the blob is
    cloneStateForStorage()-trimmed and can be dropped whole under quota pressure,
@@ -5179,6 +5201,13 @@ function loadState(){
         if(typeof hydrateDeskFromDisk === "function") hydrateDeskFromDisk(c);
         seedProjectDesk(c);
       }
+      /* Recovery: ONE extra read for the active Code chat when the pointer survived but
+         the body did not. Runs after every chat's normal hydrate, so it never competes
+         with it. Silent no-op unless fileRef + folder are set and content is empty. */
+      try{
+        const _act = (merged.chats || []).find(c => c && c.id === merged.activeChatId);
+        if(_act && typeof deskRecoverEmptyContent === "function") deskRecoverEmptyContent(_act);
+      }catch(e){ console.warn("[loadState] desk recovery", e); }
     }
     if(!merged.activeGeneralChatId) merged.activeGeneralChatId = null;
     if(!merged.activeRagChatId) merged.activeRagChatId = null;
@@ -7179,27 +7208,6 @@ function sanitizeFilename(name, ext){
   if(ext && !base.toLowerCase().endsWith("."+ext.toLowerCase())) return base + "." + ext;
   return base;
 }
-const HS_FOLDER_DRAFTS = "Drafts";
-const HS_FOLDER_MEDIA = "media";
-/* Sentinel: save to the SYSTEM Downloads root (Download/), NOT Download/OmniConduit/.
-   The native bridge maps this to the top-level Downloads collection; for the web
-   <a download> path it is simply ignored (a download already lands in Downloads). */
-const HS_FOLDER_DOWNLOADS = "\u0000downloads";
-/* New-write prefixes only. Files already on disk keep their old paths: an app named
-   "Foo" saved before this change lives in OmniConduit/Foo/ and is still read from
-   item.folder. Only saves that have no stored folder get the prefixed path. */
-const HS_PREFIX_MICROAPPS = "microapps";
-const HS_PREFIX_CODEHISTORY = "codehistory";
-/* Workspace exports land in OmniConduit/chats/. Same two-level convention as
-   microapps/ and codehistory/ (see HtmlShellSaver.NESTED_PARENTS). */
-const HS_PREFIX_CHATS = "chats";
-const HS_RESERVED_FOLDERS = new Set([
-  String(HS_FOLDER_DRAFTS).toLowerCase(),
-  String(HS_FOLDER_MEDIA).toLowerCase(),
-  HS_PREFIX_MICROAPPS,
-  HS_PREFIX_CODEHISTORY,
-  HS_PREFIX_CHATS
-]);
 /* microapps/<slug> for new saves; "" when the name is a placeholder (-> Drafts). */
 function microAppFolderForNewSave(name){
   const n = String(name||"").trim();
@@ -15032,6 +15040,36 @@ function hydrateDeskFromDisk(chat){
   }
   // Rebuild the Versions counts for rows whose bodies live on disk.
   try{ if(typeof hydrateDeskHistoryCounts === "function") hydrateDeskHistoryCounts(chat, pr); }catch(e){ console.warn(e); }
+}
+/* Cold-start recovery: ONE extra read attempt for a desk file that has a pointer
+   (fileRef + folder) but still no content after the normal hydrate. This is the last
+   line of defence for the Code harness — an empty desk turns the harness OFF for the
+   whole session. Deliberately NOT a loop: it runs at most once per call, and the
+   caller decides when. Returns true when content was filled. */
+function deskRecoverEmptyContent(chat){
+  if(!chat || !chat.project || typeof chat.project.files !== "object") return false;
+  const pr = chat.project;
+  const fpath = pr.currentFile || "index.html";
+  const f = pr.files[fpath];
+  if(!f || typeof f !== "object") return false;
+  if(f.content && String(f.content).trim()) return false;   // already has a body
+  if(!f.fileRef || !f.folder) return false;                  // no pointer: nothing to retry
+  const who = chat.id || chat.title || "?";
+  if(!deskBridgeRead()){
+    console.warn("[deskRecoverEmptyContent] " + who + " " + fpath +
+      " — null bridge, cannot retry (desk empty -> harness stays off)");
+    return false;
+  }
+  let b64 = "";
+  try{ b64 = deskReadB64Sync(f.fileRef, f.folder); }
+  catch(e){ console.warn("[deskRecoverEmptyContent] read threw for " + who + " " + fpath, e); }
+  if(b64){
+    const txt = decodeB64Text(b64);
+    if(txt && txt.trim()){ f.content = txt; return true; }
+  }
+  console.warn("[deskRecoverEmptyContent] retry failed for " + who + " " + fpath +
+    " (folder=" + f.folder + ", fileRef=" + f.fileRef + "); desk empty -> harness stays off");
+  return false;
 }
 /* Best-effort extraction of the last complete HTML document from a chat's
    transcript (assistant messages only), newest-first. Reuses extractLatestHtml
@@ -24200,6 +24238,16 @@ function init(){
      forced — always opens normal RAG, never verify. */
   if(typeof verifyWireUnitTaps === "function") verifyWireUnitTaps();
   renderChatList(); renderMessages(); updateTopBar();
+  /* Cold-start desk recovery: ONE extra read for a Code chat that has fileRef + folder
+     but still no body after loadState()'s hydrate. Last line of defence for the harness
+     (an empty desk turns it OFF for the whole session). Logs once on failure, no loop.
+     Android has no OPFS layer: the bridge path is the only desk I/O. */
+  try{
+    if(appMode === "code" && typeof deskRecoverEmptyContent === "function"){
+      const ac = currentChat();
+      if(ac && deskRecoverEmptyContent(ac) && typeof updateSearchToggle === "function") updateSearchToggle();
+    }
+  }catch(e){ console.warn("[init] desk recovery", e); }
   updateNewChatBtnLabel();
   renderSaveDebugPanel();
 
