@@ -6187,6 +6187,9 @@ async function chatHydrateEmptyFromDiskOnce(){
         : await chatReadFileOpfs(live);
       if(!disk || !chatHasWritableContent(disk)) continue;   // no file, or a shell: skip
       state.chats[i] = disk;
+      // Same object-swap problem as maybeHydrateChatFromDisk: re-hydrate the NEW chat's
+      // desk so a Code chat does not come back with the harness OFF.
+      try{ if(typeof hydrateDeskFromDisk === "function") hydrateDeskFromDisk(disk); }catch(e){ console.warn("[chatHydrate] desk", e); }
       changed++;
       // Yield between rows: a long list of empty chats must not stall the UI thread.
       if(changed % CHAT_BACKFILL_BATCH === 0) await chatDiskYield();
@@ -6195,6 +6198,9 @@ async function chatHydrateEmptyFromDiskOnce(){
       // Same persist+repaint path switchChat uses after a C5a hydrate, so the sidebar
       // and the open transcript both reflect what was filled in.
       saveState(); renderChatList(); renderMessages(); updateTopBar();
+      // Desk content may have arrived AFTER init() painted the bulb. Repaint explicitly
+      // (no polling): this is the end of the restore path.
+      try{ if(typeof updateSearchToggle === "function") updateSearchToggle(); }catch(e){}
       console.info("[chatHydrate] filled " + changed + " empty chat(s) from disk");
     }
     // C5c-merge: rows the index knows about that state.chats has no slot for at all.
@@ -6244,12 +6250,15 @@ async function chatHydrateEmptyFromDiskOnce(){
         if(!disk.id) disk.id = row.id;
         if(known.has(String(disk.id))) continue;     // paranoia: never duplicate an id
         state.chats.push(disk);
+        // A chat re-added from disk carries its persisted desk pointer, not the bytes.
+        try{ if(typeof hydrateDeskFromDisk === "function") hydrateDeskFromDisk(disk); }catch(e){ console.warn("[chatHydrate] desk", e); }
         known.add(String(disk.id));
         merged++;
         if(merged % CHAT_BACKFILL_BATCH === 0) await chatDiskYield();
       }
       if(merged){
         saveState(); renderChatList(); renderMessages(); updateTopBar();
+        try{ if(typeof updateSearchToggle === "function") updateSearchToggle(); }catch(e){}
         console.info("[chatHydrate] merged " + merged + " chat(s) back from disk index");
       }
       changed += merged;
@@ -6289,7 +6298,13 @@ function maybeHydrateChatFromDisk(id){
     const disk = chatReadFile(live);
     if(!disk) return false;
     state.chats[idx] = disk;
+    /* The disk copy REPLACES the live object, so it also replaces chat.project with the
+       persisted (content-stripped) desk. Without this the desk hydrated by loadState() is
+       silently thrown away and a Code chat reopens with the harness OFF. Re-hydrate on the
+       NEW object, then repaint the bulb only if this chat is the one on screen. */
+    try{ if(typeof hydrateDeskFromDisk === "function") hydrateDeskFromDisk(disk); }catch(e){ console.warn("[maybeHydrateChatFromDisk] desk", e); }
     console.info("[chatDisk] hydrated " + cid + " from disk (" + disk.messages.length + " msgs)");
+    try{ if(disk.id === state.activeChatId && typeof updateSearchToggle === "function") updateSearchToggle(); }catch(e){}
     return true;
   }catch(e){ console.warn("[maybeHydrateChatFromDisk]", e); return false; }
 }
@@ -14788,8 +14803,12 @@ async function deskPersistFile(chat, path){
       rememberDeskFolder(chat, folder);
       return true;
     }
-  }catch(e){ console.warn("[deskPersistFile] disk write failed", e); }
-  dropRef();
+    /* The write was ATTEMPTED and did not report ok. Keep any pointer that was already
+       set: it may still address a valid file, and deleting it is what turned a
+       transient host failure into a permanently empty desk on the next cold start. */
+    console.warn("[deskPersistFile] write not ok; keeping existing pointer",
+      { name, folder, fileRef: file.fileRef || "", hasFolder: !!file.folder });
+  }catch(e){ console.warn("[deskPersistFile] disk write failed; keeping existing pointer", e); }
   return false;
 }
 async function deskHistoryToDisk(chat, entry){
@@ -14903,7 +14922,20 @@ function hydrateDeskFromDisk(chat){
     const f = pr.files[fpath];
     if(!f || typeof f !== "object") continue;
     if(f.content && String(f.content).trim()) continue;
-    if(!f.fileRef || !deskBridgeRead()) continue;
+    /* Cold-start visibility: a Code chat whose body is on disk but not restored keeps
+       the harness OFF, and this skip used to be completely silent. One line, with the
+       chat, the path and WHICH condition failed. A missing fileRef on a chat that was
+       never committed is the NORMAL state (a new Code chat is legitimately empty), so
+       only the null-bridge case warns — that one always means a body exists on disk. */
+    const _noRef = !f.fileRef;
+    const _noBridge = !deskBridgeRead();
+    if(_noRef || _noBridge){
+      if(_noBridge && !_noRef){
+        console.warn("[hydrateDeskFromDisk] skip " + (chat.id || chat.title || "?") + " " + fpath +
+          " — null bridge (fileRef=" + f.fileRef + "); desk empty -> harness stays off");
+      }
+      continue;
+    }
     const b64 = deskReadB64Sync(f.fileRef, f.folder);
     if(b64) f.content = decodeB64Text(b64);
   }
@@ -14915,8 +14947,12 @@ async function hydrateDesksFromOpfs(){
   if(typeof opfsSupported !== "function" || !opfsSupported()) return 0;
   const chats = (state && Array.isArray(state.chats)) ? state.chats : [];
   let n = 0;
+  // Did the ACTIVE chat gain desk content in this pass? The bulb was already painted by
+  // init() before this async restore could run, so it must be repainted explicitly.
+  let activeFilled = false;
   for(const chat of chats){
     if(!chat || !chat.project || typeof chat.project.files !== "object") continue;
+    const isActive = !!(state && chat.id === state.activeChatId);
     for(const fpath of Object.keys(chat.project.files)){
       const f = chat.project.files[fpath];
       if(!f || (f.content && String(f.content).trim())) continue;
@@ -14925,9 +14961,12 @@ async function hydrateDesksFromOpfs(){
       if(!folder) continue;
       try{
         const txt = await opfsReadText(folder + "/" + name);
-        if(txt && txt.trim()){ f.content = txt; n++; }
+        if(txt && txt.trim()){ f.content = txt; n++; if(isActive) activeFilled = true; }
       }catch(e){}
     }
+  }
+  if(activeFilled){
+    try{ if(typeof updateSearchToggle === "function") updateSearchToggle(); }catch(e){}
   }
   return n;
 }
