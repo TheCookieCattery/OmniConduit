@@ -250,6 +250,134 @@ class HtmlShellBridge(private val context: Context) {
     }
 
     /**
+     * JS API: window.HtmlShell.readFileChunk(name, folder, offset, length) -> String (JSON object)
+     * ONE range slice of a stored file. Same resolution rules as readFile(name, folder) —
+     * readFileChunk can never see a file that readFile could not — but the MAX_READ_BYTES
+     * gate does NOT apply, because nothing whole is ever materialized: `length` bytes are
+     * seeked to and returned. This is the large-file door (a 121 MB RAG PDF). Each call
+     * allocates only its own slice, so a caller that walks a file in chunks keeps a single
+     * chunk of footprint instead of the file's. Never use it to stream an ordinary small
+     * read: readFile is cheaper and its cap is the guard rail.
+     * Returns {ok, name, folder, mime, size, offset, length, eof, base64} or {ok:false, error}.
+     */
+    @JavascriptInterface
+    fun readFileChunk(name: String?, folder: String?, offset: Long, length: Long): String {
+        return try {
+            val clean = validateReadName(name)
+                ?: return fail("invalid filename: no \\ .. or control chars")
+            if (offset < 0 || length <= 0) return fail("bad range: offset=$offset length=$length")
+            if (length > MAX_CHUNK_BYTES) {
+                return fail("chunk too large: $length bytes exceeds $MAX_CHUNK_BYTES")
+            }
+            val hit = HtmlShellSaver.find(context, clean, HtmlShellSaver.sanitizeFolderOrRelative(folder))
+                ?: return fail("not found: $clean")
+            val total = hit.size
+            // Past EOF is an empty read, not an error: a caller walking a file it is also
+            // rewriting should not have to special-case the tail.
+            if (offset >= total) {
+                return JSONObject()
+                    .put("ok", true).put("name", clean).put("folder", hit.folder)
+                    .put("mime", hit.mime.ifEmpty { HtmlShellSaver.guessMime(clean) })
+                    .put("size", total).put("offset", offset).put("length", 0)
+                    .put("eof", true).put("base64", "")
+                    .toString()
+            }
+            val want = minOf(length, total - offset)
+            val bytes = HtmlShellSaver.readChunk(context, hit, offset, want.toInt())
+                ?: return fail("read failed: $clean")
+            JSONObject()
+                .put("ok", true)
+                .put("name", clean)
+                .put("folder", hit.folder)
+                .put("mime", hit.mime.ifEmpty { HtmlShellSaver.guessMime(clean) })
+                .put("size", total)
+                .put("offset", offset)
+                .put("length", bytes.size)
+                .put("eof", offset + bytes.size >= total)
+                .put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                .toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "readFileChunk failed", e)
+            fail(e.message ?: "read failed")
+        }
+    }
+
+    /**
+     * JS API: window.HtmlShell.saveFileChunk(name, base64, mime, folder, index, offset) -> String
+     * One slice of a CHUNKED write, so JS never has to base64 the whole file. index 0
+     * writes (truncating anything already there); every later index APPENDS at `offset`.
+     * A caller must send 0,1,2… in order — append at the stated offset is the contract,
+     * so a lost or reordered slice fails loudly instead of producing a silently shifted
+     * file. The finished bytes are exactly those saveFile(name, …) would have written.
+     *
+     * The first slice writes through HtmlShellSaver.save() (same media folder, same name
+     * rules), which lands in the app-files store — the very path readFileChunk() and
+     * readFile() resolve, so the row needs no extra bookkeeping. Later slices append to
+     * that same private file. Nothing is ever re-copied: no slice rewrites the bytes
+     * already on disk, so a 121 MB write costs one chunk of memory, not one file's.
+     *
+     * Returns {"ok":true,"path":...,"folder":...,"index":n,"offset":n,"bytes":n} or {ok:false,error}.
+     */
+    @JavascriptInterface
+    fun saveFileChunk(
+        name: String?,
+        base64: String?,
+        mime: String?,
+        folder: String?,
+        index: Int,
+        offset: Long
+    ): String {
+        return try {
+            if (name.isNullOrBlank()) return fail("empty filename")
+            if (base64 == null) return fail("empty content")
+            if (index < 0) return fail("bad chunk index: $index")
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            if (index == 0) {
+                val mimeType = mime?.takeIf { it.isNotBlank() } ?: HtmlShellSaver.guessMime(name)
+                val result = HtmlShellSaver.save(context, bytes, name, mimeType, folder)
+                JSONObject()
+                    .put("ok", true)
+                    .put("path", result.privateFile.absolutePath)
+                    .put("folder", result.folder)
+                    .put("index", index)
+                    .put("offset", offset)
+                    .put("bytes", bytes.size)
+                    .toString()
+            } else {
+                val ok = HtmlShellSaver.appendChunk(context, name, folder, offset, bytes)
+                if (!ok) return fail("append failed for chunk $index at $offset")
+                JSONObject()
+                    .put("ok", true)
+                    .put("index", index)
+                    .put("offset", offset)
+                    .put("bytes", bytes.size)
+                    .toString()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "saveFileChunk failed at index=$index offset=$offset", e)
+            fail(e.message ?: "chunk write failed")
+        }
+    }
+
+    /**
+     * JS API: window.HtmlShell.finishChunkedSave(name, folder) -> String (JSON object)
+     * Close out a chunked write: verify the accumulated length, then refresh the public
+     * MediaStore mirror once so the user sees the complete file. Returns {ok, name, size}.
+     */
+    @JavascriptInterface
+    fun finishChunkedSave(name: String?, folder: String?): String {
+        return try {
+            if (name.isNullOrBlank()) return fail("empty filename")
+            val size = HtmlShellSaver.finishChunkedSave(context, name, folder)
+                ?: return fail("no partial file for $name")
+            JSONObject().put("ok", true).put("name", name).put("size", size).toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "finishChunkedSave failed", e)
+            fail(e.message ?: "finish failed")
+        }
+    }
+
+    /**
      * JS API: window.HtmlShell.deleteFile(name, folder) -> String (JSON object)
      * Deletes one file in one folder (blank folder -> Drafts) from the app-files root,
      * falling back to the old Download/OmniConduit tree.
@@ -376,7 +504,14 @@ class HtmlShellBridge(private val context: Context) {
     }
 
     companion object {
-        private const val MAX_READ_BYTES = 16 * 1024 * 1024
+        /**
+         * Ceiling for the whole-file doors (readFile / readUserFile). NOT a ceiling for
+         * readFileChunk: a file larger than this is read in ranges instead, and the limit
+         * that remains is the chunk size. Public so a caller can size a chunk from it.
+         */
+        const val MAX_READ_BYTES = 16 * 1024 * 1024
+        /** Largest single range slice readFileChunk will return. */
+        private const val MAX_CHUNK_BYTES = 8 * 1024 * 1024
         private const val TAG = "HtmlShellBridge"
         private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     }

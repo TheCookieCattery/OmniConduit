@@ -779,6 +779,7 @@ html.verify-on .chat-view #messages.hide{display:none !important}
 .rag-src-main{flex:1;min-width:0}
 .rag-src-name{font-size:13.5px;color:var(--fg);word-break:break-word}
 .rag-src-kind{font-size:11px;color:var(--fg-2);margin-top:2px}
+.rag-src-error{color:#e5484d;word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .rag-src-del{flex:none;font-size:12px}
 .rag-src-ren{flex:none;font-size:12px}
 .rag-src-rename-input{width:100%;font-size:13.5px;padding:2px 4px;border:1px solid var(--mode-border);border-radius:6px;background:var(--bg);color:var(--fg)}
@@ -2459,6 +2460,18 @@ const RAG_NEIGHBOR_PAGES = 1;
    at the render site — there is no compiled-in limit. RAG_PDF_RENDER_SCALE stays the
    render scale; the JPEG quality rides the existing Image upload quality preset. */
 const RAG_PDF_RENDER_SCALE = 2;
+/* Large-file doors (Android bridge). A source at or under RAG_INLINE_SAVE_BYTES keeps the
+   original single-shot saveFile path. Above it the bytes are copied in slices of
+   RAG_SAVE_CHUNK_BYTES and read back in slices of RAG_READ_CHUNK_BYTES, so no full-file
+   base64 string and no full-file ArrayBuffer ever exist in the WebView.
+   RAG_INLINE_SAVE_BYTES deliberately sits UNDER the host's 16 MiB whole-read ceiling so
+   every inline-saved file is still readable through readFile(). RAG_BIG_PDF_BYTES marks a
+   PDF whose page count cannot be learned from a whole-file buffer: it goes through the
+   byte-range getDocument path instead. */
+const RAG_INLINE_SAVE_BYTES = 8 * 1024 * 1024;
+const RAG_SAVE_CHUNK_BYTES = 4 * 1024 * 1024;
+const RAG_READ_CHUNK_BYTES = 4 * 1024 * 1024;
+const RAG_BIG_PDF_BYTES = 16 * 1024 * 1024;
 /* The PDF vision job. Exact and closed: transcribe what is written, then describe every
    picture under its own [image] marker. No breed notes, no captions the page does not
    have, no paraphrase, and no essay — a picture gets a few lines, not a rewrite. */
@@ -8279,6 +8292,18 @@ function ragVaultRender(){
     if(tk > 0) parts.push(t("rag.progress.cost", fmtTokenK(tk), usd.toFixed(3)));
     kd.textContent = parts.filter(x => x && String(x).length).join(" · ");
     main.appendChild(nm); main.appendChild(kd);
+    /* THE REAL REASON. A failed row used to say only "failed", which hid a "file too
+       large", a bridge error or a short save behind one word. The row's error (or a save
+       failure recorded before the row could be read) is shown verbatim in its own line,
+       clamped to two lines so one long message cannot swallow the vault. */
+    const why = String(s.error || s.persistError || "").trim();
+    if(why && liveStatus === RAG_STATUS_FAILED){
+      const errLine = document.createElement("div");
+      errLine.className = "rag-src-kind rag-src-error";
+      errLine.textContent = why;
+      errLine.title = why;
+      main.appendChild(errLine);
+    }
     /* REREAD FAILED. Shown ONLY for a row that carries pages marked not read — every page
        read means no button at all, so a healthy PDF has no extra affordance. The label
        names the page numbers, and the handler feeds the SAME list to the worker, so the
@@ -8432,15 +8457,31 @@ async function ragSourcesPersist(chat){
    The SAVED filename is derived from the row's originalName (falling back to a safe
    stem) and lands in `fileRef` — it is NOT written back to `name`. `name` is the
    display vault name and stays extension-free, so the bytes keep a real filename on
-   disk while the header and the cite stay bare. */
+   disk while the header and the cite stay bare.
+
+   TWO DOORS. A file at or under RAG_INLINE_SAVE_BYTES takes the original single-shot
+   saveFile name+b64 — one small string, unchanged from before. A file ABOVE it is never
+   base64'd whole: the bytes are copied to the host in RAG_SAVE_CHUNK_BYTES slices,
+   writing the first slice as the real file and appending each later slice. That is
+   what lets a 121 MB PDF past the save step with only one chunk in the JS heap at a
+   time. The false return is what the caller flashes (rag.vault.file.nosave), so the
+   real reason is saved on src.persistError for the vault row to show. */
 async function ragSourcePersistBytes(src, file){
   try{
     if(!file || typeof blobToBase64 !== "function" || typeof htmlShellCallSave !== "function") return false;
-    const b64 = await blobToBase64(file);
     /* The on-disk name comes from the ORIGINAL name, never the display name. */
     const stem = String(src.originalName || src.name || "Source_" + Date.now());
     const name = sanitizeFilename(stem, "bin");
-    const r = htmlShellCallSave(name, b64, file.type || "application/octet-stream", HS_FOLDER_MEDIA);
+    const mime = file.type || "application/octet-stream";
+    if(Number(file.size) > RAG_INLINE_SAVE_BYTES){
+      const big = await ragPersistBytesChunked(src, file, name, mime);
+      if(big.ok) return true;
+      src.persistError = String(big.error || "chunked save failed");
+      console.warn("[ragSourcePersistBytes] chunked save failed:", big.error);
+      return false;
+    }
+    const b64 = await blobToBase64(file);
+    const r = htmlShellCallSave(name, b64, mime, HS_FOLDER_MEDIA);
     if(r && r.ok){
       src.fileRef = name;
       src.folder = HS_FOLDER_MEDIA;
@@ -8448,8 +8489,56 @@ async function ragSourcePersistBytes(src, file){
       src.savedPath = r.path || "";
       return true;
     }
-  }catch(e){ console.warn("[ragSourcePersistBytes]", e); }
+    src.persistError = String((r && r.error) || "saveFile failed");
+  }catch(e){
+    src.persistError = (e && e.message) || String(e);
+    console.warn("[ragSourcePersistBytes]", e);
+  }
   return false;
+}
+/* Slice the in-memory File once with .slice() (a Blob view — NOT FileReader, so the bytes
+   are not stringified), encode only that slice, and hand it to the host. Slice 0 writes
+   the file; sliceN appends. Every iteration drops its base64 and its slice before the
+   next one is created, so peak JS footprint is about one chunk plus its base64. */
+async function ragPersistBytesChunked(src, file, name, mime){
+  const total = Number(file.size) || 0;
+  if(!total) return { ok:false, error:"empty file" };
+  const b = (typeof window !== "undefined" && window.HtmlShell && typeof HtmlShell.saveFileChunk === "function") ? window.HtmlShell
+    : (typeof window !== "undefined" && window.Android && typeof Android.saveFileChunk === "function") ? window.Android
+    : null;
+  if(!b) return { ok:false, error:"host bridge too old for chunked save (no saveFileChunk)" };
+  try{
+    let offset = 0;
+    let idx = 0;
+    while(offset < total){
+      const end = Math.min(offset + RAG_SAVE_CHUNK_BYTES, total);
+      const slice = file.slice(offset, end);
+      const b64 = await blobToBase64(slice);
+      const r = parseBridgeResult(b.saveFileChunk(name, b64, mime, HS_FOLDER_MEDIA, idx, offset));
+      if(!r || !r.ok) return { ok:false, error:"chunk " + idx + " at " + offset + ": " + String((r && r.error) || "saveFileChunk failed") };
+      offset = end;
+      idx++;
+    }
+    /* Confirm the host kept every byte. finishChunkedSave returns the length on disk; a
+       short or missing file is a failed save, not a source we later fail to read. */
+    let finalSize = total;
+    if(typeof b.finishChunkedSave === "function"){
+      const fin = parseBridgeResult(b.finishChunkedSave(name, HS_FOLDER_MEDIA));
+      if(!fin || !fin.ok) return { ok:false, error:"finish failed: " + String((fin && fin.error) || "unknown") };
+      finalSize = Number(fin.size) || 0;
+      if(finalSize !== total) return { ok:false, error:"short save: " + finalSize + " of " + total + " bytes" };
+    }
+    /* The row points at the finished file exactly as the single-shot path does, so
+       readFileChunk / readFile resolve it with no extra bookkeeping. */
+    src.fileRef = name;
+    src.folder = HS_FOLDER_MEDIA;
+    src.savedFolder = HS_FOLDER_MEDIA;
+    src.savedPath = "";
+    src.savedBytes = finalSize;
+    return { ok:true };
+  }catch(e){
+    return { ok:false, error:(e && e.message) || String(e) };
+  }
 }
 /* The vault name for a freshly added file: the ORIGINAL filename with the extension
    removed — including a trailing .bin AND the filetype before it. "abc.md.bin" -> "abc".
@@ -8499,13 +8588,23 @@ async function ragSourceAddFile(file){
     status: RAG_STATUS_EMPTY
   };
   const okBytes = await ragSourcePersistBytes(src, file);
-  if(!okBytes && typeof flashStatus === "function") flashStatus(t("rag.vault.file.nosave"), 2600);
+  if(!okBytes){
+    /* NO INSTANT NOSAVE. The old flash said "bytes not saved" and then let ingest run
+       against a file that was never written, so the row failed for the wrong reason. The
+       row now carries the save's real error and is marked failed, and ingest is skipped —
+       there is nothing on disk to read. */
+    src.status = RAG_STATUS_FAILED;
+    if(!src.persistError) src.persistError = "could not save file to device";
+    src.error = src.persistError;
+    if(typeof flashStatus === "function") flashStatus(t("rag.vault.file.nosave") + " " + src.persistError, 4200);
+  }
   chat.sources.push(src);
   await ragSourcesPersist(chat);
   ragVaultRender();
   /* The bag just gained a not-yet-read row: the send face locks to ⏸️ at once, even
      before ingest's first progress tick. */
   ragRepaintLockFaces();
+  if(!okBytes) return;
   // Ingest once, right after the row exists. Fire-and-forget: the gate refuses a
   // send until every row is ready, so a slow ingest cannot send a half-built corpus.
   ragIngestSource(chat, src).catch(e => console.warn("[ragIngestSource]", e));
@@ -9905,25 +10004,48 @@ async function ragReadSourceFile(src, modelId, signal){
   if(!name){ out.error = "no file ref"; return out; }
   const folder = src.folder || src.savedFolder || "";
   try{
-    let blob = null, mime = src.mime || "";
-    if(typeof microAppReadFile === "function"){
-      const r = await Promise.resolve(microAppReadFile(name, folder));
-      if(r && r.ok && r.blob){ blob = r.blob; mime = r.mime || mime; }
-    }
-    if(!blob && typeof window !== "undefined" && window.HtmlShell && typeof HtmlShell.readFile === "function"){
-      const raw = HtmlShell.readFile(name, folder);
-      const j = (typeof raw === "string") ? JSON.parse(raw) : raw;
-      if(j && j.ok && j.base64){
-        const bin = atob(j.base64);
-        const bytes = new Uint8Array(bin.length);
-        for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        mime = j.mime || mime;
-        blob = new Blob([bytes], { type: mime || "application/octet-stream" });
+    /* Resolve the file WITHOUT reading its bytes first. A source saved by the chunked
+       door may be far above the host's whole-file read ceiling, so probing its size and
+       then choosing a door is what keeps a 121 MB PDF off the "file too large" path. */
+    const probe = await ragProbeSource(src, name, folder);
+    if(!probe.ok){ out.error = probe.error || "read failed"; return out; }
+    /* The probe carries its own pointer so the range reader never has to be re-told. */
+    probe.name = name;
+    probe.folder = folder;
+    let blob = null;
+    let mime = probe.mime || src.mime || "";
+    out.source = probe;                      // { size, mime, range:true|false }
+    /* Small (or rangeless-host) source: the original whole-file read. Its error is now
+       reported instead of being swallowed — a real reason beats "read failed". */
+    if(!probe.isLarge){
+      let readErr = "";
+      if(typeof microAppReadFile === "function"){
+        try{
+          const r = await Promise.resolve(microAppReadFile(name, folder));
+          if(r && r.ok && r.blob){ blob = r.blob; mime = r.mime || mime; }
+        }catch(e){ readErr = (e && e.message) || String(e); }
       }
+      if(!blob && typeof window !== "undefined" && window.HtmlShell && typeof HtmlShell.readFile === "function"){
+        try{
+          const raw = HtmlShell.readFile(name, folder);
+          const j = (typeof raw === "string") ? JSON.parse(raw) : raw;
+          if(j && j.ok && j.base64){
+            const bin = atob(j.base64);
+            const bytes = new Uint8Array(bin.length);
+            for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            mime = j.mime || mime;
+            blob = new Blob([bytes], { type: mime || "application/octet-stream" });
+          }else if(j && j.error){ readErr = String(j.error); }
+        }catch(e){ if(!readErr) readErr = (e && e.message) || String(e); }
+      }
+      if(!blob){ out.error = readErr || "read failed"; return out; }
     }
-    if(!blob){ out.error = "read failed"; return out; }
     out.mime = mime || "application/octet-stream";
+    /* An image source is always whole-read: it becomes ONE data URL, so the chunked door
+       has nothing to give it. A very large image is out of scope here — it is not a PDF,
+       and the row will say so rather than silently taking a half-built path. */
     if(/^image\//i.test(out.mime)){
+      if(!blob){ out.error = "image too large to load whole (" + Number(probe.size || 0) + " bytes)"; return out; }
       out.image = await blobToDataUrlLocal(blob);
       out.ok = true;
       return out;
@@ -9946,7 +10068,8 @@ async function ragReadSourceFile(src, modelId, signal){
         out.error = "mammoth unavailable for docx";
         return out;
       }
-      const buf = await blob.arrayBuffer();
+      const buf = await ragSourceArrayBuffer(blob, out.source, name, folder);
+      if(!buf){ out.error = "read failed"; return out; }
       const r = await mammoth.extractRawText({ arrayBuffer: buf });
       out.text = String((r && r.value) || "");
       out.ok = true;
@@ -9968,8 +10091,22 @@ async function ragReadSourceFile(src, modelId, signal){
         return out;
       }
       /* The worker is a separate module; a missing worker throws inside getDocument /
-         render rather than here, so it is caught by the page-render failure below. */
-      const doc = await lib.getDocument({ data: await blob.arrayBuffer() }).promise;
+         render rather than here, so it is caught by the page-render failure below.
+         TWO SOURCES. A PDF small enough to buffer uses getDocument({data}) exactly as
+         before. A large one is opened with getDocument({range}) — pdf.js then pulls only
+         the byte ranges it needs (xref, page dicts, one page's streams at a time), so the
+         file never lands in the JS heap whole. Neither source is ever base64'd.
+         The range source also gets the options that stop pdf.js pre-fetching the rest of
+         the document: with range loading it otherwise keeps pulling bytes it does not
+         need for the page being rendered, which for a 121 MB file re-introduces the very
+         footprint this path exists to avoid. Auto-fetch only has an effect when streaming
+         is off too, so both are set together. */
+      const docSrc = probe.isLarge
+        ? (()=>{ const t = ragPdfRangeSource(probe); if(!t) return null;
+                 return { range: t, disableAutoFetch: true, disableStream: true }; })()
+        : { data: await blob.arrayBuffer() };
+      if(!docSrc){ out.error = "range transport unavailable (pdf.js built without it)"; return out; }
+      const doc = await lib.getDocument(docSrc).promise;
       const total = Number(doc.numPages) || 0;
       if(!total){ out.error = "pdf has no pages"; return out; }
       /* A PDF page needs a vision model; without one the render+transcribe loop would
@@ -9990,10 +10127,11 @@ async function ragReadSourceFile(src, modelId, signal){
            marked not read and the loop CONTINUES. Nothing is invented for it and there
            is no retry in this pass — Reread failed is the retry. Never a text fallback. */
         let jpeg = "";
+        let page = null, canvas = null;
         try{
-          const page = await doc.getPage(n);
+          page = await doc.getPage(n);
           const viewport = page.getViewport({ scale: RAG_PDF_RENDER_SCALE });
-          const canvas = document.createElement("canvas");
+          canvas = document.createElement("canvas");
           canvas.width = Math.max(1, Math.floor(viewport.width));
           canvas.height = Math.max(1, Math.floor(viewport.height));
           const ctx = canvas.getContext("2d");
@@ -10004,6 +10142,14 @@ async function ragReadSourceFile(src, modelId, signal){
         }catch(e){
           pages.push(ragPdfFailedPage(n, "render failed", ""));
           continue;
+        }finally{
+          /* RELEASE the page and its canvas before the next one is loaded. A page object
+             holds that page's decoded content streams; keeping 400 of them alive is how
+             a large PDF runs the renderer out of memory even when no file is buffered
+             whole. cleanup() drops pdf.js's cached resources, and zeroing the canvas lets
+             the backing bitmap go now instead of at the next GC. */
+          ragReleasePdfPage(page, canvas);
+          page = null; canvas = null;
         }
         /* Render worked. A vision throw still keeps the JPEG on the failed page. */
         let transcript = "";
@@ -10038,8 +10184,11 @@ async function ragReadSourceFile(src, modelId, signal){
           image: jpeg
         });
       }
-      /* ALL pages failed is the only full abort. One page read = the row is usable. */
+      /* ALL pages failed is the only full abort. One page read = the row is usable.
+         Either way the DOCUMENT is released here: pdf.js caches page proxies and eagerly
+         parsed resources on it, and a finished source has no further use for them. */
       const readAny = pages.some(p => p && !p.notRead);
+      ragReleasePdfDoc(doc);
       if(!readAny){
         out.error = "no PDF page could be read";
         return out;
@@ -10050,19 +10199,119 @@ async function ragReadSourceFile(src, modelId, signal){
       out.ok = true;
       return out;
     }
-    out.text = await blob.text();
+    out.text = blob
+      ? await blob.text()
+      : new TextDecoder().decode(await ragSourceArrayBuffer(blob, probe, name, folder) || new ArrayBuffer(0));
     out.ok = true;
     return out;
   }catch(e){ out.error = (e && e.message) || String(e); return out; }
 }
+/* ---- Size probe + range plumbing for ragReadSourceFile ------------------------------
+   ragProbeSource learns size and mime WITHOUT pulling the bytes: a 1-byte range read on a
+   host that has readFileChunk, and a plain metadata check otherwise. isLarge means "too
+   big to hand to a whole-file door", which is what routes a 121 MB PDF to pdf.js's byte
+   ranges. A host without readFileChunk never reports isLarge, so an old APK keeps the
+   exact behaviour it shipped with (including its own too-large error, now surfaced). */
+async function ragProbeSource(src, name, folder){
+  const declared = Number(src && src.size) || 0;
+  const mime = String((src && src.mime) || "");
+  if(typeof hasRangeReader === "function" && hasRangeReader()){
+    const info = microAppFileInfo(name, folder);
+    if(info && info.ok && info.size > 0){
+      return { ok:true, size: info.size, mime: info.mime || mime, range:true, isLarge: info.size > RAG_INLINE_SAVE_BYTES };
+    }
+    /* The probe itself failed: report it rather than falling through to a whole read that
+       would fail with a less useful message. */
+    if(info && !info.ok) return { ok:false, error: info.error || "read failed" };
+  }
+  return { ok:true, size: declared, mime, range:false, isLarge:false };
+}
+/* An ArrayBuffer for the whole source. Small sources use the blob they already have; a
+   large one is assembled from chunks — the one place that still holds every byte, used
+   only by docx (mammoth needs one buffer) and by a range-less fallback. */
+async function ragSourceArrayBuffer(blob, info, name, folder){
+  if(blob) return await blob.arrayBuffer();
+  if(!info) return null;
+  if(typeof microAppReadFileChunked === "function"){
+    const r = await microAppReadFileChunked(name || info.name, folder != null ? folder : info.folder);
+    if(r && r.ok && r.blob) return await r.blob.arrayBuffer();
+    if(r && r.error) throw new Error(r.error);
+  }
+  return null;
+}
+/* pdf.js byte-range source. PDFDataRangeTransport asks for exactly the byte ranges it
+ * needs (the xref, a page dictionary, one page's content streams) instead of wanting the
+ * file up front, so a 121 MB PDF never lands in the JS heap whole. The transport is given
+ * NO initialData and is driven ONLY by onDataRange: nothing whole is ever handed to it, and
+ * pdf.js falls back to a single whole-file range request if it cannot work incrementally.
+ * `info` is the probe ({ size, name, folder }); every range is one bridge call. */
+function ragPdfRangeSource(info){
+  const Ctor = (typeof window !== "undefined" && window.__pdfjsLib) ? window.__pdfjsLib.PDFDataRangeTransport : null;
+  if(!Ctor) return null;
+  const total = Number(info.size) || 0;
+  const src = new Ctor(total, null, false);
+  src.requestDataRange = function(begin, end){
+    /* Defer off the current stack: onDataRange is dispatched by pdf.js on its own
+       transport-ready tick, and answering synchronously here re-enters that machinery. */
+    Promise.resolve().then(()=>{
+      const r = (typeof microAppReadRange === "function")
+        ? microAppReadRange(info.name, info.folder, begin, Math.max(1, end - begin))
+        : { ok:false, error:"no range reader" };
+      if(!r.ok){
+        /* An empty chunk is how pdf.js is told a range is unavailable; it then reports a
+           load error through getDocument's promise, which this file surfaces. */
+        console.warn("[ragPdfRangeSource]", begin, end, r.error);
+        try{ src.onDataRange(begin, new Uint8Array(0)); }catch(_){}
+        return;
+      }
+      src.onDataRange(begin, r.bytes);
+    });
+  };
+  /* Nothing to cancel: each range is one synchronous bridge call that has already
+     returned by the time pdf.js could abort. */
+  src.abort = function(){};
+  return src;
+}
+/* Drop one rendered page before the next is loaded. */
+function ragReleasePdfPage(page, canvas){
+  try{ if(page && typeof page.cleanup === "function") page.cleanup(); }catch(_){}
+  try{
+    if(canvas){
+      const ctx = canvas.getContext("2d");
+      if(ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      canvas.width = 0; canvas.height = 0;
+    }
+  }catch(_){}
+}
+/* Release a finished PDF document: destroy() drops the worker-side document and the page
+   proxies it cached. Fire-and-forget — the pages we keep are plain strings/JPEGs by now,
+   so nothing this source needs is still inside the document. */
+function ragReleasePdfDoc(doc){
+  try{
+    if(doc && typeof doc.destroy === "function"){
+      Promise.resolve(doc.destroy()).catch(()=>{});
+    }
+  }catch(_){}
+}
 /* Read a stored source's RAW BYTES only — no text decode, no pdf render, no vision.
    Used by Reread failed, which must not pay for the whole file again. Host-split on
-   purpose: mobile goes through the bridge, desktop through OPFS. */
+   purpose: mobile goes through the bridge, desktop through OPFS.
+   A file above the inline threshold is assembled from CHUNKS: readFile() would refuse it
+   outright at the host's whole-file ceiling, so Reread on a large PDF would fail even
+   though the first pass succeeded. */
 async function ragReadSourceBytes(src){
   const name = src && (src.fileRef || src.name);
   if(!name) return null;
   const folder = src.folder || src.savedFolder || "";
   try{
+    const declared = Number(src && src.size) || 0;
+    if(declared > RAG_INLINE_SAVE_BYTES && typeof microAppFileInfo === "function" && typeof hasRangeReader === "function" && hasRangeReader()){
+      const info = microAppFileInfo(name, folder);
+      if(info && info.ok && info.size > RAG_INLINE_SAVE_BYTES){
+        const all = await microAppReadFileChunked(name, folder);
+        if(all && all.ok && all.blob) return await all.blob.arrayBuffer();
+      }
+    }
     if(typeof microAppReadFile === "function"){
       const r = await Promise.resolve(microAppReadFile(name, folder));
       if(r && r.ok && r.blob) return await r.blob.arrayBuffer();
@@ -12178,6 +12427,81 @@ function microAppReadFile(name, folder){
   }catch(e){
     throw new Error("MicroApp.readFile: base64 decode failed");
   }
+}
+/* ---- Byte-range access for files too large to read whole (Android bridge) ----
+   readFileChunk returns ONE slice, so a caller keeps a single chunk of footprint. These
+   helpers never hold the whole file: readRange() materializes only [offset, offset+len),
+   and readAllChunks() is the explicit "I really need all of it" door — still built from
+   sliced buffers, never from one base64 string of the file. */
+function microAppReadFileChunkBridge(){
+  return microAppBridgeFor("readFileChunk");
+}
+function hasRangeReader(){
+  return !!microAppReadFileChunkBridge();
+}
+/* Decode one bridge reply's base64 into a Uint8Array. Scoped: the string and its binary
+   intermediate both go out of scope when this returns, so a caller looping chunks keeps
+   at most one decoded slice alive. */
+function bridgeChunkToBytes(j){
+  const bin = atob(j.base64 || "");
+  const bytes = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+/* One range [offset, offset+length). Returns { ok, bytes:Uint8Array, size, eof, mime,
+   offset, length } or { ok:false, error }. A short slice at EOF is normal. */
+function microAppReadRange(name, folder, offset, length){
+  const b = microAppReadFileChunkBridge();
+  if(!b) return { ok:false, error:"host bridge too old for chunked read (no readFileChunk)" };
+  const nm = String(name == null ? "" : name);
+  let j = null;
+  try{
+    const raw = folder ? b.readFileChunk(nm, String(folder), offset, length) : b.readFileChunk(nm, "", offset, length);
+    j = (typeof raw === "string") ? JSON.parse(raw) : raw;
+  }catch(e){ return { ok:false, error:"bad host response: " + ((e && e.message) || String(e)) }; }
+  if(!j || j.ok !== true) return { ok:false, error: String((j && j.error) || "read failed") };
+  try{
+    const bytes = bridgeChunkToBytes(j);
+    return {
+      ok: true,
+      bytes,
+      size: Number(j.size) || 0,
+      mime: String(j.mime || "application/octet-stream"),
+      offset: Number(j.offset) || 0,
+      length: bytes.length,
+      eof: !!j.eof
+    };
+  }catch(e){ return { ok:false, error:"base64 decode failed" }; }
+}
+/* Size + mime of a stored file without reading its bytes: a 1-byte range probe. */
+function microAppFileInfo(name, folder){
+  const r = microAppReadRange(name, folder, 0, 1);
+  if(!r.ok && !/past EOF|eof/i.test(String(r.error || ""))) return r;
+  return { ok:true, size:r.size, mime:r.mime };
+}
+/* The whole file, assembled from chunks. This DOES hold the full byte array, so it is
+   only for a caller that genuinely needs one buffer (pdf.js with a byte source). Large
+   PDFs use pdf.js's byte RANGES instead and never call this. */
+async function microAppReadFileChunked(name, folder){
+  const first = microAppReadRange(name, folder, 0, RAG_READ_CHUNK_BYTES);
+  if(!first.ok) return first;
+  const size = first.size;
+  const mime = first.mime;
+  if(first.eof && first.length === size){
+    return { ok:true, name, mime, size, blob: new Blob([first.bytes], { type: mime }) };
+  }
+  const parts = [first.bytes];
+  let offset = first.length;
+  while(offset < size){
+    const r = microAppReadRange(name, folder, offset, RAG_READ_CHUNK_BYTES);
+    if(!r.ok) return { ok:false, error: r.error };
+    if(!r.length) break;
+    parts.push(r.bytes);
+    offset += r.length;
+  }
+  const blob = new Blob(parts, { type: mime });
+  parts.length = 0;
+  return { ok:true, name, mime, size, blob };
 }
 
 

@@ -303,6 +303,88 @@ object HtmlShellSaver {
         }
     }
 
+    /**
+     * Read [length] bytes starting at [offset] from one stored row — a RANGE read, so the
+     * caller never has to hold the whole file. Resolves the row exactly as readBytes() does
+     * (app-files by savedPath, MediaStore by uri, pre-Q by folder+name) but only allocates
+     * the slice it returns. Returns null on failure; a short slice at EOF is returned as-is
+     * so a caller can walk to the end without knowing the exact size.
+     */
+    fun readChunk(context: Context, stored: StoredFile, offset: Long, length: Int): ByteArray? {
+        if (offset < 0 || length < 0) return null
+        return try {
+            if (stored.savedPath.isNotEmpty()) {
+                val f = File(stored.savedPath)
+                if (f.isFile) readFileRange(f, offset, length) else null
+            } else {
+                val uri = stored.uri
+                if (uri != null) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        input.skipFully(offset)
+                        readAtMost(input, length)
+                    }
+                } else {
+                    val root = context.getExternalFilesDir("htmlshell")
+                    val f = if (root != null) File(File(root, stored.folder), stored.name) else null
+                    if (f != null && f.isFile) readFileRange(f, offset, length) else null
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "chunk read failed: ${stored.name} @$offset+$length", e)
+            null
+        }
+    }
+
+    private fun readFileRange(f: File, offset: Long, length: Int): ByteArray? =
+        java.io.RandomAccessFile(f, "r").use { raf ->
+            raf.seek(offset)
+            readAtMost(raf, length)
+        }
+
+    /** Position a stream at [offset], falling back to reading when skip() stalls (some
+     *  content providers report a skip of 0), so a range read never lands in the wrong place. */
+    private fun java.io.InputStream.skipFully(offset: Long) {
+        var left = offset
+        val buf = ByteArray(64 * 1024)
+        while (left > 0) {
+            val n = skip(left)
+            if (n > 0) { left -= n; continue }
+            val r = read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            if (r < 0) return   // shorter than the offset: readAtMost returns what is left
+            left -= r
+        }
+    }
+
+    /** Up to [length] bytes from a file already seeked to the offset; a SHORT array at EOF
+     *  rather than an exception or a padded buffer. */
+    private fun readAtMost(raf: java.io.RandomAccessFile, length: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(minOf(length, 1 shl 20))
+        val buf = ByteArray(64 * 1024)
+        var left = length
+        while (left > 0) {
+            val r = raf.read(buf, 0, minOf(buf.size, left))
+            if (r < 0) break
+            out.write(buf, 0, r)
+            left -= r
+        }
+        return out.toByteArray()
+    }
+
+    /** Up to [length] bytes from any binary stream; a SHORT array at EOF rather than an
+     *  exception or a padded buffer, so a caller walks the tail without knowing the size. */
+    private fun readAtMost(src: java.io.InputStream, length: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(minOf(length, 1 shl 20))
+        val buf = ByteArray(64 * 1024)
+        var left = length
+        while (left > 0) {
+            val r = src.read(buf, 0, minOf(buf.size, left))
+            if (r < 0) break
+            out.write(buf, 0, r)
+            left -= r
+        }
+        return out.toByteArray()
+    }
+
     fun readBytes(context: Context, stored: StoredFile): ByteArray? {
         // App-files rows are identified by savedPath (uri is null for them, same as the
         // pre-Q rows) and are always read from disk.
@@ -728,6 +810,56 @@ object HtmlShellSaver {
             Log.w(TAG, "resolveUnderRoot failed: $rel", e)
             null
         }
+    }
+
+    // ---------------- Chunked-write support (large RAG attachments) ----------------
+
+    /** Private file a chunked write accumulates into — resolved the same way readChunk()
+     *  reads it back, so save → append → read all agree on one path. Mirrors save()'s own
+     *  branch: the app-files root on Q+, the flat legacy store below it. */
+    private fun partFile(context: Context, name: String, folder: String?): File? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val root = legacyRoot(context) ?: return null
+            return File(File(root, sanitizeFolder(folder)), sanitizeName(name))
+        }
+        val root = appFilesRoot(context) ?: return null
+        val rel = joinRelative(sanitizeAppFilesFolder(folder), sanitizeRelativeName(name))
+        return resolveUnderRoot(root, rel)
+    }
+
+    /**
+     * Append one slice at [offset] to a file whose first slice save() already wrote.
+     * Returns false — never a silent partial — when the file is missing or its current
+     * length is not exactly [offset], which is what a lost, duplicated or reordered
+     * slice looks like. That guard is why the JS side must send 0,1,2… in order.
+     */
+    fun appendChunk(context: Context, name: String, folder: String?, offset: Long, bytes: ByteArray): Boolean {
+        val f = partFile(context, name, folder) ?: return false
+        return try {
+            if (!f.isFile) return false
+            if (f.length() != offset) {
+                Log.w(TAG, "appendChunk offset mismatch for $name: file=${f.length()} expected=$offset")
+                return false
+            }
+            java.io.FileOutputStream(f, true).use { it.write(bytes); it.flush() }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "appendChunk failed: $name @$offset", e)
+            false
+        }
+    }
+
+    /**
+     * Verify the accumulated length of a chunked write. The app-files store IS the file
+     * the reader resolves (saveToAppFiles writes exactly this path and nothing else), so
+     * the "finish" step only has to confirm the bytes landed — no second copy is made,
+     * which matters because that copy would be the whole file. Returns the final size,
+     * or null when no file exists (caller treats that as a failed save).
+     */
+    fun finishChunkedSave(context: Context, name: String, folder: String?): Long? {
+        val f = partFile(context, name, folder) ?: return null
+        if (!f.isFile) return null
+        return f.length()
     }
 
     // ---------------- App-files readers (Chunk 3: read side of the app-files root) ----------------
