@@ -720,11 +720,11 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
    Chat/general keeps --accent (the :root default of --mode-send). */
 html[data-app-mode="code"] .send-btn:disabled,html[data-app-mode="plan"] .send-btn:disabled{background:var(--bg-3);color:var(--fg-2)}
 .stop-btn{background:var(--danger);color:#fff}
-/* The RAG lock face (⏸️ emoji / stop square SVG) sits where the send triangle was.
+/* The RAG lock face (the square SVG) sits where the send triangle was.
    Sized to the same 18px box the triangle's SVG used so the button never changes
-   shape between faces. font-size still sizes the ⏸️ emoji; the SVG has no intrinsic
-   size of its own, so it is pinned to the triangle's 18px explicitly and centred
-   with flex (the old line-height:1 did that job for a text glyph only). */
+   shape between faces. The SVG has no intrinsic size of its own, so it is pinned to
+   the triangle's 18px explicitly and centred with flex. Both locked faces now use the
+   SVG, so font-size is only a fallback if an emoji ever comes back. */
 .rag-lock-face{font-size:16px;line-height:1;display:flex;align-items:center;justify-content:center;width:18px;height:18px;pointer-events:none}
 .rag-lock-face svg{width:18px;height:18px;display:block;pointer-events:none;flex-shrink:0}
 /* RAG verify (post-mortem on a COPY of the assistant bubbles). Display only: the
@@ -2109,11 +2109,23 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <input type="text" id="ragSourceUrlInput" data-i18n-placeholder="rag.vault.url.placeholder" placeholder="Paste a link" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
         <button type="button" class="btn ghost" id="ragSourceAddUrlBtn" data-i18n="rag.vault.add.url">Add URL</button>
       </div>
-      <p class="hint" data-i18n="rag.vault.add.note">A new source is not read yet.</p>
+      <!-- The add hint. It is about ADDING a row, so it is shown only while the bag still
+           has something unread: ragVaultAddNoteSync() hides it the moment every source is
+           ready. Before that it was static markup that never went away, so a fully read
+           bag still claimed "A new source is not read yet." -->
+      <p class="hint" id="ragVaultAddNote" data-i18n="rag.vault.add.note">A new source is not read yet.</p>
       <input type="file" id="ragSourceFileInput" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
     </div>
     <div class="modal-footer">
-      <button type="button" class="btn ghost" id="ragVaultCloseBtn" data-i18n="modal.cancel">Cancel</button>
+      <!-- Resume: continues an ingest that a kill or a reload left part-way. ALWAYS shown,
+           even with nothing to resume: after a force-close the row can come back thin
+           (localStorage trimmed, pages not yet in memory), so hiding the button on
+           ragPdfUnfinishedInfo left no way to ask for a resume at all. It drives the SAME
+           ragIngestSource path the add doors use, so the checkpoint logic in the PDF loop
+           is what picks up from the last saved page. With no unfinished source it just
+           says so and does nothing. -->
+      <button type="button" class="btn primary" id="ragVaultResumeBtn" data-i18n="rag.vault.resume">Resume</button>
+      <button type="button" class="btn ghost" id="ragVaultCloseBtn" data-i18n="rag.vault.close">Close</button>
     </div>
   </div>
 </div>
@@ -3394,6 +3406,10 @@ const I18N = {
     "rag.vault.pages":"{0} page(s)",
     "rag.vault.figs":"{0} figure(s)",
     "rag.vault.reread":"Reread failed",
+    "rag.vault.resume":"Resume",
+    "rag.vault.resume.title":"Continue reading from page {0} of {1}",
+    "rag.vault.resume.none":"Nothing to resume: every source is already read.",
+    "rag.vault.close":"Close",
     "rag.vault.unreadPage":"Page {0} was not read",
     "mode.chat":"Plan",
     "mode.run":"Run",
@@ -4139,6 +4155,10 @@ const I18N = {
     "rag.vault.pages":"{0} 页",
     "rag.vault.figs":"{0} 图",
     "rag.vault.reread":"重读失败页",
+    "rag.vault.resume":"继续读取",
+    "rag.vault.resume.title":"从第 {0} 页继续读取，共 {1} 页",
+    "rag.vault.resume.none":"没有需要继续读取的来源。",
+    "rag.vault.close":"关闭",
     "rag.vault.unreadPage":"第 {0} 页未读取",
     "mode.chat":"规划",
     "mode.run":"运行",
@@ -8282,6 +8302,68 @@ function ragSourcesOf(chat){
 function ragVaultIsEmpty(chat){
   return ragSourcesOf(chat).length === 0;
 }
+/* THE ONE ROW Resume speaks for: the first unfinished source of the ACTIVE chat. A chat
+   is normally one document, so "first unfinished" is the selected source; when two big
+   files were added and both were interrupted, the vault offers them one at a time rather
+   than a mysterious "Resume" with no subject. */
+function ragVaultResumeTarget(chat){
+  const rows = ragSourcesOf(chat);
+  /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines.
+     Dumps WHY each row was rejected, so a "target = null with sources = N" is explainable. */
+  console.log("[RESUME-DEBUG] ragVaultResumeTarget: rows =", rows.length,
+    "| chat.mode =", chat && chat.mode, "| activeChatId =", state && state.activeChatId,
+    "| chat.id =", chat && chat.id);
+  for(const s of rows){
+    const info = ragPdfUnfinishedInfo(s);
+    /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+    console.log("[RESUME-DEBUG] row examined:", {
+      id: s && s.id,
+      status: s && s.status,
+      hash: s && s.hash,
+      pagesLen: s && Array.isArray(s.pages) ? s.pages.length : 0,
+      progressPages: s && s.progressPages,
+      pdfPages: s && s.pdfPages,
+      kind: s && s.kind,
+      filetype: s && s.filetype,
+      unread: (s && typeof ragPdfUnreadNumbers === "function") ? ragPdfUnreadNumbers(s).length : "n/a",
+      info,
+      verdict: info.unfinished ? "ACCEPTED" : "REJECTED"
+    });
+    if(info.unfinished) return { src: s, info };
+  }
+  return null;
+}
+/* Footer DECORATION, re-derived from the live rows on every render and every open.
+   The button itself is ALWAYS present and always enabled: after a force-close the row can
+   come back with no page data in memory (localStorage trimmed, disk checkpoint not yet
+   read), and hiding it then left nothing to tap. This function only labels it — the
+   count when a target is known, the bare word when one is not. It never hides it. */
+function ragVaultResumeSync(){
+  const btn = document.getElementById("ragVaultResumeBtn");
+  if(!btn) return;
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  const hit = ragVaultResumeTarget(chat);
+  /* A row that is ingesting RIGHT NOW is not a resume target: tapping would start a
+     second writer over the same source. The button still shows, it just says why. */
+  let target = null;
+  if(hit){
+    const id = String(hit.src.id || "");
+    target = (id && activeIngests.has("ingest:" + id)) ? null : hit;
+  }
+  btn.classList.remove("hide");
+  if(!target){
+    btn.disabled = false;
+    btn.textContent = t("rag.vault.resume");
+    btn.title = t("rag.vault.resume.none");
+    return;
+  }
+  btn.disabled = false;
+  const label = t("rag.vault.resume") + " (" + target.info.done + "/" + target.info.total + ")";
+  btn.textContent = label;
+  /* The page it will start from: the first page that is neither read nor failed. */
+  const startAt = target.info.done + ragPdfUnreadNumbers(target.src).length + 1;
+  btn.title = t("rag.vault.resume.title", Math.min(startAt, target.info.total), target.info.total);
+}
 function ragVaultClose(){
   const el = document.getElementById("ragVaultModal");
   if(el) el.classList.add("hide");
@@ -8296,6 +8378,9 @@ function ragVaultRender(){
     empty.className = "hint";
     empty.textContent = t("rag.vault.empty");
     list.appendChild(empty);
+    /* No rows means no resume target; the footer must not keep a stale button. */
+    ragVaultResumeSync();
+    ragVaultAddNoteSync();
     return;
   }
   rows.forEach((s, i)=>{
@@ -8437,12 +8522,36 @@ function ragVaultRender(){
     row.appendChild(main); row.appendChild(ren); row.appendChild(rm);
     list.appendChild(row);
   });
+  /* Re-derive the footer AFTER the rows paint, so the Resume button and the row it names
+     can never disagree about which source is unfinished. */
+  ragVaultResumeSync();
+  /* Same for the add hint: it follows the rows' readiness, never a click. */
+  ragVaultAddNoteSync();
 }
 function ragVaultOpen(){
   if(typeof closeAllOverlays === "function") closeAllOverlays("ragVaultModal");
   ragVaultRender();
   const el = document.getElementById("ragVaultModal");
   if(el) el.classList.remove("hide");
+}
+/* The add hint is tied to the BAG, not to the click that opened it. It says a new source
+   will not be read yet, which is only true while the bag still has a row that is not
+   ready. A bag that is fully read has nothing to warn about, so the line goes away — the
+   row itself just says "ready N page(s)".
+   Hidden (not just dimmed) so a ready bag has no leftover disclaimer under the add row.
+   A bag with a FAILED row keeps the hint: that row is still not read, and the next add
+   really will be pending behind it. */
+function ragVaultAddNoteSync(chat){
+  const el = document.getElementById("ragVaultAddNote");
+  if(!el) return;
+  const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+  const rows = ragSourcesOf(c);
+  /* No rows: SHOW it — an empty bag is the one where the very next add is guaranteed to
+     be unread, so the hint is at its most true here, not least. */
+  if(!rows.length){ el.classList.remove("hide"); return; }
+  /* A ready row hides it; anything else (ingesting, failed, empty) keeps it. */
+  const allReady = rows.every(s => s && s.status === RAG_STATUS_READY);
+  el.classList.toggle("hide", allReady);
 }
 /* Remove ONE row. Splices by index into the live array, then takes the SAME save path
    add uses — saveState() AND the per-chat disk write. saveState() alone only rewrites
@@ -8703,9 +8812,9 @@ function ragVaultHasUnready(chat){
   return rows.some(s => !s || s.status !== RAG_STATUS_READY);
 }
 /* Any row that FAILED to read. Only the button faces care about this: a failed row
-   is a terminal "this bag will not answer" state, so it takes the ⏹️ face and the
-   source glitter, while a still-ingesting row takes ⏸️ and no glitter. The send
-   GATE deliberately does not need it — ragVaultHasUnready already refuses both. */
+   is a terminal "this bag will not answer" state, so it takes the square face and the
+   source glitter, same as a still-ingesting row. The send GATE deliberately does not
+   need it — ragVaultHasUnready already refuses both. */
 function ragVaultHasFailed(chat){
   const rows = ragSourcesOf(chat);
   return rows.some(s => s && s.status === RAG_STATUS_FAILED);
@@ -8737,8 +8846,8 @@ function ragEmptyVaultClose(){
    every paint, so a stream end or a mode entry can never leave a stale face behind.
 
      "none"  — every row ready (or not RAG at all): plain send triangle
-     "pause" — a row is still unready and none failed: ⏸️, press is inert
-     "stop"  — vault empty, or a row failed:      ⏹️, press is inert
+     "pause" — a row is still unready and none failed: square, press is inert
+     "stop"  — vault empty, or a row failed:      square, press is inert
 
    "pause" and "stop" are both LOCKED. ragVaultBlockSend() stays the real gate; this
    is only what the user sees, so bypassing the face still lands in the modal. */
@@ -8753,22 +8862,33 @@ function ragLockFace(chat){
     return ragVaultHasUnready(c) ? "pause" : "none";
   }catch(_){ return "none"; }
 }
-/* Source glitter is exactly the "stop" set: an empty bag, or a bag with a failed row.
-   A merely-ingesting row is NOT glitter — the vault is working, so it stays quiet. */
+/* Source glitter: EVERY locked face, not just "stop". The ring is the one thing that
+   says "this bag is the reason you cannot send, and this is the door", so it now covers
+   a mid-ingest bag ("pause") as well as an empty or failed one ("stop").
+
+   A merely-ingesting row used to stay quiet on the theory that "the vault is working".
+   That read badly in practice: the send button was locked with no visible cause and no
+   hint of where to go. The door that shows progress — and, after a kill, the Resume
+   button — IS the Source button, so it is exactly the right thing to pulse.
+
+   "none" (every row ready) and any non-RAG mode stay unlit, so the effect disappears
+   the moment the block clears. */
 function ragSourceNeedsGlitter(chat){
-  return ragLockFace(chat) === "stop";
+  return ragLockFace(chat) !== "none";
 }
 /* The two locked faces. Kept next to ragLockFace so the icons and the branch can
    never drift apart.
-   "stop" is an inline SVG square, NOT the ⏹️ emoji: the emoji rendered as a colour
-   glyph at the platform's own weight and never matched the send triangle beside it.
-   fill="currentColor" is what makes it take the button's colour exactly like the
-   triangle's path does, so a mode/badge repaint needs no second rule here.
-   "pause" stays the ⏸️ emoji — untouched. */
+   BOTH locked faces are the inline SVG square, NOT the ⏸️/⏹️ emoji: an emoji rendered
+   as a colour glyph at the platform's own weight and never matched the send triangle
+   beside it. fill="currentColor" is what makes it take the button's colour exactly like
+   the triangle's path does, so a mode/badge repaint needs no second rule here.
+   The square is a plain "you cannot send" mark; the reason it is locked is carried by
+   the Source button's ring, not by a second glyph. */
 const RAG_LOCK_STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 3h18v18H3z"/></svg>';
 function ragLockFaceText(face){
-  if(face === "pause") return "⏸️";
-  if(face === "stop") return RAG_LOCK_STOP_SVG;
+  /* Any locked face paints the square. "none" is the only face with no glyph, and it
+     never reaches here (the caller keeps the send triangle for it). */
+  if(face === "pause" || face === "stop") return RAG_LOCK_STOP_SVG;
   return "";
 }
 /* Repaint both lock faces from live state. ragVaultRender() paints the vault MODAL,
@@ -8778,8 +8898,25 @@ function ragLockFaceText(face){
    the triangle, failed flips it to ⏹️ and lights the source ring. Cheap and safe when
    RAG is not the active mode — both callees no-op or paint the plain face. */
 function ragRepaintLockFaces(){
+  console.log("[RESUME-DEBUG] faces:", ragLockFace(),
+    (ragSourcesOf() || []).map(s => ({ id: s.id, status: s.status })));
   if(typeof syncComposerUI === "function") syncComposerUI();
   if(typeof updateSearchToggle === "function") updateSearchToggle();
+  /* THE OPEN VAULT, TOO. The two faces above are the composer; if the Sources panel is
+     on screen when an ingest lands, its rows were painted with the OLD status and the
+     add hint was painted with the old readiness. Before this, a bag that finished while
+     the panel was open kept showing "reading…" and the add disclaimer until the panel was
+     closed and reopened.
+
+     Guarded on the panel actually being VISIBLE: the modal is display:none via .hide but
+     its #ragVaultList node is always in the DOM, so an unguarded call would rebuild the
+     whole row list on every composer repaint. */
+  try{
+    const modal = document.getElementById("ragVaultModal");
+    if(modal && !modal.classList.contains("hide") && typeof ragVaultRender === "function"){
+      ragVaultRender();
+    }
+  }catch(e){ console.warn("[ragRepaintLockFaces] vault", e); }
 }
 /* The empty / failed cases were invisible because the two faces are owned by two
    different functions and only ONE of them was being called on the paths that change
@@ -10064,14 +10201,33 @@ async function ragReadSourceFile(src, modelId, signal, ctx){
   const resume = !!(ctx && ctx.resume);
   const out = { ok:false, text:"", image:null, mime:"", error:"" };
   const name = src && (src.fileRef || src.name);
-  if(!name){ out.error = "no file ref"; return out; }
+  /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+  console.log("[RESUME-DEBUG] ragReadSourceFile ENTER:", {
+    name, folder: src && (src.folder || src.savedFolder || ""),
+    filetype: src && src.filetype, mime: src && src.mime,
+    resume, chatId: chatRef && chatRef.id
+  });
+  if(!name){
+    /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+    console.log("[RESUME-DEBUG] EARLY RETURN: no file ref");
+    out.error = "no file ref"; return out;
+  }
   const folder = src.folder || src.savedFolder || "";
   try{
     /* Resolve the file WITHOUT reading its bytes first. A source saved by the chunked
        door may be far above the host's whole-file read ceiling, so probing its size and
        then choosing a door is what keeps a 121 MB PDF off the "file too large" path. */
     const probe = await ragProbeSource(src, name, folder);
-    if(!probe.ok){ out.error = probe.error || "read failed"; return out; }
+    /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+    console.log("[RESUME-DEBUG] probe:", probe && {
+      ok: probe.ok, error: probe.error, size: probe.size, mime: probe.mime,
+      range: probe.range, isLarge: probe.isLarge
+    });
+    if(!probe.ok){
+      /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+      console.log("[RESUME-DEBUG] EARLY RETURN: probe failed ->", probe.error);
+      out.error = probe.error || "read failed"; return out;
+    }
     /* The probe carries its own pointer so the range reader never has to be re-told. */
     probe.name = name;
     probe.folder = folder;
@@ -10147,9 +10303,16 @@ async function ragReadSourceFile(src, modelId, signal, ctx){
     const isPdf = (src && String(src.filetype || "").toLowerCase() === "pdf")
       || /\.pdf(\.bin)?$/i.test(String(name))
       || (src && /\.pdf$/i.test(String(src.originalName || "")));
+    /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+    console.log("[RESUME-DEBUG] file branch:", {
+      isPdf, isDocx, mime: out.mime, name,
+      note: isPdf ? "PDF path -> page loop" : "NOT a PDF: text/docx/image path, no page loop"
+    });
     if(isPdf){
       const lib = (typeof window !== "undefined") ? window.__pdfjsLib : null;
       if(!lib || typeof lib.getDocument !== "function"){
+        /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+        console.log("[RESUME-DEBUG] EARLY RETURN: pdf.js unavailable");
         out.error = "pdf.js unavailable for pdf";
         return out;
       }
@@ -10168,17 +10331,56 @@ async function ragReadSourceFile(src, modelId, signal, ctx){
         ? (()=>{ const t = ragPdfRangeSource(probe); if(!t) return null;
                  return { range: t, disableAutoFetch: true, disableStream: true }; })()
         : { data: await blob.arrayBuffer() };
-      if(!docSrc){ out.error = "range transport unavailable (pdf.js built without it)"; return out; }
+      if(!docSrc){
+        /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+        console.log("[RESUME-DEBUG] EARLY RETURN: range transport unavailable");
+        out.error = "range transport unavailable (pdf.js built without it)"; return out;
+      }
       const doc = await lib.getDocument(docSrc).promise;
       const total = Number(doc.numPages) || 0;
-      if(!total){ out.error = "pdf has no pages"; return out; }
+      /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+      console.log("[RESUME-DEBUG] pdf.js opened:", { numPages: total, modelId });
+      if(!total){
+        /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+        console.log("[RESUME-DEBUG] EARLY RETURN: pdf has no pages");
+        out.error = "pdf has no pages"; return out;
+      }
       /* A PDF page needs a vision model; without one the render+transcribe loop would
          throw on the first page with a provider error. Fail early and clearly. */
-      if(!modelId){ out.error = "pdf ingest needs a RAG model for the page vision pass"; return out; }
+      if(!modelId){
+        /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+        console.log("[RESUME-DEBUG] EARLY RETURN: no RAG model for the vision pass");
+        out.error = "pdf ingest needs a RAG model for the page vision pass"; return out;
+      }
       /* The cap is a SETTING. 0 (the default) means no cap: read every page. A positive
          value stops after that many pages; everything past it stays unread. */
       const cap = ragPdfCapValue();
       const last = cap > 0 ? Math.min(total, cap) : total;
+      /* ---- STAMP WHAT A KILLED RUN MUST STILL KNOW ----------------------------------
+         Both of these used to be written ONLY after this function returned, i.e. after the
+         whole page loop had already checkpointed a dozen times. A run killed at page 40
+         therefore saved 40 pages and NEITHER the page count NOR the hash, so after a
+         reload ragPdfUnfinishedInfo saw total = pages.length = 40, concluded nothing was
+         left, and offered no Resume target at all.
+
+         Writing them here — the moment the page count is known, on the way INTO the loop —
+         means the very first checkpoint already carries them. `pdfPages` keeps the REAL
+         document total (not the cap, not the pages read so far), and the hash is the same
+         "pdf:<pageCount>:<fileRef>" the caller computes, so the copy the caller writes at
+         the end is identical and the disk checkpoint compares equal on the next resume.
+         Money and status are untouched: this only fills in two identifiers. */
+      if(!Number(src.pdfPages) || Number(src.pdfPages) !== total){
+        src.pdfPages = total;
+      }
+      if(!src.hash){
+        /* Deliberately the SAME string ragIngestSource builds for hashInput, so the value
+           written here and the value computed there can never disagree. That string counts
+           the pages this pass will RETURN, which is the capped count (`last`), not the
+           document total — a capped read returns `last` pages and the caller hashes
+           `prebuiltPages.length`, so `last` is the number that must be used here. */
+        try{ src.hash = await ragHashOf("pdf:" + last + ":" + String(src.fileRef || src.name)); }
+        catch(e){ console.warn("[ragReadSourceFile] pdf hash stamp", e); }
+      }
       /* JPEG quality rides the existing Image upload quality preset — no PDF-only knob. */
       const jpegQuality = (typeof imagePreset === "function") ? imagePreset().quality : 0.82;
       const pages = [];
@@ -10208,6 +10410,19 @@ async function ragReadSourceFile(src, modelId, signal, ctx){
         if(canResume && done.has(n0)) carried.push(p);
       }
       resumed = carried ? carried.length : 0;
+      /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+      console.log("[RESUME-DEBUG] BEFORE PDF LOOP:", {
+        resumeFlag: canResume,
+        ragPdfResumeAllowed: ragPdfResumeAllowed(src, src.hash),
+        srcHash: src.hash,
+        total, last, cap,
+        existingPages: existing0.length,
+        doneSetSize: done.size,
+        doneSet: Array.from(done).sort((a, b)=>a - b),
+        carriedCount: resumed,
+        firstPageToRender: (()=>{ for(let n = 1; n <= last; n++){ if(!(canResume && done.has(n))) return n; } return null; })(),
+        loopWillRun: last > 0
+      });
       if(resumed){
         /* Re-seed with what was already read, in page order, so the returned array is
            the same shape a whole run would have produced. */
@@ -10332,11 +10547,20 @@ async function ragReadSourceFile(src, modelId, signal, ctx){
          be thrown away because the retry tail failed. The caller keeps what is stored. */
       const resumable = !readAny && resumed > 0 &&
         (Array.isArray(src.pages) ? src.pages.some(p => p && !p.notRead) : false);
+      /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+      console.log("[RESUME-DEBUG] PDF LOOP DONE:", {
+        pagesInLoopArray: pages.length, readAny, resumed, resumable,
+        total, last, exit: (!readAny && !resumable) ? "ALL-FAILED ABORT" : (resumable ? "RESUMABLE (keep row pages)" : "NORMAL")
+      });
       if(!readAny && !resumable){
+        /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+        console.log("[RESUME-DEBUG] EARLY RETURN: no PDF page could be read");
         out.error = "no PDF page could be read";
         return out;
       }
       if(resumable){
+        /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+        console.log("[RESUME-DEBUG] EARLY RETURN: resumable (retry tail all failed, keeping stored pages)");
         /* The row keeps the pages it already has; the caller does not re-assign them.
            `resumable` tells ragIngestSource to skip the page hand-off entirely. */
         out.resumable = true;
@@ -10514,9 +10738,17 @@ function ragPdfDropProgressPages(src){
   if(!src) return;
   delete src.progressPages;
 }
-/* Promote the loop's done list onto the READY row. Only a set that covers every page on
-   a source marked ready is kept: anything else (a partial row, a non-PDF row) carries the
-   list as "not fully read", so a later ingest cannot take the whole-document hash skip.
+/* Promote the loop's done list onto the row. Only a set that covers every page on a
+   source is kept: anything else (a partial row, a non-PDF row) carries the list as "not
+   fully read", so a later ingest cannot take the whole-document hash skip.
+
+   A RESUME MAY PROMOTE TOO. This used to demand status === "ready", which made it a
+   destroyer on the resume path: ragIngestSource sets status = "ingesting" on entry and
+   reloads the disk checkpoint a few lines later, so every resume called this function in
+   the one state where it wiped progressPages and cleared statusHashReady. The guard now
+   only excludes a FAILED row — that is the terminal state whose pages were thrown away,
+   and it must not come back as "done". An "ingesting" row is exactly the one a resume is
+   trying to keep, so its list is sorted and preserved in place.
 
    COVERAGE is tested on the raw list, not on the filtered one: a row whose page count
    shrank against a list that used to cover it (pages removed by hand) must NOT be
@@ -10529,7 +10761,9 @@ function ragPdfSyncProgressPages(src){
   const have = new Set(pages.map(p => Number(p && p.index)).filter(n => isFinite(n)));
   const done = raw.map(Number).filter(n => have.has(n));
   const covers = raw.length === have.size && new Set(raw.map(Number)).size === have.size;
-  if(src.status === RAG_STATUS_READY && pages.length && covers){
+  const st = String(src.status || RAG_STATUS_EMPTY);
+  /* Ready states the result; ingesting is a resume in flight and keeps what it has. */
+  if(st !== RAG_STATUS_FAILED && pages.length && covers){
     src.progressPages = done.sort((a, b)=>a - b);
     src.statusHashReady = true;
     return;
@@ -10548,6 +10782,77 @@ function ragPdfPageIsDone(p){
   const n = Number(p.index);
   if(!isFinite(n) || n <= 0) return false;
   return p.figure === true || String(p.transcript || "").trim().length > 0;
+}
+/* ---------------- Is this source UNFINISHED (so Resume is worth offering)? -----------
+   Three facts, all read off the row itself — no disk probe, so the vault render never
+   does I/O:
+
+     finished  = the page count the row says the document has (pdfPages, else the length
+                 of pages[]);
+     done      = pages whose transcript landed (ragPdfPageIsDone, so a notRead page does
+                 NOT count);
+     midRun    = pages exist on the row at all.
+
+   UNFINISHED means: some pages are on the row, the row is not READY, and it is not fully
+   read either. That last test is what keeps the button off a healthy row and off a row
+   whose only gap is pages that failed — Reread failed owns those, and offering Resume
+   over the same pages would just be a second door onto one job.
+
+   A row waiting on its FIRST checkpoint IS a resume candidate: ragIngestSource persists
+   status "ingesting" on entry, so a run killed before any page reached disk is
+   recognisable by that status alone — no pages, no hash and no pdfPages required. The
+   PDF loop then re-reads from page 1. */
+function ragPdfUnfinishedInfo(src){
+  const out = { unfinished: false, done: 0, total: 0, remaining: 0 };
+  if(!src || typeof src !== "object") return out;
+  const pages = Array.isArray(src.pages) ? src.pages.filter(p => p && Number(p.index) > 0) : [];
+  const st = String(src.status || RAG_STATUS_EMPTY);
+  /* Ready or failed: neither is a resume candidate. Failed rows are wiped on exit (no
+     pages left), and a ready row is whole — the guard below is belt-and-braces for a row
+     that somehow kept pages. */
+  if(st === RAG_STATUS_READY) return out;
+  if(st === RAG_STATUS_FAILED) return out;
+  /* ---- KILLED BEFORE THE FIRST CHECKPOINT --------------------------------------
+     No pages at all, but the row says it was mid-run. That is a started source whose
+     pages never reached disk; Resume must re-enter ragIngestSource so the PDF loop runs
+     from page 1. Without this the run was unrecoverable: the add door had already fired
+     once and nothing re-triggers it. A row still at "empty" is a brand-new add, NOT a
+     killed run, so it is not offered here. */
+  if(!pages.length){
+    if(st === RAG_STATUS_INGESTING) out.unfinished = true;   // total stays 0: none learned
+    return out;
+  }
+  out.done = pages.filter(ragPdfPageIsDone).length;
+  const listed = Number(src.pdfPages) || pages.length;
+  out.total = Math.max(listed, pages.length);
+  out.remaining = Math.max(0, out.total - out.done);
+  /* Pages that failed but were never read are Reread failed's job, not Resume's. */
+  if(out.done === 0) return out;
+  const unread = ragPdfUnreadNumbers(src).length;
+  /* ---- THE KILLED-AFTER-LAST-PAGE ROW -------------------------------------------
+     A run that was killed, reloaded, or abandoned BETWEEN its last page checkpoint and
+     the `status = READY` write persists exactly this row: every page present, the done
+     list complete, and status still "ingesting". The pages are all there, so the old
+     rule below ("done + unread covers the document -> nothing to do") called it whole
+     and returned no target, while ragVaultHasUnready kept the bag locked on the stale
+     "ingesting". Nothing ever re-entered ingest, so the row stayed locked forever.
+
+     Such a row DOES have work left: the gloss pass, the notes, and ragRebuildIndex all
+     run AFTER the loop, and none of them happened. It is therefore unfinished in the
+     only sense that matters — a Resume must re-enter ragIngestSource, skip all 42 done
+     pages (the loop's own resume does that), and finish by writing `ready`.
+
+     So an INGESTING row is unfinished whenever it is not FAILED, even if every page is
+     already read. Only the page-completeness shortcut below may NOT reject it. */
+  const midRun = st === RAG_STATUS_INGESTING;
+  if(out.done + unread >= out.total){
+    /* Every page accounted for. A finished run is not a resume target — but a run that
+       never reached its terminal write IS, because the derived work never ran. */
+    out.unfinished = midRun;
+    return out;
+  }
+  out.unfinished = true;
+  return out;
 }
 /* Record ONE finished page on the source. The caller has already run the page through
    its rail; this only decides "done" vs "keep for reread" and stores it. */
@@ -10782,6 +11087,14 @@ async function ragIngestSource(chat, src, opts){
   const signal = (opts && opts.signal) || undefined;
   const modelId = (chat.model || "").trim() ||
     ((typeof lastModelForMode === "function") ? lastModelForMode("rag") : "");
+  /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+  console.log("[RESUME-DEBUG] ragIngestSource ENTER: src =", {
+    id: src.id, kind: src.kind, status: src.status, hash: src.hash,
+    hashTruthy: !!src.hash, fileRef: src.fileRef, name: src.name,
+    pagesLen: Array.isArray(src.pages) ? src.pages.length : 0,
+    progressPages: src.progressPages, pdfPages: src.pdfPages,
+    statusHashReady: src.statusHashReady
+  }, "| modelId =", modelId);
   /* The ingest holds the screen awake for as long as it runs — a PDF page loop is minutes
      of render+vision work with no stream, and a locked screen hides the page, which is
      what costs the resume its last unflushed page. `finally` is the release, so the early
@@ -10792,6 +11105,22 @@ async function ragIngestSource(chat, src, opts){
     src.status = RAG_STATUS_INGESTING;
     /* Fresh counters for this pass. Never persisted; cleared again on both exits. */
     ragClearProgress(src);
+    /* ---- PERSIST THE START, ONCE ------------------------------------------------
+       Checkpoints fire every RAG_PDF_CHECKPOINT_EVERY pages, so a run killed before the
+       first one used to leave NO trace at all on disk: the row on file was still the
+       one written when the file was added — status "empty", no hash, no pdfPages, no
+       pages. After a restart that is byte-for-byte identical to a row that was never
+       started, so nothing could tell them apart and Resume had nothing to offer.
+
+       Writing the row here costs one save at the START of the run (not per page) and
+       is what makes an early kill RECOGNISABLE: the file then holds status "ingesting",
+       which ragPdfUnfinishedInfo treats as a started-but-unfinished source even with
+       zero pages. A run that finishes overwrites it with "ready" as before; a run that
+       fails overwrites it with "failed"; only a kill leaves the marker standing, which
+       is exactly the case this exists for. */
+    try{
+      await ragSourcesPersist(chat);
+    }catch(e){ console.warn("[ragIngestSource] start marker", e); }
     if(!opts || opts.render !== false) ragVaultRender();
 
     // --- gather the original ---
@@ -10816,20 +11145,61 @@ async function ragIngestSource(chat, src, opts){
          match) and actually carries pages; a stale or foreign file changes nothing. */
       if(src.hash){
         const ck = ragPdfDiskCheckpoint(chat, src);
+        /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+        console.log("[RESUME-DEBUG] disk checkpoint:", {
+          returned: !!ck,
+          ckHash: ck ? ck.hash : null,
+          srcHash: src.hash,
+          hashMatch: !!(ck && String(ck.hash || "") === String(src.hash)),
+          ckPagesLen: ck && Array.isArray(ck.pages) ? ck.pages.length : 0,
+          ckProgressPages: ck ? ck.progressPages : null
+        });
         if(ck && String(ck.hash || "") === String(src.hash)){
           const livePages = Array.isArray(src.pages) ? src.pages.length : 0;
-          /* Disk wins when it holds at least as many pages as the in-memory row — the
-             normal case, because the two are written by the same checkpoint and LS is the
-             copy that can come back trimmed. Money is NOT taken from it. */
+          /* TAKE THE DISK COPY WHENEVER IT IS NOT SMALLER. "Not smaller" already covers
+             the thin row (livePages 0 after a quota-trimmed reload), but the old `>=`
+             still threw the checkpoint away in the one case that matters most for Resume:
+             a live row whose pages survived LS but whose array is shorter than the file.
+             The original intent — never regress to fewer pages — is kept exactly: a live
+             row with MORE pages than disk is left alone.
+             Money is NOT taken from the file; only page data crosses over. */
+          /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+          console.log("[RESUME-DEBUG] copy decision:", {
+            ckPagesLen: ck.pages.length, livePages,
+            willCopy: ck.pages.length >= livePages
+          });
           if(ck.pages.length >= livePages){
-            /* Disk wins: it is the copy that survived a trim. Money is NOT taken from it. */
             src.pages = ck.pages;
-            if(Array.isArray(ck.progressPages)) src.progressPages = ck.progressPages.slice();
+            /* The done list comes from disk too. When the file predates the index (an old
+               checkpoint, or a write that landed before progressPages existed), it is
+               rebuilt from the pages themselves so the loop still has something to seed
+               from — ragPdfPageIsDone is the same predicate the loop uses. */
+            const diskDone = Array.isArray(ck.progressPages) ? ck.progressPages.slice() : [];
+            const derived = ck.pages.filter(ragPdfPageIsDone).map(p => Number(p.index));
+            src.progressPages = (diskDone.length >= derived.length) ? diskDone : derived;
+            /* SAFE TO CALL NOW: the guard is no longer status === "ready", so an
+               "ingesting" row keeps its list instead of having it deleted. */
             ragPdfSyncProgressPages(src);
             console.info("[ragIngestSource] resumed from disk checkpoint: " +
-              ck.pages.length + " page(s)");
+              ck.pages.length + " page(s), " + ragPdfProgressPages(src).length + " done");
+            /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+            console.log("[RESUME-DEBUG] after copy+sync:", {
+              pagesLen: Array.isArray(src.pages) ? src.pages.length : 0,
+              progressPages: src.progressPages,
+              progressLen: ragPdfProgressPages(src).length,
+              statusHashReady: src.statusHashReady,
+              status: src.status
+            });
+          }else{
+            /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+            console.log("[RESUME-DEBUG] copy SKIPPED (live row richer): pagesLen =",
+              livePages, "progressPages =", src.progressPages);
           }
         }
+      }else{
+        /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+        console.log("[RESUME-DEBUG] disk checkpoint NOT consulted: src.hash is falsy ->",
+          JSON.stringify(src.hash));
       }
       /* Resume is offered ONLY when this row's stored hash still matches, i.e. the pages
          it already holds came from these same bytes. A replaced file re-reads from page 1.
@@ -10838,7 +11208,19 @@ async function ragIngestSource(chat, src, opts){
         chat,
         resume: ragPdfResumeAllowed(src, src.hash)
       });
-      if(!rd.ok) throw new Error(rd.error || "read failed");
+      /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+      console.log("[RESUME-DEBUG] ragReadSourceFile returned:", {
+        ok: rd.ok, error: rd.error, resumable: !!rd.resumable,
+        pagesLen: rd.pages ? rd.pages.length : 0,
+        pdfPages: rd.pdfPages, pdfCapped: rd.pdfCapped,
+        hasImage: !!rd.image, textLen: rd.text ? rd.text.length : 0,
+        resumeFlagPassed: ragPdfResumeAllowed(src, src.hash)
+      });
+      if(!rd.ok){
+        /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+        console.log("[RESUME-DEBUG] EARLY RETURN: ragReadSourceFile !ok ->", rd.error);
+        throw new Error(rd.error || "read failed");
+      }
       if(rd.resumable){
         /* Every page of the retried tail failed, but earlier pages are already stored on
            the row. Keep them: no page hand-off, no re-assignment from an empty array. */
@@ -10862,10 +11244,26 @@ async function ragIngestSource(chat, src, opts){
       ? ("pdf:" + prebuiltPages.length + ":" + String(src.fileRef || src.name))
       : (imageDataUrl ? ("img:" + imageDataUrl.length + ":" + (src.fileRef || src.name)) : original);
     const hash = await ragHashOf(hashInput);
+    /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+    console.log("[RESUME-DEBUG] hash skip check:", {
+      srcHash: src.hash, computedHash: hash, hashEqual: src.hash === hash,
+      statusHashReady: src.statusHashReady,
+      pagesLen: Array.isArray(src.pages) ? src.pages.length : 0,
+      willSkip: src.hash === hash && src.statusHashReady === true && Array.isArray(src.pages) && src.pages.length
+    });
     if(src.hash === hash && src.statusHashReady === true && Array.isArray(src.pages) && src.pages.length){
+      /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+      console.log("[RESUME-DEBUG] EARLY RETURN: whole-document hash skip — the PDF loop will NOT run. " +
+        "EXIT: hash skip (already whole) -> true");
       src.status = RAG_STATUS_READY;
       ragClearProgress(src);
+      /* This early return sets the SAME terminal state as the success block below, so it
+         must release the SAME things, or the row ends "ready" while the composer keeps
+         painting the lock from the last time it was asked. Persist first (the flips must
+         survive a reload), then repaint both faces. */
+      try{ await ragSourcesPersist(chat); }catch(_){}
       if(!opts || opts.render !== false) ragVaultRender();
+      ragRepaintLockFaces();
       return true;
     }
     src.hash = hash;
@@ -10979,6 +11377,12 @@ async function ragIngestSource(chat, src, opts){
     ragClearProgress(src);
     await ragSourcesPersist(chat);
     if(!opts || opts.render !== false) ragVaultRender();
+    /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+    console.log("[RESUME-DEBUG] ragIngestSource EXIT: SUCCESS", {
+      id: src.id, pagesLen: Array.isArray(src.pages) ? src.pages.length : 0,
+      progressPagesLen: ragPdfProgressPages(src).length,
+      statusHashReady: src.statusHashReady
+    });
     /* Ready is terminal: drop the ⏸️/⏹️ face back to the send triangle right here, so
        the button unlocks the moment ingest lands rather than on the next mode switch. */
     ragRepaintLockFaces();
@@ -10998,6 +11402,8 @@ async function ragIngestSource(chat, src, opts){
   }catch(e){
     src.status = RAG_STATUS_FAILED;
     src.error = (e && e.message) || String(e);
+    /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+    console.log("[RESUME-DEBUG] ragIngestSource EXIT: FAILED ->", src.error);
     ragClearProgress(src);
     /* A FAILED RUN KEEPS NOTHING. Its partial pages AND their done list go together, so
        the next attempt is one clean whole-document pass — the same terminal rule that
@@ -26087,6 +26493,43 @@ async function handoffPlanToCode(){
      add URL stores text only (no fetch). Removing the last row re-locks send. */
   document.getElementById("closeRagVault").onclick = ragVaultClose;
   document.getElementById("ragVaultCloseBtn").onclick = ragVaultClose;
+  /* RESUME. Same door the add buttons use: ragIngestSource(chat, src) — the checkpoint
+     logic inside the PDF loop is what decides which pages are already read, so this
+     handler adds no resume logic of its own. The button disables itself for the duration
+     and the vault repaints when the run settles; the run is not awaited, exactly like the
+     add doors, so the panel stays responsive while the pages are read. */
+  const resumeBtn = document.getElementById("ragVaultResumeBtn");
+  if(resumeBtn) resumeBtn.onclick = async ()=>{
+    if(resumeBtn.disabled) return;
+    const chat = (typeof currentChat === "function") ? currentChat() : null;
+    if(!chat) return;
+    const hit = ragVaultResumeTarget(chat);
+    /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+    console.log("[RESUME-DEBUG] click: target =", hit ? {
+      id: hit.src && hit.src.id,
+      status: hit.src && hit.src.status,
+      hash: hit.src && hit.src.hash,
+      pagesLen: hit.src && hit.src.pages ? hit.src.pages.length : 0,
+      progressPages: hit.src && hit.src.progressPages,
+      pdfPages: hit.src && hit.src.pdfPages,
+      info: hit.info
+    } : null, "| chatId =", chat && chat.id, "| sources =", (ragSourcesOf(chat) || []).length);
+    /* NOTHING TO RESUME is a normal answer, not an error: every source is whole, or none
+       has page data yet. Say so briefly and leave the panel as it is. */
+    if(!hit || !hit.src){
+      if(typeof flashStatus === "function") flashStatus(t("rag.vault.resume.none"), 2400);
+      ragVaultResumeSync();
+      return;
+    }
+    const src = hit.src;
+    /* Disable for this tap only; the label comes back on the next render. */
+    resumeBtn.disabled = true;
+    /* NOT awaited, exactly like the add doors: the panel stays usable while the pages are
+       read. ragIngestSource owns the wake lock and releases it in its own finally. */
+    ragIngestSource(chat, src)
+      .catch(e => console.warn("[ragVaultResume]", e))
+      .finally(()=>{ ragVaultRender(); });
+  };
   document.getElementById("closeRagEmptyVault").onclick = ragEmptyVaultClose;
   document.getElementById("ragEmptyVaultCloseBtn").onclick = ragEmptyVaultClose;
   document.getElementById("ragSourceAddFileBtn").onclick = ()=>{
