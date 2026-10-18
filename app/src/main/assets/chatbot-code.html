@@ -1745,6 +1745,9 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div class="form-row oc-power-user"><label><input id="cfg_save_debug" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.saveDebug.label">Enable save diagnostics (on-screen debug panel)</span></label>
           <span class="hint" data-i18n="general.saveDebug.hint">Logs every save/load to a small bottom-left panel and adds explicit saves after key actions. Hidden until enabled; the setting survives app restarts.</span>
         </div>
+        <div class="form-row oc-power-user"><label><input id="cfg_auto_handoff" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.autoHandoff.label">Auto plan-to-code handoff</span></label>
+          <span class="hint" data-i18n="general.autoHandoff.hint">Long-press Send in Plan mode finalizes the specs and opens a fresh Code session; when on, the Code send fires automatically once the spec text is in the box. Off by default for existing installs.</span>
+        </div>
         <div class="form-row"><label data-i18n="general.tavilyKey.label">Tavily API key (ON-mode search engine)</label><input id="cfg_tavily_key" type="password" autocomplete="off" placeholder="tvly-..." /><span class="hint" data-i18n="general.tavilyKey.hint">Tavily key is used for basic web fetch. Web search engine is off.</span></div>
         <div class="form-row">
           <label data-i18n="general.imageDetail.label">Image upload quality (input tokens)</label>
@@ -3113,6 +3116,7 @@ const DEFAULT_STATE = {
     codeHarnessMode:"auto", // auto | manual
     streamDebug:false,      // green stream HUD, Settings toggle
     saveDebug:false,        // on-screen save diagnostics panel (Settings → General)
+    autoPlanToCodeHandoff:true, // long-press Plan→Code handoff also presses Send (on for new installs)
     tavilyKey:"",
     numCtx:"",              // Ollama num_ctx，留空 = 用服务端默认（常见 4096）
     keepAlive:"30m",        // Ollama keep_alive，避免每轮冷加载撞上连接看门狗    contextTokenBudget:"",  // token 预算二级裁剪，留空 = 不启用
@@ -3527,6 +3531,8 @@ const I18N = {
     "general.streamDebug.hint":"Green overlay, upper right. Stays after the send with tool/DSML receipt (named vs parsed vs dispatch). Off by default.",
     "general.saveDebug.label":"Enable save diagnostics (on-screen debug panel)",
     "general.saveDebug.hint":"Logs every save/load to a small bottom-left panel and adds explicit saves after key actions. Hidden until enabled; the setting survives app restarts.",
+    "general.autoHandoff.label":"Auto plan-to-code handoff",
+    "general.autoHandoff.hint":"Long-press Send in Plan mode finalizes the specs and opens a fresh Code session; when on, the Code send fires automatically once the spec text is in the box. Off by default for existing installs.",
     "send.title":"Send",
     "stop.title":"Stop",
     "status.connecting":"Connecting…",
@@ -4276,6 +4282,8 @@ const I18N = {
     "general.streamDebug.hint":"右上角绿色浮层。发送结束后仍保留工具/DSML 收据（官方 tool_calls / 解析 / 是否执行）。默认关。",
     "general.saveDebug.label":"启用保存诊断（屏幕内调试面板）",
     "general.saveDebug.hint":"把每次保存/加载记录到底部左侧小面板，并在关键操作后显式保存。默认隐藏；该设置可跨重启保留。",
+    "general.autoHandoff.label":"自动 规划 → 代码 交接",
+    "general.autoHandoff.hint":"在「规划」模式长按发送，会把规格整理好并打开新的「代码」会话；打开此项后，规格文字进入输入框即刻自动发送。既有安装默认关闭。",
     "send.title":"发送",
     "stop.title":"停止",
     "status.connecting":"连接中…",
@@ -5449,6 +5457,12 @@ function loadState(){
       _lsHadWritableChats = Array.isArray(merged.chats)
         && merged.chats.some(c => chatHasWritableContent(c));
     }catch(e){ _lsHadWritableChats = false; }
+    /* One-time opt-in guard: a saved blob that predates this flag keeps auto handoff OFF
+       until the user turns it on. New installs have no blob and never reach here, so they
+       keep DEFAULT_STATE.general.autoPlanToCodeHandoff (on). */
+    if(typeof merged.general.autoPlanToCodeHandoff !== "boolean"){
+      merged.general.autoPlanToCodeHandoff = false;
+    }
     return merged;
   }catch(e){
     try{ logSaveDebug("loadState() FAILED: " + ((e && e.message) || e), "err"); }catch(_){}
@@ -21634,6 +21648,8 @@ function openSettings(){
   if(sd) sd.checked = !!state.general.streamDebug;
   const sdb = document.getElementById("cfg_save_debug");
   if(sdb) sdb.checked = !!state.general.saveDebug;
+  const ah = document.getElementById("cfg_auto_handoff");
+  if(ah) ah.checked = !!state.general.autoPlanToCodeHandoff;
   document.getElementById("cfg_tavily_key").value = state.general.tavilyKey || "";
   document.getElementById("cfg_num_ctx").value = state.general.numCtx ?? "";
   document.getElementById("cfg_top_p").value = state.general.topP ?? "";
@@ -21901,6 +21917,8 @@ function saveSettings(){
     renderSaveDebugPanel();
     updateSettingsDebugCheckbox();
   }
+  const ahSave = document.getElementById("cfg_auto_handoff");
+  if(ahSave) state.general.autoPlanToCodeHandoff = !!ahSave.checked;
   state.general.tavilyKey = document.getElementById("cfg_tavily_key").value.trim();
   state.general.numCtx = cfgStr("cfg_num_ctx");
   state.general.topP = cfgStr("cfg_top_p");
@@ -26246,6 +26264,12 @@ async function handoffPlanToCode(){
   saveState();
   flashStatus(t("plan.handoff.ready"));
   setTimeout(()=>ta?.focus(), 50);
+  /* Auto handoff: the spec is already in #input above, so Send can fire right away.
+     sendMessage() re-reads the textarea itself — never btn.onclick(), which may be bound
+     to Stop or the RAG lock face at this moment. */
+  if(state.general.autoPlanToCodeHandoff){
+    sendMessage();
+  }
 }
 
 
