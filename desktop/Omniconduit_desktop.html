@@ -1137,6 +1137,14 @@ html.verify-on .chat-view #messages.hide{display:none !important}
 .form-row textarea{min-height:60px;resize:vertical}
 .provider-block{padding:12px;background:var(--bg-2);border-radius:10px;margin-bottom:10px}
 .provider-block h4{margin:0 0 10px;font-size:13.5px;display:flex;align-items:center;gap:8px}
+/* Visual-only group heading inside a Settings tab. Purely a divider: it sits
+   BETWEEN existing .form-row blocks and never wraps them, so every row keeps its
+   own display state (.oc-power-user / .oc-no-local-models stay untouched).
+   First-child gets no top margin, so a tab still opens flush. */
+.settings-group-head{margin:22px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--border);font-size:12px;color:var(--fg-2);font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.settings-group-head:first-child{margin-top:0}
+.settings-group-head + .form-row,
+.settings-group-head + .row-2{margin-top:0}
 .row-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 /* Message text colour picker: one full-width hex field per role + a ~28px
    swatch on the same row. No canvas picker, no eyedropper, no palette page.
@@ -1644,6 +1652,16 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div id="compatExtraList"></div>
         <button type="button" class="new-chat scenario" id="addCompatProviderBtn" data-i18n="providers.compat.add" style="margin:0 0 10px;width:100%">＋ Add OpenAI compatible provider</button>
 
+        <!-- Tavily key. It is a PROVIDER credential, so it lives on this tab, not in
+             General. Deliberately placed OUTSIDE every display:none wrapper
+             (.oc-power-user / .oc-no-local-models / .oc-cost-manual-fallback): the
+             key must stay visible on both hosts. read/write is untouched — loadSettings,
+             saveSettings and firstLaunchMirrorToSettingsDom all resolve it by id. -->
+        <div class="provider-block">
+          <h4 data-i18n="providers.tavily.title">🔎 Tavily (web search)</h4>
+          <div class="form-row"><label data-i18n="general.tavilyKey.label">Tavily API key (ON-mode search engine)</label><input id="cfg_tavily_key" type="password" autocomplete="off" placeholder="tvly-..." /><span class="hint" data-i18n="general.tavilyKey.hint">Tavily key is used for basic web fetch. Web search engine is off.</span></div>
+        </div>
+
         <div class="provider-block">
           <h4 data-i18n="providers.ollama.title">🟠 Local models (Ollama / llama.cpp / LM Studio)</h4>
           <div class="form-row"><label data-i18n="ollama.protocol">API protocol</label>
@@ -1681,6 +1699,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <div class="form-row"><label data-i18n="general.userName.label">User name (display)</label><input id="cfg_user_name" data-i18n-placeholder="general.userName.placeholder" placeholder="Me / Hen / Alex" /><span class="hint" data-i18n="general.userName.hint">Shown above your avatar and messages. The avatar uses the first character.</span></div>
           <div class="form-row"><label data-i18n="general.aiName.label">AI name (display)</label><input id="cfg_ai_name" data-i18n-placeholder="general.aiName.placeholder" placeholder="AI / Claude / GPT" /><span class="hint" data-i18n="general.aiName.hint">Shown above the assistant's avatar and messages.</span></div>
         </div>
+        <div class="settings-group-head" data-i18n="settings.group.personalization">Personalization</div>
         <div class="form-row"><label data-i18n="general.textColor.label">Message text color</label><span class="hint" data-i18n="general.textColor.hint">6-digit hex. One each. Light/dark keeps the hue and shifts brightness for contrast.</span></div>
         <div class="form-row"><label data-i18n="general.textColor.user">Me</label>
           <div class="hex-row">
@@ -1694,6 +1713,15 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <span class="hex-swatch" id="cfg_ai_swatch" aria-hidden="true"></span>
           </div>
         </div>
+        <div class="form-row"><label data-i18n="general.lang.label">Interface language</label><select id="cfg_lang"><option value="en">English</option><option value="zh">中文</option></select></div>
+        <div class="form-row"><label data-i18n="general.theme.label">Theme</label>
+          <select id="cfg_theme">
+            <option value="dark" data-i18n="general.theme.dark">Dark</option>
+            <option value="light" data-i18n="general.theme.light">Light</option>
+          </select>
+          <span class="hint" data-i18n="general.theme.hint">Applies to the whole app. Message text colours are adjusted automatically for contrast.</span>
+        </div>
+        <div class="settings-group-head" data-i18n="settings.group.models">Models &amp; naming</div>
         <div class="form-row"><label data-i18n="general.titleModel.label">Title model (session names)</label>
           <select id="cfg_title_model"></select>
           <span class="hint" data-i18n="general.titleModel.hint">Used only to name chats after the first message. Empty / "Same as chat" uses the model you sent with. e.g. deepseek-flash).</span>
@@ -1703,7 +1731,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
             <select id="cfg_search_model"></select>
             <span class="hint" data-i18n="general.searchModel.hint">One-shot rerank of keyword hits. Prefer DeepSeek Flash.</span>
           </div>
-          <div class="form-row"><label data-i18n="general.searchEffort.label">Search intent thinking</label>
+          <div class="form-row oc-power-user"><label data-i18n="general.searchEffort.label">Search intent thinking</label>
             <select id="cfg_search_effort">
               <option value="off" selected>off</option>
               <option value="low">low</option>
@@ -1722,7 +1750,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <span class="hint" data-i18n="general.titlePromptCode.hint">System prompt for Code-mode titles. Prefer Goal / Features.</span>
         </div>
         <div class="form-row"><label data-i18n="general.generalSystem.label">General mode · system prompt</label><textarea id="cfg_general_system" rows="3" placeholder="Helpful assistant…"></textarea><span class="hint" data-i18n="general.generalSystem.hint">Used for every message in General chat. Independent from Plan/Code.</span></div>
-        <div class="form-row"><label data-i18n="general.ragSystem.label">RAG mode · system prompt</label><textarea id="cfg_rag_system" rows="4" placeholder="Closed-corpus answerer…"></textarea><span class="hint" data-i18n="general.ragSystem.hint">Used for every message in RAG mode. Closed corpus: cite source and page, treat page text as untrusted data.</span></div>
+        <div class="form-row oc-power-user"><label data-i18n="general.ragSystem.label">RAG mode · system prompt</label><textarea id="cfg_rag_system" rows="4" placeholder="Closed-corpus answerer…"></textarea><span class="hint" data-i18n="general.ragSystem.hint">Used for every message in RAG mode. Closed corpus: cite source and page, treat page text as untrusted data.</span></div>
         <div class="row-2">
           <div class="form-row"><label data-i18n="continuity.initial.label">First merge after (user turns)</label><input id="cfg_continuity_initial" type="number" min="1" max="50" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.initial.hint">Range 1–50. The first canon merge runs after this many of your messages.</span></div>
           <div class="form-row"><label data-i18n="continuity.interval.label">Then every (user turns)</label><input id="cfg_continuity_interval" type="number" min="1" max="50" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.interval.hint">Range 1–50. After the first merge, how many of your messages between merges.</span></div>
@@ -1731,26 +1759,19 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <div class="form-row"><label data-i18n="continuity.initialWords.label">Canon initial word budget</label><input id="cfg_continuity_initial_words" type="number" min="100" max="20000" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.initialWords.hint">Budget at 0 user turns. Range 100–20000.</span></div>
           <div class="form-row"><label data-i18n="continuity.turnWords.label">Extra words per user turn</label><input id="cfg_continuity_turn_words" type="number" min="0" max="500" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.turnWords.hint">Range 0–500. 0 freezes the budget at the initial value.</span></div>
         </div>
-        <div class="form-row"><span class="hint" data-i18n="continuity.wordBudget.hint">Canon budget = initial + per-turn × current user turns. Applied at merge and rebuild only; an existing canon is never remeasured. Also substituted for {N} in both prompts below.</span></div>
-        <div class="form-row"><label data-i18n="continuity.mergePrompt.label">Continuity · merge prompt</label><textarea id="cfg_continuity_merge" rows="4" placeholder="You maintain CANON, a compact record of an ongoing conversation…"></textarea><span class="hint" data-i18n="continuity.mergePrompt.hint">{N} is replaced by the live canon budget, in non-whitespace characters. Output only the canon.</span></div>
-        <div class="form-row"><label data-i18n="continuity.rebuildPrompt.label">Continuity · rebuild prompt</label><textarea id="cfg_continuity_rebuild" rows="4" placeholder="From this TRANSCRIPT SLICE only, write CANON at the end of the slice…"></textarea><span class="hint" data-i18n="continuity.rebuildPrompt.hint">{N} is replaced by the live canon budget, in non-whitespace characters. Output only the canon.</span></div>
-        <div class="form-row"><label data-i18n="general.planSystem.label">Plan mode · system prompt</label><textarea id="cfg_plan_system" rows="4" placeholder="Planning assistant…"></textarea><span class="hint" data-i18n="general.planSystem.hint">Used for every message in Plan mode (requirements, clarifying questions). Scenario chats still use their own scenario instructions.</span></div>
-        <div class="form-row"><label data-i18n="general.codeSystem.label">Code mode · system prompt</label><textarea id="cfg_code_system" rows="4" placeholder="HTML micro-app coder…"></textarea><span class="hint" data-i18n="general.codeSystem.hint">Used for every message in Code mode. Full HTML only when the user says "Would you kindly".</span></div>
-        <div class="form-row"><label data-i18n="general.summarize.label">Plan → Code · summarize prompt</label><textarea id="cfg_summarize" rows="5" placeholder="Summarize into code-ready specs…"></textarea><span class="hint" data-i18n="general.summarize.hint">Sent as the user message when you long-press empty Send in Plan mode. Uses the Code-mode model (not Plan). The model reply is copied into a new Code session for you to edit and send.</span></div>
-        <div class="form-row"><button type="button" class="btn ghost" id="restorePromptsBtn">Restore all system prompts to default</button><span class="hint">Replace Chat, RAG, Plan, Code, Summarize, and Continuity (merge + rebuild) prompts with factory defaults, and reset the Continuity interval and both canon word budget fields. This overwrites your edits; it does not touch API keys, models, or other settings.</span></div>
+        <div class="form-row oc-power-user"><span class="hint" data-i18n="continuity.wordBudget.hint">Canon budget = initial + per-turn × current user turns. Applied at merge and rebuild only; an existing canon is never remeasured.</span></div>
+        <div class="form-row oc-power-user"><label data-i18n="continuity.mergePrompt.label">Continuity · merge prompt</label><textarea id="cfg_continuity_merge" rows="4" placeholder="You maintain CANON, a compact record of an ongoing conversation…"></textarea><span class="hint" data-i18n="continuity.mergePrompt.hint">{N} is replaced by the live canon budget, in non-whitespace characters. Output only the canon.</span></div>
+        <div class="form-row oc-power-user"><label data-i18n="continuity.rebuildPrompt.label">Continuity · rebuild prompt</label><textarea id="cfg_continuity_rebuild" rows="4" placeholder="From this TRANSCRIPT SLICE only, write CANON at the end of the slice…"></textarea><span class="hint" data-i18n="continuity.rebuildPrompt.hint">{N} is replaced by the live canon budget, in non-whitespace characters. Output only the canon.</span></div>
+        <div class="form-row oc-power-user"><label data-i18n="general.planSystem.label">Plan mode · system prompt</label><textarea id="cfg_plan_system" rows="4" placeholder="Planning assistant…"></textarea><span class="hint" data-i18n="general.planSystem.hint">Used for every message in Plan mode (requirements, clarifying questions). Scenario chats still use their own scenario instructions.</span></div>
+        <div class="form-row oc-power-user"><label data-i18n="general.codeSystem.label">Code mode · system prompt</label><textarea id="cfg_code_system" rows="4" placeholder="HTML micro-app coder…"></textarea><span class="hint" data-i18n="general.codeSystem.hint">Used for every message in Code mode. Full HTML only when the user says "Would you kindly".</span></div>
+        <div class="form-row oc-power-user"><label data-i18n="general.summarize.label">Plan → Code · summarize prompt</label><textarea id="cfg_summarize" rows="5" placeholder="Summarize into code-ready specs…"></textarea><span class="hint" data-i18n="general.summarize.hint">Sent as the user message when you long-press empty Send in Plan mode. Uses the Code-mode model (not Plan). The model reply is copied into a new Code session for you to edit and send.</span></div>
+        <div class="form-row oc-power-user"><button type="button" class="btn ghost" id="restorePromptsBtn">Restore all system prompts to default</button><span class="hint">Replace Chat, RAG, Plan, Code, Summarize, and Continuity (merge + rebuild) prompts with factory defaults, and reset the Continuity interval and both canon word budget fields. This overwrites your edits; it does not touch API keys, models, or other settings.</span></div>
+        <div class="settings-group-head" data-i18n="settings.group.replies">Replies &amp; context</div>
         <div class="row-2">
           <div class="form-row"><label data-i18n="general.temperature.label">Temperature</label><input id="cfg_temp" type="number" min="0" max="2" step="0.1" value="0.7" inputmode="decimal" /></div>
           <div class="form-row"><label data-i18n="general.maxTokens.label">Max output tokens</label><input id="cfg_max_tokens" type="number" min="1" step="1" inputmode="numeric" data-i18n-placeholder="general.maxTokens.placeholder" placeholder="Leave empty to use model default" /></div>
         </div>
         <div class="form-row"><label data-i18n="general.historyN.label">History messages kept (context length)</label><input id="cfg_history_n" type="number" min="1" step="1" value="100" inputmode="numeric" /><span class="hint" data-i18n="general.historyN.hint">Number of your messages. Each kept user message also keeps the reply. Disabled while Continuity is on.</span></div>
-        <div class="form-row"><label data-i18n="general.lang.label">Interface language</label><select id="cfg_lang"><option value="en">English</option><option value="zh">中文</option></select></div>
-        <div class="form-row"><label data-i18n="general.theme.label">Theme</label>
-          <select id="cfg_theme">
-            <option value="dark" data-i18n="general.theme.dark">Dark</option>
-            <option value="light" data-i18n="general.theme.light">Light</option>
-          </select>
-          <span class="hint" data-i18n="general.theme.hint">Applies to the whole app. Message text colours are adjusted automatically for contrast.</span>
-        </div>
         <div class="form-row"><label data-i18n="general.ctxBudget.label">Context token budget (rough estimate)</label><input id="cfg_ctx_budget" type="number" min="0" step="256" inputmode="numeric" data-i18n-placeholder="general.ctxBudget.placeholder" placeholder="Leave empty to disable" /><span class="hint" data-i18n="general.ctxBudget.hint">Second-stage trimming on top of the message count above: the oldest messages are dropped until the estimated prompt fits. Estimation is rough (CJK about 1 char/token, other text about 4 chars/token). Set it somewhat below your model real context window.</span></div>
         <div class="form-row oc-power-user"><label data-i18n="general.thinkMode.label">Thinking mode (what is requested)</label>
           <select id="cfg_think_mode">
@@ -1790,14 +1811,20 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div class="form-row oc-power-user"><label><input id="cfg_auto_handoff" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.autoHandoff.label">Auto plan-to-code handoff</span></label>
           <span class="hint" data-i18n="general.autoHandoff.hint">Long-press Send in Plan mode finalizes the specs and opens a fresh Code session; when on, the Code send fires automatically once the spec text is in the box. Off by default for existing installs.</span>
         </div>
-        <div class="form-row"><label data-i18n="general.tavilyKey.label">Tavily API key (ON-mode search engine)</label><input id="cfg_tavily_key" type="password" autocomplete="off" placeholder="tvly-..." /><span class="hint" data-i18n="general.tavilyKey.hint">Tavily key is used for basic web fetch. Web search engine is off.</span></div>
+        <div class="settings-group-head" data-i18n="settings.group.attachments">Attachments</div>
         <div class="form-row">
           <label data-i18n="general.imageDetail.label">Image upload quality (input tokens)</label>
           <select id="cfg_image_detail">
-            <option value="high" data-i18n="general.imageDetail.high">High · up to 1568px (max detail, most tokens)</option>
-            <option value="standard" data-i18n="general.imageDetail.standard">Standard · up to 1024px (near-lossless, recommended)</option>
-            <option value="low" data-i18n="general.imageDetail.low">Saver · up to 640px (fewest tokens; OpenAI low-detail = flat 85)</option>
+            <option value="high" data-i18n="general.imageDetail.high">High, up to 1568px</option>
+            <option value="standard" data-i18n="general.imageDetail.standard">Standard, up to 1024px</option>
+            <option value="low" data-i18n="general.imageDetail.low">Saver, up to 640px</option>
           </select>
+          <!-- The per-tier note that used to ride inside each <option>. A native
+               select renders ONE string for both the open list and the closed box,
+               so the note moved here as it own line: the list stays short, the note
+               stays visible. New key, so it can never be overwritten by the old
+               long labels. -->
+          <span class="hint" data-i18n="general.imageDetail.describe">High, up to 1568px (max detail, most tokens). Standard, up to 1024px (near-lossless, recommended). Saver, up to 640px (fewest tokens; OpenAI low-detail = flat 85).</span>
           <span class="hint" data-i18n="general.imageDetail.hint">Vision tokens depend on image resolution, not file size — downscaling is what actually saves input tokens. Standard is visually near-lossless for most photos and screenshots.</span>
         </div>
         <div class="form-row oc-power-user">
@@ -2352,7 +2379,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
     <div class="firstlaunch-step hide" id="flStepSettings">
       <h3 class="firstlaunch-title" data-i18n="firstLaunch.settings.title">Add your keys in Settings</h3>
       <p class="firstlaunch-text" data-i18n="firstLaunch.settings.text">Open Settings and paste your DeepSeek / other keys. You can also look around first with no keys.</p>
-      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.settings.tutorial">After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is not on that tab — open the <b>General</b> tab and paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b></div>
+      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.settings.tutorial">After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is on this same <b>Providers</b> tab, in the <b>🔎 Tavily</b> block — paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b></div>
       <div class="firstlaunch-actions">
         <button type="button" class="btn primary firstlaunch-btn" id="flSettingsOk" data-i18n="firstLaunch.settings.ok">OK</button>
         <button type="button" class="btn ghost firstlaunch-btn" id="flSettingsBack" data-i18n="firstLaunch.back">Back</button>
@@ -3333,7 +3360,7 @@ const I18N = {
     "help.plan.tips":"Long-press empty Send hands the spec off as a prompt in a new Code session. Review or edit it there before you send. With auto plan-to-code handoff on, that Code send fires on its own.\nWait for \"Planning complete, ready for handoff\" before handing off.\nPlan writes goals, steps and open questions — not HTML.\nAnswer its questions briefly; vague specs make vague apps.",
 
     "help.rag.lead":"RAG answers only from the sources on this chat. It reads each source once, then cites the page it used — or says the answer is not in the sources.",
-    "help.rag.composer":"Model dropdown — which model answers from your sources.\nThinking mode — how much the model thinks before it answers.\nShort / Normal / Detailed — how long replies should be.\nSource (📚) — tap to turn Verify on: each answer is checked against the page it cites. Long-press to open the sources vault.\nSend square — while a source is still being read the send triangle is replaced by a plain square, and the same square stays when the vault is empty or a source failed; press it to open the vault.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n📑 Office — hand this chat to Office doc.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
+    "help.rag.composer":"Model dropdown — which model answers from your sources.\nThinking mode — how much the model thinks before it answers.\nShort / Normal / Detailed — how long replies should be.\nSource (📚) — tap to turn Verify on: each answer is checked against the page it cites. Long-press to open the sources vault.\n■ send — while a source is still being read the send ▶ is replaced by a plain ■, and the same ■ stays when the vault is empty or a source failed; press it to open the vault.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n📑 Office — hand this chat to Office doc.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
     "help.rag.tips":"A new source is not read yet — wait for its status to turn ready, or the send stays in the vault.\nProcessing keeps going if you close the vault; the RAG tab flashes while it runs. Closing the app stops it.\nProcessing can cost tokens; the vault shows the running count.\nReread failed re-reads the pages that failed; Resume continues a source that stopped partway.\nLong-press empty Send to turn Continuity on in RAG, for longer research threads.\nA source is cited by page, so keep documents whole rather than pasting fragments.",
 
     "help.code.lead":"Code builds one index.html micro-app and runs it in the shell. The source lives on the project desk, separate from the transcript.",
@@ -3680,7 +3707,7 @@ const I18N = {
     "continuity.initialWords.hint":"Budget at 0 user turns. Range 100–20000.",
     "continuity.turnWords.label":"Extra words per user turn",
     "continuity.turnWords.hint":"Range 0–500. 0 freezes the budget at the initial value.",
-    "continuity.wordBudget.hint":"Canon budget = initial + per-turn × current user turns. Applied at merge and rebuild only; an existing canon is never remeasured. Also substituted for {N} in both prompts below.",
+    "continuity.wordBudget.hint":"Canon budget = initial + per-turn × current user turns. Applied at merge and rebuild only; an existing canon is never remeasured.",
     "continuity.mergePrompt.label":"Continuity · merge prompt",
     "continuity.mergePrompt.hint":"{N} is replaced by the live canon budget, in non-whitespace characters. Output only the canon.",
     "continuity.rebuildPrompt.label":"Continuity · rebuild prompt",
@@ -3723,8 +3750,14 @@ const I18N = {
     "general.webSearch.label":"Web search engine · ON = Tavily / OFF = vendor native",
     "general.webSearch.hint":"ON uses Tavily web_search + web_fetch (advanced extract, any model, needs a Tavily key below). OFF uses native search + Tavily basic extract: Kimi Formula web_search, DeepSeek Anthropic Messages web_search. Also toggled by the composer 🔍 button.",
     "general.webSearch.dsFetch.hint":"OFF-mode fetch on both Kimi and DeepSeek (Tavily extract, basic only) needs this same Tavily key field. ON-mode fetch is Tavily extract advanced. Without this key, OFF mode offers web_search only. The 🔍 lens still controls which engine is active.",
-    "general.tavilyKey.label":"Tavily API key (ON-mode search engine)",
-    "general.tavilyKey.hint":"Tavily key is used for basic web fetch. Web search engine is off.",
+    "general.tavilyKey.label":"Tavily API key",
+    "general.tavilyKey.hint":"Powers Tavily web search and page fetch. Also needed for URL sources in RAG. Leave empty to use only the vendor's own search.",
+    "providers.tavily.title":"🔎 Tavily (web search)",
+    "settings.group.models":"Models & naming",
+    "settings.group.personalization":"Personalization",
+    "settings.group.prompts":"Prompts",
+    "settings.group.replies":"Replies & context",
+    "settings.group.attachments":"Attachments",
     "general.localSampling.summary":"Local sampling (Ollama / llama.cpp)",
     "general.numCtx.label":"Local context window (Ollama num_ctx)",
     "general.numCtx.placeholder":"Leave empty to use the server default (often 4096)",
@@ -3739,9 +3772,10 @@ const I18N = {
     "general.autoCompress.hint":"For 🎬 scenario chats: when the live context exceeds the size below, older messages are automatically summarized into long-term memory.",
     "general.compressChars.label":"Auto-compress threshold (characters of live context)",
     "general.imageDetail.label":"Image upload quality (input tokens)",
-    "general.imageDetail.high":"High · up to 1568px (max detail, most tokens)",
-    "general.imageDetail.standard":"Standard · up to 1024px (near-lossless, recommended)",
-    "general.imageDetail.low":"Saver · up to 640px (fewest tokens; OpenAI low-detail = flat 85)",
+    "general.imageDetail.high":"High, up to 1568px",
+    "general.imageDetail.standard":"Standard, up to 1024px",
+    "general.imageDetail.low":"Saver, up to 640px",
+    "general.imageDetail.describe":"High, up to 1568px (max detail, most tokens). Standard, up to 1024px (near-lossless, recommended). Saver, up to 640px (fewest tokens; OpenAI low-detail = flat 85).",
     "general.imageDetail.hint":"Vision tokens depend on image resolution, not file size — downscaling is what actually saves input tokens. Standard is visually near-lossless for most photos and screenshots.",
     "general.pdfCap.label":"PDF page cap",
     "general.pdfCap.hint":"How many pages of a PDF the vault reads. Each page is rendered and transcribed by one vision call, so this bounds the spend. 0 = no cap: read every page. Pages beyond the cap stay unread, and the vault offers Reread failed for pages that were not read.",
@@ -3774,7 +3808,7 @@ const I18N = {
     "firstLaunch.tv.skip":"Skip Tavily for now",
     "firstLaunch.settings.title":"Add your keys in Settings",
     "firstLaunch.settings.text":"Open Settings and paste your DeepSeek / other keys. You can also look around first with no keys.",
-    "firstLaunch.settings.tutorial":"After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is not on that tab — open the <b>General</b> tab and paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b>",
+    "firstLaunch.settings.tutorial":"After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is on this same <b>Providers</b> tab, in the <b>🔎 Tavily</b> block — paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b>",
     "firstLaunch.settings.ok":"OK",
     "firstLaunch.perm.title":"Permissions",
     "firstLaunch.perm.text":"Chat needs internet, not camera, mic, or storage.",
@@ -4092,7 +4126,7 @@ const I18N = {
     "help.plan.tips":"长按空的发送键，会把规格作为一条提示词交接到新的代码会话。发送前可以在那里先看或先改；开启「自动 规划→代码 交接」后，那次代码发送会自动发出。\n等到出现 “Planning complete, ready for handoff” 再交接。\n规划写的是目标、步骤和待确认的问题 —— 不是 HTML。\n它的提问尽量简短回答；规格含糊，做出来的东西也含糊。",
 
     "help.rag.lead":"RAG 只根据这段对话里的来源作答。它把每个来源读一遍，然后标出用到的页码 —— 找不到就直接说来源里没有。",
-    "help.rag.composer":"模型下拉 —— 由哪个模型根据你的来源作答。\n思考模式 —— 回答前先想多少。\n短 / 普通 / 详细 —— 回复要多长。\n来源（📚）—— 点按开启核对：每条回答都会对照它引用的那一页检查。长按打开来源库。\n发送方块 —— 还有来源在读取时，发送三角会换成一个方块；来源库为空或有来源失败时也是同一个方块，按下即打开来源库。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n📑 Office —— 把这段对话交给 Office 文档。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
+    "help.rag.composer":"模型下拉 —— 由哪个模型根据你的来源作答。\n思考模式 —— 回答前先想多少。\n短 / 普通 / 详细 —— 回复要多长。\n来源（📚）—— 点按开启核对：每条回答都会对照它引用的那一页检查。长按打开来源库。\n■ 发送 —— 还有来源在读取时，发送 ▶ 会换成一个 ■；来源库为空或有来源失败时也是同一个 ■，按下即打开来源库。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n📑 Office —— 把这段对话交给 Office 文档。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
     "help.rag.tips":"新添加的来源还没读完 —— 等它的状态变成「就绪」，否则发送会停在来源库。\n关闭来源库后处理仍会继续，RAG 标签会闪烁提示；关掉应用才会停止。\n处理会消耗 token，来源库里显示累计数量。\n「重读失败页」只重读失败的页；「继续读取」接着读完中途停下的来源。\n在 RAG 里长按空发送可开启连续性，用于较长线的查证。\n来源是按页引用的，所以请整份添加文档，不要把片段拆开粘贴。",
 
     "help.code.lead":"代码模式会做出一个 index.html 小应用，并在外壳里运行它。源码放在项目台面上，和聊天记录分开。",
@@ -4439,7 +4473,7 @@ const I18N = {
     "continuity.initialWords.hint":"0 个用户回合时的预算。范围 100–20000。",
     "continuity.turnWords.label":"每个用户回合增加的字数",
     "continuity.turnWords.hint":"范围 0–500。填 0 表示预算固定在初始值。",
-    "continuity.wordBudget.hint":"Canon 预算 = 初始值 + 每回合增量 × 当前用户回合数。仅在合并与重建时生效；已存在的 Canon 不会被重新计量。同时会替换下方两个提示词中的 {N}。",
+    "continuity.wordBudget.hint":"Canon 预算 = 初始值 + 每回合增量 × 当前用户回合数。仅在合并与重建时生效；已存在的 Canon 不会被重新计量。",
     "continuity.mergePrompt.label":"连续性 · 合并提示词",
     "continuity.mergePrompt.hint":"{N} 会被替换为实时 Canon 预算，单位为非空白字符数。只输出 Canon。",
     "continuity.rebuildPrompt.label":"连续性 · 重建提示词",
@@ -4482,8 +4516,14 @@ const I18N = {
     "general.webSearch.label":"联网搜索引擎 · 开 = Tavily / 关 = 厂商原生",
     "general.webSearch.hint":"开：用 Tavily web_search + web_fetch（advanced 提取，任意模型，需填下方 Tavily Key）。关：走模型自带搜索 + Tavily basic 提取——Moonshot 走 Kimi Formula web_search、DeepSeek 走 Anthropic Messages web_search。输入栏 🔍 也可开关。",
     "general.webSearch.dsFetch.hint":"关闭态抓取（Kimi 与 DeepSeek 同样适用，Tavily extract，仅 basic）使用下方这个 Tavily Key；开启态抓取为 Tavily extract advanced。未填时关闭态只提供 web_search。🔍 开关控制的始终是当前生效的引擎。",
-    "general.tavilyKey.label":"Tavily API Key（开启模式的搜索引擎）",
-    "general.tavilyKey.hint":"Tavily Key 用于基础网页抓取。联网搜索引擎处于关闭状态。",
+    "general.tavilyKey.label":"Tavily API Key",
+    "general.tavilyKey.hint":"用于 Tavily 联网搜索与网页抓取；RAG 的网址来源也需要它。留空则只用厂商自带的搜索。",
+    "providers.tavily.title":"🔎 Tavily（联网搜索）",
+    "settings.group.models":"模型与命名",
+    "settings.group.personalization":"个性化",
+    "settings.group.prompts":"提示词",
+    "settings.group.replies":"回复与上下文",
+    "settings.group.attachments":"附件",
     "general.localSampling.summary":"本地采样参数（Ollama / llama.cpp）",
     "general.numCtx.label":"本地上下文窗口（Ollama num_ctx）",
     "general.numCtx.placeholder":"留空使用服务端默认（常见 4096）",
@@ -4498,9 +4538,10 @@ const I18N = {
     "general.autoCompress.hint":"针对 🎬 场景对话：当实时上下文超过下方设定的大小时，自动把较早的消息总结进长期记忆。",
     "general.compressChars.label":"自动压缩阈值（实时上下文字符数）",
     "general.imageDetail.label":"图片上传画质（输入 token）",
-    "general.imageDetail.high":"高清 · 最长边 1568px（细节最全，token 最多）",
-    "general.imageDetail.standard":"标准 · 最长边 1024px（近乎无损，推荐）",
-    "general.imageDetail.low":"省流 · 最长边 640px（token 最少；OpenAI 低清=固定 85）",
+    "general.imageDetail.high":"高清，最长边 1568px",
+    "general.imageDetail.standard":"标准，最长边 1024px",
+    "general.imageDetail.low":"省流，最长边 640px",
+    "general.imageDetail.describe":"高清，最长边 1568px（细节最全，token 最多）。标准，最长边 1024px（近乎无损，推荐）。省流，最长边 640px（token 最少；OpenAI 低清=固定 85）。",
     "general.imageDetail.hint":"视觉 token 取决于图片分辨率而非文件大小——只有缩小分辨率才能真正节省输入 token。标准档对大多数照片和截图来说肉眼几乎无损。",
     "general.pdfCap.label":"PDF 页数上限",
     "general.pdfCap.hint":"知识库最多读取 PDF 的多少页。每页都会渲染并调用一次视觉模型转写，因此这个上限控制开销。0 = 不限制，读取全部页面。超出上限的页面保持未读，知识库会为未读页面提供「重读失败页」。",
@@ -4533,7 +4574,7 @@ const I18N = {
     "firstLaunch.tv.skip":"暂时跳过 Tavily",
     "firstLaunch.settings.title":"在设置中添加密钥",
     "firstLaunch.settings.text":"打开设置，把 DeepSeek / 其他密钥贴进去。没有密钥也可以先看界面。",
-    "firstLaunch.settings.tutorial":"点 OK 之后，点侧边栏左下角的 <b>⚙ 设置</b><br>第一个标签页是 <b>供应商</b>，第一块是 <b>🟢 DeepSeek</b>，把密钥粘贴到 <b>API Key</b>（<b>sk-...</b>）<br>Tavily 不在这个标签页 —— 打开 <b>通用</b> 标签页，需要搜索就粘贴 <b>tvly-...</b><br>点 <b>保存</b>",
+    "firstLaunch.settings.tutorial":"点 OK 之后，点侧边栏左下角的 <b>⚙ 设置</b><br>第一个标签页是 <b>供应商</b>，第一块是 <b>🟢 DeepSeek</b>，把密钥粘贴到 <b>API Key</b>（<b>sk-...</b>）<br>Tavily 也在同一个 <b>供应商</b> 标签页里的 <b>🔎 Tavily</b> 区块，需要搜索就粘贴 <b>tvly-...</b><br>点 <b>保存</b>",
     "firstLaunch.settings.ok":"确定",
     "firstLaunch.perm.title":"权限说明",
     "firstLaunch.perm.text":"聊天只需要网络，不需要相机、麦克风或存储权限。",
@@ -21327,25 +21368,15 @@ function migrateTextColorKeys(s){
   return s;
 }
 
-/* Defaults = the app's existing message text colour (--fg) for that theme, so an
-   unset/invalid hex keeps today's look instead of jumping to something neon.
+/* Defaults: one fixed pair for BOTH themes — Me #00ff41, AI #e3ddd1.
+   An unset/invalid hex therefore lands on these instead of the theme's --fg.
+   The per-theme contrast pass (textFromRgbForBg) still rematches brightness at
+   render time, so the same pair stays readable on the light and dark backgrounds.
    Returned as a normalized #rrggbb string. */
-function defaultTextHexFor(theme){
-  const dark = theme === "dark";
-  let rgb = parseHexColor(dark ? "#e3ddd1" : "#3a3631");
-  try{
-    const probe = document.createElement("div");
-    probe.style.cssText = "position:absolute;left:-9999px;top:0;width:1px;height:1px;color:var(--fg)";
-    document.body.appendChild(probe);
-    const col = getComputedStyle(probe).color;
-    probe.remove();
-    const m = /rgba?\(([^)]+)\)/.exec(col||"");
-    if(m){
-      const p = m[1].split(",").map(x=>parseFloat(x));
-      if(p.length>=3 && !isNaN(p[0])) rgb = [p[0],p[1],p[2]];
-    }
-  }catch(e){}
-  return rgbToHex(rgb);
+const DEFAULT_USER_TEXT_HEX = "#00ff41";
+const DEFAULT_AI_TEXT_HEX   = "#e3ddd1";
+function defaultTextHexFor(role){
+  return (role === "user") ? DEFAULT_USER_TEXT_HEX : DEFAULT_AI_TEXT_HEX;
 }
 function rgbToHex(rgb){
   return "#" + rgb.slice(0,3).map(v=>{
@@ -21365,8 +21396,8 @@ function normalizeHex(input){
 function resolveTextRgb(role, theme){
   const key = role === "user" ? "userTextHex" : "aiTextHex";
   const stored = normalizeHex(state.general && state.general[key]);
-  const hex = stored || defaultTextHexFor(theme);
-  return parseHexColor(hex) || parseHexColor(defaultTextHexFor(theme));
+  const hex = stored || defaultTextHexFor(role);
+  return parseHexColor(hex) || parseHexColor(defaultTextHexFor(role));
 }
 /* Write both CSS vars. Called on boot, theme toggle, mode palette change, field
    input and Save. */
@@ -21554,7 +21585,7 @@ function hexFieldEl(role){ return document.getElementById("cfg_"+role+"_hex"); }
 function hexSwatchEl(role){ return document.getElementById("cfg_"+role+"_swatch"); }
 function storedHexFor(role, theme){
   const key = role === "user" ? "userTextHex" : "aiTextHex";
-  return normalizeHex(state.general && state.general[key]) || defaultTextHexFor(theme);
+  return normalizeHex(state.general && state.general[key]) || defaultTextHexFor(role);
 }
 function updateHexSwatch(role, hex){
   const sw = hexSwatchEl(role);
