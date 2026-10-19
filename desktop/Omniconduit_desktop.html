@@ -351,6 +351,54 @@ html[data-theme="dark"] .chat-item-swipe .chat-item,html:not([data-theme="light"
 #ragModeBtn{color:#8b5cf6}
 #ragModeBtn:hover{color:#a78bfa;background:rgba(124,58,237,.14)}
 #ragModeBtn.active{background:#6d28d9;color:#fff}
+/* RAG tab ring (ingest in flight). The tab is .mode-tab, NOT .icon-btn, so NONE of the
+   .icon-btn.glitter-press rules apply to it: they are self-contained (content, position,
+   padding, both masks, animation), and a ::after with no `content` is never generated.
+   That is why an override alone drew nothing. So this is the SAME ring built again for
+   this one element — same @property --glitter-angle, same glitter-spin keyframes, same
+   mask trick — with only two differences:
+     · geometry — the tab sits inside .mode-switch, which is overflow:hidden, so the
+       shared inset:-2px would be clipped. inset:0 keeps the whole 2px ring inside the
+       tab's own box.
+     · palette  — mauve, matching #ragModeBtn, instead of the source button's amber.
+   Do not fork the keyframes: an unregistered custom property cannot be animated, so
+   --glitter-angle @property (line ~594) and glitter-spin are the only spinner. */
+#ragModeBtn.glitter-press{
+  position:relative;
+  overflow:visible;
+}
+#ragModeBtn.glitter-press::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  z-index:2;
+  padding:2px;
+  background:conic-gradient(
+    from var(--glitter-angle),
+    transparent 0 68%,
+    #a78bfa 76%,
+    #f5f3ff 82%,
+    #7c3aed 88%,
+    transparent 94% 100%
+  );
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  animation:glitter-spin .9s linear infinite;
+}
+#ragModeBtn.glitter-press.active::after{
+  background:conic-gradient(
+    from var(--glitter-angle),
+    transparent 0 68%,
+    #c4b5fd 76%,
+    #ffffff 82%,
+    #a78bfa 88%,
+    transparent 94% 100%
+  );
+}
 #planModeBtn{color:#e08a3c}
 #planModeBtn:hover{color:#f0a24f;background:rgba(208,122,28,.14)}
 #planModeBtn.active{background:#c26a12;color:#fff}
@@ -618,12 +666,13 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
     transparent 94% 100%
   );
 }
-/* RAG lock rings: the SAME amber sweep on a small face instead of a container.
+/* RAG lock rings: the SAME mauve sweep on a small face instead of a container.
    #webSearchBtn (📚 when the vault is empty or a row failed) carries this. The ring is
    SOURCE-ONLY: the send button never wears it, whatever its face.
-   Same keyframes, same palette, same mask — do not fork. A small button needs
-   position:relative of its own for the inset:-2px ::after to hang off, and
-   overflow:visible so the 2px ring is not clipped. */
+   Same keyframes, same palette as #ragModeBtn.glitter-press, same mask — do not fork.
+   Only the two lighter stops differ from the tab (the button has no .active variant).
+   A small button needs position:relative of its own for the inset:-2px ::after to hang
+   off, and overflow:visible so the 2px ring is not clipped. */
 .icon-btn.glitter-press{
   position:relative;
   overflow:visible;
@@ -639,9 +688,9 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
   background:conic-gradient(
     from var(--glitter-angle),
     transparent 0 68%,
-    #f0a24f 76%,
-    #fff6e8 82%,
-    #c26a12 88%,
+    #a78bfa 76%,
+    #f5f3ff 82%,
+    #7c3aed 88%,
     transparent 94% 100%
   );
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
@@ -654,7 +703,11 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
   .composer.glitter-press::after{ animation:none; background:#c26a12; }
   .composer.glitter-press.glitter-debug::after{ animation:none; background:#1d8f85; }
   .verify-frame.glitter-press::after{ animation:none; background:#c26a12; }
-  .icon-btn.glitter-press::after{ animation:none; background:#c26a12; }
+  .icon-btn.glitter-press::after{ animation:none; background:#7c3aed; }
+  /* The RAG tab ring keeps its mauve palette instead of the amber fallback, and stays
+     static inside the tab (same inset:0 geometry as the rule above). */
+  #ragModeBtn.glitter-press::after{ animation:none; background:#7c3aed; }
+  #ragModeBtn.glitter-press.active::after{ animation:none; background:#a78bfa; }
 }
 /* Chat photo thumbnails: 550ms long-press to save. Same amber palette, same
    glitter-spin keyframes as the Plan→Code composer hold — do not fork.
@@ -2101,10 +2154,11 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <input type="text" id="ragSourceUrlInput" data-i18n-placeholder="rag.vault.url.placeholder" placeholder="Paste a link" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
         <button type="button" class="btn ghost" id="ragSourceAddUrlBtn" data-i18n="rag.vault.add.url">Add URL</button>
       </div>
-      <!-- The add hint. It is about ADDING a row, so it is shown only while the bag still
-           has something unread: ragVaultAddNoteSync() hides it the moment every source is
-           ready. Before that it was static markup that never went away, so a fully read
-           bag still claimed "A new source is not read yet." -->
+      <!-- The add hint. It is driven by row readiness on EVERY render, never by the click
+           that opened the panel: an empty bag says a new source is not read yet, a bag with
+           any unread row says the ingest is processing, and a fully read bag hides the line
+           entirely (ragVaultAddNoteSync). The static text below is only the pre-sync
+           default; the live one is rag.vault.add.note / rag.vault.processing.note. -->
       <p class="hint" id="ragVaultAddNote" data-i18n="rag.vault.add.note">A new source is not read yet.</p>
       <input type="file" id="ragSourceFileInput" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
     </div>
@@ -3348,6 +3402,7 @@ const I18N = {
     "rag.vault.add.url":"Add URL",
     "rag.vault.url.placeholder":"Paste a link",
     "rag.vault.add.note":"A new source is not read yet.",
+    "rag.vault.processing.note":"Processing… You can close this and use the app. RAG tab flashes while running. Closing the app stops it.",
     "rag.vault.file.nosave":"File added, bytes not saved to disk.",
     "rag.vault.add.later":"Adding sources is not built yet.",
     "rag.empty.title":"No sources yet",
@@ -4096,6 +4151,7 @@ const I18N = {
     "rag.vault.add.url":"添加链接",
     "rag.vault.url.placeholder":"粘贴链接",
     "rag.vault.add.note":"新来源尚未读取。",
+    "rag.vault.processing.note":"正在处理… 你可以关闭此面板并继续使用应用。运行时 RAG 标签会闪动。关闭应用会中断处理。",
     "rag.vault.file.nosave":"已添加文件，但字节未保存到磁盘。",
     "rag.vault.add.later":"添加来源尚未实现。",
     "rag.empty.title":"还没有来源",
@@ -5955,6 +6011,69 @@ const CHAT_PERSIST_DEBOUNCE_MS = 1500;
    loadState()/LS_KEY is the boot source and the chat list is painted by init().
    Set true at the end of init() (near where finishPageLoader() runs). */
 let _chatDiskReady = false;
+
+/* One-time auto-resume guard. Boot may look at the active chat's vault exactly once per
+   launch to continue an ingest a kill or a reload left part-way. Never re-armed: a
+   tab switch, a repaint or a chat switch must not start a second pass on its own. */
+let _autoResumeRan = false;
+
+/* One-time auto-resume of an unfinished RAG ingest, scanning EVERY chat rather than only
+   currentChat(): boot-time swaps can leave the active pointer on the wrong chat, so the
+   subject is chosen by "which RAG chat has an unfinished source", not by "which chat is
+   active". At most ONE resume per launch, then the guard stays spent. */
+function autoResumeUnfinished(){
+  if(_autoResumeRan) return;
+  if(!window._autoResumeLog) window._autoResumeLog = [];
+  const chats = (state && Array.isArray(state.chats)) ? state.chats : [];
+  let found = null;
+  try{
+    for(const c of chats){
+      if(!c) continue;
+      if(normalizeChatMode(c.mode) !== "rag") continue;
+      const hit = (typeof ragVaultResumeTarget === "function") ? ragVaultResumeTarget(c) : null;
+      if(!hit || !hit.src) continue;
+      window._autoResumeLog.push({
+        t: Date.now(),
+        sinceStart: Date.now() - (window._bootT || Date.now()),
+        chatId: String(c.id || ""),
+        mode: String(c.mode || ""),
+        hitId: String(hit.src.id || ""),
+        ranFlag: !!_autoResumeRan
+      });
+      const id = String(hit.src.id || "");
+      if(id && !activeIngests.has("ingest:" + id)){ found = { chat: c, src: hit.src, id }; break; }
+    }
+  }catch(e){
+    window._lastAutoResumeMsg = "threw: " + (e && e.message);
+    console.warn("[autoResume] threw", e);
+    return;
+  }
+  if(!found){
+    window._lastAutoResumeMsg = "no unfinished rag source in " + chats.length + " chat(s)";
+    return;
+  }
+  _autoResumeRan = true;
+  const _arChat = found.chat, _arSrc = found.src, _arId = found.id;
+  /* No call on this path used to carry a signal, so a hung provider or a stalled fetch
+     left the row saying "reading…" forever. One controller, one timer: the timer is
+     cleared when the run settles, so a finished ingest is never aborted late. */
+  const _arCtrl = new AbortController();
+  const _arTimer = setTimeout(()=>{
+    try{ _arCtrl.abort(); }catch(_){}
+    console.warn("[autoResume] timeout");
+  }, 90000);
+  console.log("[autoResume] resumed source", _arId, "in chat", _arChat && _arChat.id);
+  window._lastAutoResumeMsg = "resumed " + _arId + " in chat " + (_arChat && _arChat.id);
+  try{ ragVaultRender(); }catch(_){}
+  const _arRun = ragIngestSource(_arChat, _arSrc, { signal: _arCtrl.signal })
+    .catch(e => console.warn("[autoResume]", e))
+    .finally(()=>{ clearTimeout(_arTimer); try{ ragVaultRender(); }catch(_){} });
+  /* Auto-resume starts an ingest with no face repaint of its own, so light the Source ring
+     and the RAG tab ring here — a relaunch that picks up its own interrupted run must show
+     that it is working, from any tab. Paint only: the run itself is unchanged. */
+  ragRepaintLockFaces();
+  return _arRun;
+}
 
 /* chatId -> timer. One timer per chat: a chat edited twice in the window collapses
    to a single trailing write, and chats touched in different order do not starve
@@ -8301,6 +8420,82 @@ function ragVaultClose(){
   const el = document.getElementById("ragVaultModal");
   if(el) el.classList.add("hide");
 }
+/* TEMP DEBUG — remove with the [DEBUG] block in ragVaultRender(). Wraps console.warn/
+   console.log ONCE so the vault can show the last [autoResume] line. It stores the text
+   only; every original call still runs with its original arguments. */
+let _dbgAutoResumeLast = "(none yet)";
+(function wrapConsoleForAutoResumeDebug(){
+  try{
+    if(window.__dbgAutoResumeWrapped) return;
+    window.__dbgAutoResumeWrapped = true;
+    const grab = (orig)=>function(...a){
+      try{
+        const s = a.map(x => (typeof x === "string") ? x : (()=>{ try{ return JSON.stringify(x); }catch(_){ return String(x); } })()).join(" ");
+        if(s.indexOf("[autoResume]") >= 0) _dbgAutoResumeLast = s;
+      }catch(_){}
+      return orig.apply(console, a);
+    };
+    console.warn = grab(console.warn);
+    console.log = grab(console.log);
+  }catch(_){}
+})();
+/* TEMP DEBUG — remove with the [DEBUG] block. Paints the reason auto-resume did or did not
+   fire at the bottom of #ragVaultList. Called from BOTH exits of ragVaultRender().
+   HIDDEN for now: flip SHOW_RAG_DEBUG to true to bring the block back. The debug
+   VARIABLES it reads (_autoResumeLog, _lastAutoResumeMsg, _dbgAutoResumeLast, _bootT)
+   are still collected either way. */
+const SHOW_RAG_DEBUG = false;
+function ragVaultDebugPaint(list){
+  if(!SHOW_RAG_DEBUG) return;
+  try{
+    if(!list) return;
+    const q = list.querySelector("#ragVaultDebugBlock");
+    if(q) q.remove();
+    const chat = (typeof currentChat === "function") ? currentChat() : null;
+    const hit = (typeof ragVaultResumeTarget === "function") ? ragVaultResumeTarget(chat) : null;
+    const hitId = (hit && hit.src) ? String(hit.src.id || "") : "";
+    const out = [];
+    out.push("[DEBUG] _autoResumeRan = " + (typeof _autoResumeRan === "undefined" ? "undefined" : String(!!_autoResumeRan)));
+    out.push("[DEBUG] currentChat = " + (chat ? (String(chat.id) + " mode=" + String(chat.mode)) : "null"));
+    out.push("[DEBUG] ragVaultResumeTarget = " + (hit ? ("HIT id=" + hitId) : "null"));
+    if(hit) out.push("[DEBUG] activeIngests.has(ingest:" + hitId + ") = " + String(activeIngests.has("ingest:" + hitId)));
+    let gateTxt = "UNKNOWN";
+    if(!_autoResumeRan) gateTxt = "NOT RUN YET (boot not reached)";
+    else if(!chat || chat.mode !== "rag") gateTxt = "DECLINED: active chat is not rag";
+    else if(!hit) gateTxt = "DECLINED: no unfinished source";
+    else if(!hitId) gateTxt = "DECLINED: hit has no id";
+    else if(activeIngests.has("ingest:" + hitId)) gateTxt = "DECLINED: already ingesting";
+    else gateTxt = "FIRED";
+    out.push("[DEBUG] auto-resume gate = " + gateTxt);
+    const rows = ragSourcesOf(chat) || [];
+    out.push("[DEBUG] sources in current chat = " + rows.length);
+    rows.forEach((s, i)=>{
+      if(!s){ out.push("[DEBUG]   #" + i + " = null row"); return; }
+      const info = (typeof ragPdfUnfinishedInfo === "function") ? ragPdfUnfinishedInfo(s)
+        : { done:0, total:0, unfinished:false, remaining:0 };
+      out.push("[DEBUG]   #" + i + " id=" + String(s.id || "") +
+        " status=" + String(s.status || "(none)") +
+        " done=" + info.done + " total=" + info.total +
+        " unfinished=" + String(!!info.unfinished) +
+        " pages=" + (Array.isArray(s.pages) ? s.pages.length : 0) +
+        " hash=" + (s.hash ? "yes" : "no"));
+    });
+    out.push("[DEBUG] last [autoResume] msg = " + _dbgAutoResumeLast);
+    out.push("[DEBUG] _lastAutoResumeMsg = " + (window && window._lastAutoResumeMsg ? String(window._lastAutoResumeMsg) : "(unset)"));
+    /* TEMP DEBUG — the timing samples: one row per scheduled autoResumeUnfinished() call. */
+    let _dbgLogTxt = "";
+    try{ _dbgLogTxt = JSON.stringify((window && window._autoResumeLog) || [], null, 2); }catch(_){ _dbgLogTxt = "(unserializable)"; }
+    out.push("[DEBUG] _bootT = " + (window && window._bootT ? String(window._bootT) : "(unset)") +
+      "  samples = " + (((window && window._autoResumeLog) || []).length));
+    out.push("[DEBUG] _autoResumeLog = " + _dbgLogTxt);
+    out.push("[DEBUG] watch console for \"[autoResume] resumed source\" / \"[autoResume] timeout\"");
+    const pre = document.createElement("pre");
+    pre.id = "ragVaultDebugBlock";
+    pre.style.cssText = "white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;opacity:.85;margin:10px 0 0;padding:8px;border-top:1px dashed currentColor;user-select:text;";
+    pre.textContent = out.join("\n");
+    list.appendChild(pre);
+  }catch(e){ console.warn("[ragVaultDebugPaint]", e); }
+}
 function ragVaultRender(){
   const list = document.getElementById("ragVaultList");
   if(!list) return;
@@ -8314,6 +8509,7 @@ function ragVaultRender(){
     /* No rows means no resume target; the footer must not keep a stale button. */
     ragVaultResumeSync();
     ragVaultAddNoteSync();
+    ragVaultDebugPaint(list);   /* TEMP DEBUG */
     return;
   }
   rows.forEach((s, i)=>{
@@ -8448,31 +8644,51 @@ function ragVaultRender(){
   ragVaultResumeSync();
   /* Same for the add hint: it follows the rows' readiness, never a click. */
   ragVaultAddNoteSync();
+  ragVaultDebugPaint(list);   /* TEMP DEBUG */
 }
 function ragVaultOpen(){
   if(typeof closeAllOverlays === "function") closeAllOverlays("ragVaultModal");
   ragVaultRender();
   const el = document.getElementById("ragVaultModal");
   if(el) el.classList.remove("hide");
+  /* TEMP DEBUG — TIMING ONLY: records what currentChat() is at the moment the vault opens.
+     It does not resume anything. */
+  try{ autoResumeUnfinished(); }catch(e){ console.warn("[autoResume]", e); }
 }
-/* The add hint is tied to the BAG, not to the click that opened it. It says a new source
-   will not be read yet, which is only true while the bag still has a row that is not
-   ready. A bag that is fully read has nothing to warn about, so the line goes away — the
-   row itself just says "ready N page(s)".
-   Hidden (not just dimmed) so a ready bag has no leftover disclaimer under the add row.
-   A bag with a FAILED row keeps the hint: that row is still not read, and the next add
-   really will be pending behind it. */
+/* The add hint is tied to the BAG, not to the click that opened it.
+   THREE STATES, one line:
+     · no rows          — "A new source is not read yet." A bag with nothing in it is the
+                          one where the very next add is guaranteed unread, so the hint is
+                          at its most true here, not least.
+     · rows, not ready  — the processing line. A row exists and something is still unread
+                          (ingesting, failed, or added but never started), so the line
+                          states the work in flight instead of hinting at a future add.
+     · every row ready  — HIDDEN. Nothing is pending, so the row itself just says
+                          "ready N page(s)" and there is no leftover disclaimer under the
+                          add row.
+   A bag with a FAILED row keeps the processing line: that row is still not read, and the
+   next add really will be pending behind it. Driven by row readiness on every render, so
+   it follows the ingest without the panel being reopened. */
 function ragVaultAddNoteSync(chat){
   const el = document.getElementById("ragVaultAddNote");
   if(!el) return;
   const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
   const rows = ragSourcesOf(c);
-  /* No rows: SHOW it — an empty bag is the one where the very next add is guaranteed to
-     be unread, so the hint is at its most true here, not least. */
-  if(!rows.length){ el.classList.remove("hide"); return; }
-  /* A ready row hides it; anything else (ingesting, failed, empty) keeps it. */
+  /* No rows: SHOW the add hint — an empty bag is the one where the very next add is
+     guaranteed to be unread. */
+  if(!rows.length){
+    el.classList.remove("hide");
+    el.textContent = t("rag.vault.add.note");
+    return;
+  }
+  /* A ready row hides it; anything else (ingesting, failed, empty) keeps it and states
+     that processing is in flight. */
   const allReady = rows.every(s => s && s.status === RAG_STATUS_READY);
-  el.classList.toggle("hide", allReady);
+  if(allReady){ el.classList.add("hide"); return; }
+  el.classList.remove("hide");
+  const key = "rag.vault.processing.note";
+  const msg = t(key);
+  el.textContent = (msg && msg !== key) ? msg : t("rag.vault.add.note");
 }
 /* Remove ONE row. Splices by index into the live array, then takes the SAME save path
    add uses — saveState() AND the per-chat disk write. saveState() alone only rewrites
@@ -8734,6 +8950,52 @@ function ragLockFaceText(face){
   if(face === "pause" || face === "stop") return RAG_LOCK_STOP_SVG;
   return "";
 }
+/* The RAG TAB's own predicate — deliberately NARROWER than the Source button's.
+   The composer's ring states "this bag is why you cannot send", which is true for an
+   empty vault and for a failed row too. The TAB is not a door, it is a progress light,
+   so it must not blink for a state that will never move on its own: an empty bag and a
+   failed row are both terminal and would flash forever.
+
+   The tab wears the ring ONLY while at least one source is ACTIVELY being read:
+     · some row is not ready, AND
+     · no row is failed.
+   Equivalently: the bag is non-empty, not every row is ready, and nothing failed.
+
+   FALSE, by construction:
+     · empty vault        — no rows.
+     · all ready          — every row ready.
+     · failed rows        — ragVaultHasFailed short-circuits, so a bag that contains a
+                            failed row never flickers the tab, even while another row of
+                            that same bag is still being read.
+   Scoped like ragLockFace() through ragFacesInScope(), so a non-RAG chat can never
+   paint the tab. Paint only: no state, no save, no ingest side effect. */
+function ragTabNeedsGlitter(chat){
+  try{
+    if(typeof ragFacesInScope === "function" && !ragFacesInScope(chat)) return false;
+    const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+    const rows = ragSourcesOf(c);
+    if(!rows.length) return false;                       // empty vault: no progress to show
+    if(ragVaultHasFailed(c)) return false;               // failed is terminal, not progress
+    return ragVaultHasUnready(c);                        // some row is still being read
+  }catch(_){ return false; }
+}
+/* RAG tab ring. The tab's own progress light, not a copy of the Source button's lock
+   ring: it uses ragTabNeedsGlitter() (active ingest only), while #webSearchBtn keeps
+   ragSourceNeedsGlitter() (every locked face). Same class, same keyframes, same palette.
+
+   This is the one place the tab is ever painted, and it is paint-only. It rides
+   ragRepaintLockFaces(), which is what the add doors, both ingest terminal states, the
+   reread door and every mode/chat entry already call, so the tab moves on exactly the
+   composer's cadence — and drops the ring the moment the last row stops reading.
+
+   REMOVAL RULE. The class comes off as soon as no source is actively reading (all ready,
+   or every remaining row failed). It is deliberately NOT cleared on a mode switch or when
+   the Sources panel closes: the ingest keeps running through both, and the ring says so. */
+function ragTabGlitterSync(chat){
+  const btn = document.getElementById("ragModeBtn");
+  if(!btn) return;
+  btn.classList.toggle("glitter-press", ragTabNeedsGlitter(chat));
+}
 /* Repaint both lock faces from live state. ragVaultRender() paints the vault MODAL,
    which is closed most of the time, so an ingest that finishes in the background used
    to leave the send button showing ⏸️ until something else happened to call
@@ -8745,6 +9007,8 @@ function ragRepaintLockFaces(){
     (ragSourcesOf() || []).map(s => ({ id: s.id, status: s.status })));
   if(typeof syncComposerUI === "function") syncComposerUI();
   if(typeof updateSearchToggle === "function") updateSearchToggle();
+  /* The RAG TAB wears the same ring as the Source button, from the same predicate. */
+  ragTabGlitterSync();
   /* THE OPEN VAULT, TOO. The two faces above are the composer; if the Sources panel is
      on screen when an ingest lands, its rows were painted with the OLD status and the
      add hint was painted with the old readiness. Before this, a bag that finished while
@@ -10781,6 +11045,8 @@ async function ragGlossPass(src, modelId, signal, opts){
 }
 /* Ingest ONE source. Idempotent: same hash + ready skips the whole thing. */
 async function ragIngestSource(chat, src, opts){
+  window._lastAutoResumeMsg = "entered ragIngestSource " + (src && src.id);
+  console.log("[autoResume] entered", src && src.id);
   if(!chat || !src) return false;
   const signal = (opts && opts.signal) || undefined;
   const modelId = (chat.model || "").trim() ||
@@ -25434,6 +25700,7 @@ function setupChatDebug(){
 }
 /* ------------------------- Init ------------------------- */
 function init(){
+  window._bootT = Date.now();   /* TEMP DEBUG — timing origin for the auto-resume log */
   applyTheme();
   applyI18n();
   applyStandaloneClass();
@@ -26039,9 +26306,14 @@ async function handoffPlanToCode(){
     resumeBtn.disabled = true;
     /* NOT awaited, exactly like the add doors: the panel stays usable while the pages are
        read. ragIngestSource owns the wake lock and releases it in its own finally. */
-    ragIngestSource(chat, src)
+    const run = ragIngestSource(chat, src)
       .catch(e => console.warn("[ragVaultResume]", e))
       .finally(()=>{ ragVaultRender(); });
+    /* Resume is a start path with no face repaint of its own, so light the Source ring and
+       the RAG tab ring here: the row is already "ingesting", and this makes that visible on
+       the tabs even when the panel is closed. Paint only — nothing about the run changes. */
+    ragRepaintLockFaces();
+    return run;
   };
   document.getElementById("closeRagEmptyVault").onclick = ragEmptyVaultClose;
   document.getElementById("ragEmptyVaultCloseBtn").onclick = ragEmptyVaultClose;
@@ -26190,8 +26462,10 @@ async function handoffPlanToCode(){
     bindLongPress(btn, {
       onFire: ()=>{
         if(typeof appMode === "undefined" || appMode !== "rag") return;
-        try{ if(navigator.vibrate) navigator.vibrate([24, 40, 48]); }catch(_){}
         ragVaultOpen();
+        requestAnimationFrame(()=>{
+          try{ if(navigator.vibrate) navigator.vibrate([24, 40, 48]); }catch(_){}
+        });
       }
     });
   })();
@@ -26671,6 +26945,7 @@ async function handoffPlanToCode(){
   // Boot is done: chat shadow-writes may now touch disk. Until this line every
   // chatPersistNow() is a no-op, so nothing runs at parse time or first paint.
   _chatDiskReady = true;
+
   // C4-fixed: give every writable chat already in localStorage a chats/ file, once per
   // run. Deliberately NOT awaited — init() has already painted, and a long history must
   // not hold up boot. It yields between batches and never touches LS.
@@ -26841,6 +27116,20 @@ async function handoffPlanToCode(){
   }catch(e){ console.warn("[officedoc.return]", e); }
   /* The ODBG panel was mounted here on boot. It is off now — the hunt it served is
      over. odbug() still logs to localStorage and console; nothing paints it. */
+  /* TEMP DEBUG — repaint the vault once at the end of boot so the [DEBUG] block shows
+     the last auto-resume message even if the panel is opened later. */
+  try{ if(typeof ragVaultRender === "function") ragVaultRender(); }catch(_){}
+  /* Bring the RAG tab ring up from the PERSISTED rows before any auto-resume timer fires:
+     a row left as "ingesting" by a killed run must paint the ring on the first idle screen,
+     not only once the resume starts. */
+  try{ if(typeof ragRepaintLockFaces === "function") ragRepaintLockFaces(); }catch(_){}
+  /* TEMP DEBUG — TIMING ONLY. Staggered sample points; none of them resumes anything. */
+  try{ setTimeout(() => autoResumeUnfinished(), 0); }catch(_){}
+  try{ setTimeout(() => autoResumeUnfinished(), 100); }catch(_){}
+  try{ setTimeout(() => autoResumeUnfinished(), 300); }catch(_){}
+  try{ setTimeout(() => autoResumeUnfinished(), 800); }catch(_){}
+  try{ setTimeout(() => autoResumeUnfinished(), 1500); }catch(_){}
+  try{ setTimeout(() => autoResumeUnfinished(), 3000); }catch(_){}
 }
 
 document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });
