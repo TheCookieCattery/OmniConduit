@@ -5264,13 +5264,17 @@ function syncWakeLock(){
   else releaseWakeLock();
 }
 /* Mark ONE ingest live (key) or, with live=false, finished. Idempotent, and the lock is
-   re-derived from the full set, so a double start or a stray finish both settle right. */
+   re-derived from the full set, so a double start or a stray finish both settle right.
+   The RAG tab's ring reads this SAME set, so it is repainted right here — after the
+   mutation — and the tab can never disagree with activeIngests, not even for one frame.
+   Guarded because this runs during ingest entry, where ragTabGlitterSync must never throw. */
 function wakeIngestMark(key, live){
   const k = String(key || "");
   if(!k) return;
   if(live) activeIngests.add(k);
   else activeIngests.delete(k);
   syncWakeLock();
+  try{ if(typeof ragTabGlitterSync === "function") ragTabGlitterSync(); }catch(_){}
 }
 async function acquireWakeLock(){
   try{
@@ -9094,51 +9098,48 @@ function ragLockFaceText(face){
   if(face === "pause" || face === "stop") return RAG_LOCK_STOP_SVG;
   return "";
 }
-/* The RAG TAB's own predicate — deliberately NARROWER than the Source button's.
-   The composer's ring states "this bag is why you cannot send", which is true for an
-   empty vault and for a failed row too. The TAB is not a door, it is a progress light,
-   so it must not blink for a state that will never move on its own: an empty bag and a
-   failed row are both terminal and would flash forever.
+/* The RAG TAB's own predicate — it tracks a LIVE RUN, not row state.
+   The Source button's ring answers "should the vault let you send?" (true for an empty
+   bag and for a failed row too). The TAB is a progress light, so the only honest input is
+   "is an ingest actually executing right now?", and that question already has exactly one
+   answer in this app: activeIngests.size > 0 — the SAME set wakeIngestMark() maintains
+   for the screen wake lock.
 
-   The tab wears the ring ONLY while at least one source is ACTIVELY being read:
-     · some row is not ready, AND
-     · no row is failed.
-   Equivalently: the bag is non-empty, not every row is ready, and nothing failed.
+   USING THE SET RATHER THAN THE ROWS is what fixes the two states rows cannot express:
+     · a leftover "ingesting" row on disk with no live run (a kill, a reload, or a run
+       that died before its checkpoint) keeps ragVaultHasUnready() true forever, so a
+       row-derived tab pulsed at a vault where nothing was happening. No member here means
+       no ring, whatever the row says.
+     · the moment the LAST key is removed (wakeIngestMark(key, false)) the ring goes dark,
+       on success, failure, abort, or the auto-resume 90 s timeout alike — one rule, no
+       per-status bookkeeping.
+   It covers every door for free: the add doors, the Resume button and boot auto-resume all
+   enter ragIngestSource, which is what marks and unmarks the key.
 
-   FALSE, by construction:
-     · empty vault        — no rows.
-     · all ready          — every row ready.
-     · failed rows        — ragVaultHasFailed short-circuits, so a bag that contains a
-                            failed row never flickers the tab, even while another row of
-                            that same bag is still being read.
-   Scoped like ragLockFace() through ragFacesInScope(), so a non-RAG chat can never
-   paint the tab. Paint only: no state, no save, no ingest side effect. */
-function ragTabNeedsGlitter(chat){
-  try{
-    if(typeof ragFacesInScope === "function" && !ragFacesInScope(chat)) return false;
-    const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
-    const rows = ragSourcesOf(c);
-    if(!rows.length) return false;                       // empty vault: no progress to show
-    if(ragVaultHasFailed(c)) return false;               // failed is terminal, not progress
-    return ragVaultHasUnready(c);                        // some row is still being read
-  }catch(_){ return false; }
+   DELIBERATELY NOT gated on ragFacesInScope(): the run is a fact about the app, not about
+   which chat is on screen, and the tab is visible from every mode. An ingest started in a
+   RAG chat keeps the light on while the user reads a Chat — which is exactly what that
+   light is for. Paint only: no state, no save, no ingest side effect. */
+function ragTabNeedsGlitter(){
+  try{ return typeof activeIngests !== "undefined" && activeIngests.size > 0; }
+  catch(_){ return false; }
 }
 /* RAG tab ring. The tab's own progress light, not a copy of the Source button's lock
-   ring: it uses ragTabNeedsGlitter() (active ingest only), while #webSearchBtn keeps
+   ring: it uses ragTabNeedsGlitter() (a live run only), while #webSearchBtn keeps
    ragSourceNeedsGlitter() (every locked face). Same class, same keyframes, same palette.
 
-   This is the one place the tab is ever painted, and it is paint-only. It rides
-   ragRepaintLockFaces(), which is what the add doors, both ingest terminal states, the
-   reread door and every mode/chat entry already call, so the tab moves on exactly the
-   composer's cadence — and drops the ring the moment the last row stops reading.
-
-   REMOVAL RULE. The class comes off as soon as no source is actively reading (all ready,
-   or every remaining row failed). It is deliberately NOT cleared on a mode switch or when
-   the Sources panel closes: the ingest keeps running through both, and the ring says so. */
-function ragTabGlitterSync(chat){
+   TWO entry points keep it in step with the set:
+     · wakeIngestMark() calls it directly, on both add and remove, so the ring flips in the
+       SAME statement that changes activeIngests — no repaint needed in between, and no
+       window where the set and the tab disagree.
+     · ragRepaintLockFaces() calls it too, so a repaint from any other source (mode entry,
+       add door, terminal) cannot leave a stale class behind.
+   It is NOT cleared on a mode switch or when the Sources panel closes: the ingest keeps
+   running through both, and the ring is what says so. */
+function ragTabGlitterSync(){
   const btn = document.getElementById("ragModeBtn");
   if(!btn) return;
-  btn.classList.toggle("glitter-press", ragTabNeedsGlitter(chat));
+  btn.classList.toggle("glitter-press", ragTabNeedsGlitter());
 }
 /* Repaint both lock faces from live state. ragVaultRender() paints the vault MODAL,
    which is closed most of the time, so an ingest that finishes in the background used
