@@ -95,7 +95,7 @@
 <body>
 
 <h1>Officedoc</h1>
-<p class="sub">Generates an Office file in the browser.</p>
+<p class="sub">Compose an Office file from a handed-off chat to build a text framework you can continue in other software. Raw Markdown export is available.</p>
 
 <div class="panel">
   <div class="field">
@@ -143,7 +143,7 @@
       <option value="pptx">pptx — graphs and charts</option>
       <option value="xlsx">xlsx — sheets and lists</option>
       <option value="docx">docx — prose and tables</option>
-      <option value="md">md — raw export</option>
+      <option value="md">md — raw chat export</option>
     </select>
   </div>
   <div class="field">
@@ -153,7 +153,7 @@
     </select>
   </div>
   <div class="field hide" id="composeMdNote">
-    <p class="hint">Writes the handed session to a .md file. No model call, no outline.</p>
+    <p class="hint">Exports the raw Markdown of the messages. No model call, no outline — the transcript as it stands, for you to take elsewhere.</p>
   </div>
   <div class="field">
     <label for="composeInstruction">Instruction</label>
@@ -164,9 +164,11 @@
     <input id="composeImages" type="file" accept="image/jpeg,image/png,image/webp" multiple>
   </div>
   <div class="field compose-actions">
-    <button id="composeGenerate" type="button">Generate</button>
+    <button id="composeGenerate" type="button">Generate framework</button>
     <button id="composeCancel" type="button" class="ghost">Cancel</button>
-    <button id="composeDebug" type="button" class="ghost" disabled>Debug</button>
+    <!-- Debug is HIDDEN, not removed: composeDebugSetEnabled() and the click
+         binding still resolve the element, so restoring it is deleting style="display:none". -->
+    <button id="composeDebug" type="button" class="ghost" disabled style="display:none">Debug</button>
   </div>
   <!-- Hidden: image placement is working, so the on-screen image debug is off.
        The element stays in the DOM so composeEl still resolves and the console
@@ -2395,7 +2397,7 @@
       if (btnG) btnG.disabled = false;
       return;
     }
-    composeSetStatus("Writing markdown...");
+    composeSetStatus("Exporting raw Markdown of the messages...");
     var blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
     Promise.resolve()
       .then(function(){ return save(blob, composeMdFilename(job), "text/markdown"); })
@@ -2473,7 +2475,7 @@
     "md": [
       { id: "all", label: "All — user and assistant",
         text: "Write every turn in order, each with a role label." },
-      { id: "assistant-only", label: "Assistant only",
+      { id: "assistant-only", label: "Replies — Assistant only",
         text: "Write the assistant turns only, with no role labels." }
     ]
   };
@@ -3181,7 +3183,7 @@
         /* The page places the bytes; call one only named the slot. */
         var placedNote = composeAttachImages(spec, images, shaped);
         if (placedNote) spec.notice = (spec.notice ? spec.notice + " " : "") + placedNote;
-        composeSetStatus("Building " + spec.format + "...");
+        composeSetStatus("Laying out the framework as " + spec.format + "...");
         return Promise.resolve(render(spec)).then(function(out){
           return save(out.blob, filenameFor(spec), MIME_FOR[spec.format]).then(function(){
             /* The file exists: one plain line on the LEFT of the foot, under the
@@ -3742,7 +3744,7 @@
     try { window.localStorage.removeItem("officedoc.prompt"); } catch (e) {}
 
     var sub = document.querySelector("p.sub");
-    if (sub) sub.textContent = "Compose an Office file from a handed-off chat.";
+    if (sub) sub.textContent = "Compose an Office file from a handed-off chat to build a text framework you can continue in other software.";
 
     var panel = composeEl("composePanel");
     if (panel) panel.classList.remove("hide");
