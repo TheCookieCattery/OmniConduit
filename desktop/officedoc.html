@@ -2397,7 +2397,7 @@
       if (btnG) btnG.disabled = false;
       return;
     }
-    composeSetStatus("Exporting raw Markdown of the messages...");
+    composeSetStatus("Markdown exported");
     var blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
     Promise.resolve()
       .then(function(){ return save(blob, composeMdFilename(job), "text/markdown"); })
