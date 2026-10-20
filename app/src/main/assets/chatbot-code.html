@@ -840,6 +840,14 @@ html.verify-on .chat-view #messages.hide{display:none !important}
 .rag-src-add .btn{padding:7px 12px;border-radius:8px;font-size:13px;white-space:nowrap}
 .rag-src-add input[type=text]{flex:1;min-width:140px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);color:var(--fg);font-size:13px;font-family:inherit}
 .rag-src-add input[type=text]:focus{outline:none;border-color:var(--accent)}
+/* Saved packs (Save/Load). The rows reuse .rag-src-row untouched; Save mode only
+   adds the existing accent border and a tick, so no new chrome or thickness. */
+.rag-src-row.sel{border-color:var(--accent)}
+.rag-src-row.is-ready{cursor:pointer}
+.rag-src-row.is-locked{opacity:.55}
+.rag-src-tick{font-size:12px;color:var(--accent);flex:none}
+.rag-pack-hint{margin-top:8px}
+.rag-pack-say{font-size:12px;color:var(--fg-2);margin-left:10px}
 .btn.primary{background:var(--accent);color:#fff}
 .btn.primary:hover{background:var(--accent-2)}
 /* Disabled primary reads as inert. Same token triple as .send-btn:disabled above.
@@ -2197,6 +2205,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
            entirely (ragVaultAddNoteSync). The static text below is only the pre-sync
            default; the live one is rag.vault.add.note / rag.vault.processing.note. -->
       <p class="hint" id="ragVaultAddNote" data-i18n="rag.vault.add.note">A new source is not read yet.</p>
+      <p class="hint hide" id="ragSaveHint"></p>
       <input type="file" id="ragSourceFileInput" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
     </div>
     <div class="modal-footer">
@@ -2208,7 +2217,58 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
            is what picks up from the last saved page. With no unfinished source it just
            says so and does nothing. -->
       <button type="button" class="btn primary" id="ragVaultResumeBtn" data-i18n="rag.vault.resume">Resume</button>
+      <span class="rag-pack-say" id="ragVaultPackSay"></span>
+      <button type="button" class="btn ghost" id="ragVaultSaveBtn" data-i18n="rag.vault.save">Save sources</button>
+      <button type="button" class="btn primary hide" id="ragVaultSaveGo" data-i18n="rag.vault.save.go">Save selected</button>
+      <button type="button" class="btn ghost" id="ragVaultLoadBtn" data-i18n="rag.vault.load">Load sources</button>
       <button type="button" class="btn ghost" id="ragVaultCloseBtn" data-i18n="rag.vault.close">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Saved sources (pack library). Same .modal chrome as #ragVaultModal: the body lists
+     saved packs as .rag-src-row cards (name + page/token summary), the footer is
+     Load + Delete. Load copies a pack into the chat's sources[] with a NEW id; Delete
+     removes the pack from IndexedDB only and never touches any chat's sources[]. -->
+<div class="modal-mask hide" id="ragPacksModal">
+  <div class="modal">
+    <div class="modal-header"><h3 data-i18n="rag.packs.title">Saved sources</h3><button type="button" class="icon-btn" id="closeRagPacks" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
+    <div class="modal-body">
+      <div id="ragPacksList"></div>
+      <p class="hint rag-pack-hint hide" id="ragPacksNote"></p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn primary" id="ragPacksLoadBtn" data-i18n="rag.packs.cancel">Cancel</button>
+      <button type="button" class="btn ghost" id="ragPacksDeleteBtn" data-i18n="rag.packs.delete">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Delete a saved pack: the same lightweight confirm shape as the other confirms. -->
+<div class="modal-mask hide" id="ragPackDeleteModal">
+  <div class="modal">
+    <div class="modal-header"><h3 data-i18n="rag.packs.delete.title">Delete saved sources?</h3><button type="button" class="icon-btn" id="closeRagPackDelete" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
+    <div class="modal-body">
+      <p class="hint" id="ragPackDeleteBody"></p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn ghost" id="cancelRagPackDelete" data-i18n="modal.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="confirmRagPackDelete" data-i18n="rag.packs.delete.yes">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Save collisions: one pack is already stored under these names. Proceed overwrites
+     every one of them; Cancel aborts the whole save (nothing is written). -->
+<div class="modal-mask hide" id="ragPackOverwriteModal">
+  <div class="modal">
+    <div class="modal-header"><h3 data-i18n="rag.vault.save.clash.title">Replace saved sources?</h3><button type="button" class="icon-btn" id="closeRagPackOverwrite" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
+    <div class="modal-body">
+      <p class="hint" id="ragPackOverwriteBody"></p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn ghost" id="cancelRagPackOverwrite" data-i18n="modal.cancel">Cancel</button>
+      <button type="button" class="btn primary" id="confirmRagPackOverwrite" data-i18n="rag.vault.save.proceed">Proceed</button>
     </div>
   </div>
 </div>
@@ -3510,6 +3570,27 @@ const I18N = {
     "rag.vault.resume.none":"Nothing to resume: every source is already read.",
     "rag.vault.close":"Close",
     "rag.vault.unreadPage":"Page {0} was not read",
+    "rag.vault.save":"Save sources",
+    "rag.vault.save.go":"Save selected",
+    "rag.vault.save.done":"Saved {0} source(s)",
+    "rag.vault.save.none":"Tick at least one ready source to save.",
+    "rag.vault.save.fail":"Could not save these sources.",
+    "rag.vault.save.clash":"Already saved: {0}. Proceed to replace their saved copies?",
+    "rag.vault.save.clash.title":"Replace saved sources?",
+    "rag.vault.save.proceed":"Proceed",
+    "rag.vault.load":"Load sources",
+    "rag.vault.select.hint":"Tap a ready source to tick it. {0} of {1} selected.",
+    "rag.packs.title":"Saved sources",
+    "rag.packs.cancel":"Cancel",
+    "rag.packs.load":"Load",
+    "rag.packs.loaded":"Loaded {0} source(s)",
+    "rag.packs.delete":"Delete",
+    "rag.packs.delete.yes":"Delete",
+    "rag.packs.delete.title":"Delete saved sources?",
+    "rag.packs.delete.body":"Delete {0} from the saved list? Sources already loaded in a chat are not affected.",
+    "rag.packs.delete.fail":"Could not delete these saved sources.",
+    "rag.packs.empty":"No saved sources yet. Save some from the Sources panel.",
+    "rag.packs.tokens":"{0} tokens",
     "mode.chat":"Plan",
     "mode.run":"Run",
     "run.back":"← Code",
@@ -4279,6 +4360,27 @@ const I18N = {
     "rag.vault.resume.none":"没有需要继续读取的来源。",
     "rag.vault.close":"关闭",
     "rag.vault.unreadPage":"第 {0} 页未读取",
+    "rag.vault.save":"保存来源",
+    "rag.vault.save.go":"保存所选",
+    "rag.vault.save.done":"已保存 {0} 个来源",
+    "rag.vault.save.none":"请先勾选至少一个已就绪的来源。",
+    "rag.vault.save.fail":"这些来源保存失败。",
+    "rag.vault.save.clash":"已保存过：{0}。继续将替换它们的已保存副本？",
+    "rag.vault.save.clash.title":"替换已保存的来源？",
+    "rag.vault.save.proceed":"继续",
+    "rag.vault.load":"加载来源",
+    "rag.vault.select.hint":"点击已就绪的来源进行勾选。已选 {0}/{1}。",
+    "rag.packs.title":"已保存的来源",
+    "rag.packs.cancel":"取消",
+    "rag.packs.load":"加载",
+    "rag.packs.loaded":"已加载 {0} 个来源",
+    "rag.packs.delete":"删除",
+    "rag.packs.delete.yes":"删除",
+    "rag.packs.delete.title":"删除已保存的来源？",
+    "rag.packs.delete.body":"从已保存列表中删除 {0}？已加载到对话中的来源不受影响。",
+    "rag.packs.delete.fail":"这些已保存的来源删除失败。",
+    "rag.packs.empty":"还没有已保存的来源。可在来源面板中保存。",
+    "rag.packs.tokens":"{0} tokens",
     "mode.chat":"规划",
     "mode.run":"运行",
     "run.back":"← 代码",
@@ -8673,6 +8775,326 @@ let _dbgAutoResumeLast = "(none yet)";
    VARIABLES it reads (_autoResumeLog, _lastAutoResumeMsg, _dbgAutoResumeLast, _bootT)
    are still collected either way. */
 const SHOW_RAG_DEBUG = false;
+/* ---------------- Saved sources: IndexedDB pack library (Save / Load) ----------------
+   A "pack" is a plain structured clone of ONE ready source record (pages, keyword
+   index, and the metadata already on it: name, hash, tokens, kind, filetype, …), keyed
+   by that source's existing `name`. No embeddings: a pack is the same keyword corpus
+   the live row is. SAVING touches nothing in the session — chat.sources[], the chat
+   record and the localStorage blob are never written. LOADING copies a pack into the
+   CURRENT chat's sources[] under a NEW id (status ready, no re-ingest); it never shares
+   objects with the pack record. DELETING removes the IndexedDB row only and can never
+   reach a chat's sources[]. */
+const RAG_PACK_DB = "omniconduit_rag_packs";
+const RAG_PACK_STORE = "packs";
+/* RAM only: which rows are ticked for Save, and which packs are ticked for Load.
+   Never persisted — a reload starts with an empty selection. */
+const ragSaveSel = new Set();
+const ragLoadSel = new Set();
+let _ragPackDb = null;
+function ragPackDb(){
+  if(_ragPackDb) return _ragPackDb;
+  _ragPackDb = new Promise((res, rej)=>{
+    try{
+      if(typeof indexedDB === "undefined") return rej(new Error("IndexedDB unavailable"));
+      const req = indexedDB.open(RAG_PACK_DB, 1);
+      req.onupgradeneeded = ()=>{
+        const db = req.result;
+        if(db && !db.objectStoreNames.contains(RAG_PACK_STORE)) db.createObjectStore(RAG_PACK_STORE, { keyPath:"name" });
+      };
+      req.onsuccess = ()=>res(req.result);
+      req.onerror = ()=>rej(req.error || new Error("open failed"));
+    }catch(e){ rej(e); }
+  }).catch(e => { _ragPackDb = null; throw e; });
+  return _ragPackDb;
+}
+function ragPackTx(mode){
+  return ragPackDb().then(db => db.transaction(RAG_PACK_STORE, mode).objectStore(RAG_PACK_STORE));
+}
+/* Every saved pack, name-sorted. Returns [] (not a throw) when the DB is unusable, so
+   the Load panel simply says there is nothing saved. */
+async function ragPackAll(){
+  try{
+    const store = await ragPackTx("readonly");
+    return await new Promise((res, rej)=>{
+      const req = store.getAll();
+      req.onsuccess = ()=>res(Array.isArray(req.result) ? req.result : []);
+      req.onerror = ()=>rej(req.error);
+    }).then(list => list.sort((a, b)=>String(a.name || "").localeCompare(String(b.name || ""))));
+  }catch(e){ console.warn("[ragPackAll]", e); return []; }
+}
+async function ragPackPut(rec){
+  const store = await ragPackTx("readwrite");
+  await new Promise((res, rej)=>{
+    const req = store.put(rec);
+    req.onsuccess = ()=>res();
+    req.onerror = ()=>rej(req.error);
+  });
+}
+async function ragPackDel(name){
+  const store = await ragPackTx("readwrite");
+  await new Promise((res, rej)=>{
+    const req = store.delete(String(name));
+    req.onsuccess = ()=>res();
+    req.onerror = ()=>rej(req.error);
+  });
+}
+/* The pack key: the source's existing display name, as-is. */
+function ragPackKey(src){
+  return String((src && (src.name || src.src)) || "").trim();
+}
+/* The summary line the Load cards show: page count and ingest tokens. */
+function ragPackSummary(rec){
+  const pages = (rec && Array.isArray(rec.pages)) ? rec.pages.length : 0;
+  const tk = Number(rec && rec.ingestTokens) || 0;
+  const parts = [t("rag.progress.ready", pages)];
+  if(tk > 0) parts.push(t("rag.packs.tokens", fmtTokenK(tk)));
+  return parts.join(" · ");
+}
+function ragSaveSelClear(){ ragSaveSel.clear(); }
+function ragSaveSelToggle(src){
+  const key = ragPackKey(src);
+  if(!key) return;
+  if(ragSaveSel.has(key)) ragSaveSel.delete(key); else ragSaveSel.add(key);
+}
+/* Selection is only offered in Save mode (flag set by "Save sources"). */
+function ragSaveSelectMode(){ return !!document.body.classList.contains("rag-save-mode"); }
+function ragSaveEnter(){
+  ragSaveSelClear();
+  document.body.classList.add("rag-save-mode");
+  ragVaultRender();
+}
+function ragSaveLeave(){
+  ragSaveSelClear();
+  document.body.classList.remove("rag-save-mode");
+  ragVaultPackSayClear();
+}
+function ragVaultPackSay(msg, ms){
+  const el = document.getElementById("ragVaultPackSay");
+  if(!el) return;
+  el.textContent = String(msg || "");
+  if(el._ragPackTimer) clearTimeout(el._ragPackTimer);
+  if(msg && ms) el._ragPackTimer = setTimeout(()=>{ el.textContent = ""; }, ms);
+}
+function ragVaultPackSayClear(){ ragVaultPackSay(""); }
+/* The footer face of Save mode. "Save sources" enters the mode and starts the ticking;
+   "Save selected" appears beside it and is the only writer, so a stray tap never saves.
+   Only READY rows can be ticked, so the save is exactly the ticked set. */
+function ragVaultPackSync(){
+  const btn = document.getElementById("ragVaultSaveBtn");
+  if(!btn) return;
+  const mode = ragSaveSelectMode();
+  const readyRows = ragSourcesOf().filter(s => s && s.status === RAG_STATUS_READY);
+  btn.textContent = mode ? t("rag.vault.cancel") : t("rag.vault.save");
+  btn.classList.toggle("primary", mode);
+  btn.classList.toggle("ghost", !mode);
+  /* Nothing ready means nothing to tick; leaving the button enabled would only start
+     a mode with no selectable rows. */
+  if(!readyRows.length && !mode) btn.disabled = true; else btn.disabled = false;
+  const go = document.getElementById("ragVaultSaveGo");
+  if(go) go.classList.toggle("hide", !mode);
+  const hint = document.getElementById("ragSaveHint");
+  if(hint){
+    hint.classList.toggle("hide", !mode);
+    hint.textContent = mode
+      ? t("rag.vault.select.hint", ragSaveSel.size, readyRows.length)
+      : "";
+  }
+}
+/* SAVE. Every ticked ready source goes to IndexedDB in one go, keyed by its own name.
+   Collisions are listed FIRST and nothing is written unless there are none, or the
+   user proceeds: the whole save is all-or-nothing. */
+async function ragSaveTicked(){
+  const rows = ragSourcesOf().filter(s => s && s.status === RAG_STATUS_READY && ragSaveSel.has(ragPackKey(s)));
+  if(!rows.length){
+    ragVaultPackSay(t("rag.vault.save.none"), 2400);
+    return;
+  }
+  /* One pack per key: two rows with the same name would overwrite each other. */
+  const recs = new Map();
+  for(const s of rows){
+    const key = ragPackKey(s);
+    if(key) recs.set(key, JSON.parse(JSON.stringify(s)));
+  }
+  const keys = Array.from(recs.keys());
+  let saved = [];
+  try{ saved = await ragPackAll(); }catch(_){ saved = []; }
+  const have = new Set(saved.map(p => String(p.name || "")));
+  const clash = keys.filter(k => have.has(k));
+  if(clash.length){
+    const ok = await ragPackConfirmOverwrite(clash);
+    if(!ok){ ragVaultPackSay("", 0); return; }
+  }
+  try{
+    for(const k of keys) await ragPackPut(recs.get(k));
+  }catch(e){
+    console.warn("[ragSaveTicked]", e);
+    ragVaultPackSay(t("rag.vault.save.fail"), 3000);
+    return;
+  }
+  ragSaveSelClear();
+  ragSaveLeave();
+  ragVaultRender();
+  ragVaultPackSay(t("rag.vault.save.done", keys.length), 2600);
+}
+/* LOAD panel render. Cards reuse .rag-src-row; Load/Delete re-derive from the ticks. */
+function ragPacksRender(){
+  const list = document.getElementById("ragPacksList");
+  if(!list) return;
+  list.innerHTML = "";
+  const packs = Array.isArray(_ragPackCache) ? _ragPackCache : [];
+  if(!packs.length) return;
+  packs.forEach(p=>{
+    const key = String(p && p.name || "");
+    if(!key) return;
+    const row = document.createElement("div");
+    row.className = "rag-src-row";
+    if(ragLoadSel.has(key)) row.classList.add("sel");
+    const main = document.createElement("div");
+    main.className = "rag-src-main";
+    const nm = document.createElement("div");
+    nm.className = "rag-src-name";
+    nm.textContent = key;
+    const kd = document.createElement("div");
+    kd.className = "rag-src-kind";
+    kd.textContent = ragPackSummary(p);
+    main.appendChild(nm); main.appendChild(kd);
+    row.appendChild(main);
+    if(ragLoadSel.has(key)){
+      const tick = document.createElement("span");
+      tick.className = "rag-src-tick";
+      tick.textContent = "✓";
+      row.appendChild(tick);
+    }
+    row.addEventListener("click", ()=>{
+      if(ragLoadSel.has(key)) ragLoadSel.delete(key); else ragLoadSel.add(key);
+      ragPacksRender();
+      ragPacksSync();
+    });
+    list.appendChild(row);
+  });
+}
+let _ragPackCache = [];
+function ragPacksSync(){
+  const loadBtn = document.getElementById("ragPacksLoadBtn");
+  const delBtn = document.getElementById("ragPacksDeleteBtn");
+  const any = ragLoadSel.size > 0;
+  /* Nothing ticked: Load reads "Cancel" and closes. Ticked: it loads the ticks. */
+  if(loadBtn){
+    loadBtn.textContent = any ? t("rag.packs.load") : t("rag.packs.cancel");
+    loadBtn.disabled = false;
+  }
+  if(delBtn) delBtn.disabled = !any;
+  const note = document.getElementById("ragPacksNote");
+  if(note){
+    const empty = !(_ragPackCache && _ragPackCache.length);
+    note.classList.toggle("hide", !empty);
+    note.textContent = empty ? t("rag.packs.empty") : "";
+  }
+}
+async function ragPacksOpen(){
+  ragLoadSel.clear();
+  if(typeof closeAllOverlays === "function") closeAllOverlays("ragPacksModal");
+  _ragPackCache = await ragPackAll();
+  ragPacksRender();
+  ragPacksSync();
+  const el = document.getElementById("ragPacksModal");
+  if(el) el.classList.remove("hide");
+}
+function ragPacksClose(){
+  ragLoadSel.clear();
+  const el = document.getElementById("ragPacksModal");
+  if(el) el.classList.add("hide");
+}
+/* LOAD. Each ticked pack is deep-copied into the active chat's sources[] with a NEW id
+   and status ready. No ingest, no re-read, no file bytes: the pages and the index ride
+   in the pack itself. The chat record is written through the ONE save path so the
+   loaded rows behave exactly like rows that were read in this session. */
+async function ragPacksLoadTicked(){
+  const packs = (_ragPackCache || []).filter(p => p && ragLoadSel.has(String(p.name || "")));
+  if(!packs.length){ ragPacksClose(); return; }
+  const chat = (typeof currentChat === "function") ? currentChat() : null;
+  if(!chat) return;
+  if(!Array.isArray(chat.sources)) chat.sources = [];
+  /* A pack whose name is already in this chat is not loaded twice: the chat's own row
+     is the same document, and two identical names would cite ambiguously. */
+  const have = new Set(chat.sources.map(s => ragPackKey(s)));
+  const added = [];
+  for(const p of packs){
+    const key = String(p.name || "");
+    if(!key || have.has(key)) continue;
+    const src = JSON.parse(JSON.stringify(p));
+    src.id = (typeof uid === "function") ? uid() : ("s_" + Date.now() + "_" + added.length);
+    src.status = RAG_STATUS_READY;
+    src.ingested = true;
+    /* Transient live-progress fields belong to the run that built the pack, not to the
+       loaded row: the finished counters are what the vault shows on a ready row. */
+    delete src.progressPage; delete src.progressTotal;
+    delete src.progressTokens; delete src.progressUsd;
+    delete src.persistError; delete src.error;
+    chat.sources.push(src);
+    have.add(key);
+    added.push(key);
+  }
+  if(!added.length){ ragPacksClose(); return; }
+  await ragSourcesPersist(chat);
+  ragPacksClose();
+  ragVaultRender();
+  ragRepaintLockFaces();
+  if(typeof flashStatus === "function") flashStatus(t("rag.packs.loaded", added.length), 2600);
+}
+/* DELETE. The resolves are collected one at a time; there is no batch helper for
+   these dialogs, so this is a Promise the confirm buttons settle. */
+let _ragPackDelResolve = null;
+function ragPackConfirmDelete(names){
+  return new Promise((res)=>{
+    _ragPackDelResolve = res;
+    const body = document.getElementById("ragPackDeleteBody");
+    if(body) body.textContent = t("rag.packs.delete.body", names.join(", "));
+    const el = document.getElementById("ragPackDeleteModal");
+    if(el) el.classList.remove("hide");
+  });
+}
+function ragPackDeleteClose(ok){
+  const el = document.getElementById("ragPackDeleteModal");
+  if(el) el.classList.add("hide");
+  const r = _ragPackDelResolve;
+  _ragPackDelResolve = null;
+  if(r) r(!!ok);
+}
+async function ragPacksDeleteTicked(){
+  const names = Array.from(ragLoadSel);
+  if(!names.length) return;
+  if(!(await ragPackConfirmDelete(names))) return;
+  try{
+    for(const n of names) await ragPackDel(n);
+  }catch(e){
+    console.warn("[ragPacksDeleteTicked]", e);
+    if(typeof flashStatus === "function") flashStatus(t("rag.packs.delete.fail"), 3000);
+  }
+  ragLoadSel.clear();
+  _ragPackCache = await ragPackAll();
+  ragPacksRender();
+  ragPacksSync();
+}
+/* The overwrite prompt for Save collisions. Same modal shape as the other confirms;
+   Proceed overwrites every colliding pack, Cancel aborts the whole save. */
+let _ragPackOverwriteResolve = null;
+function ragPackConfirmOverwrite(names){
+  return new Promise((res)=>{
+    _ragPackOverwriteResolve = res;
+    const body = document.getElementById("ragPackOverwriteBody");
+    if(body) body.textContent = t("rag.vault.save.clash", names.join(", "));
+    const el = document.getElementById("ragPackOverwriteModal");
+    if(el) el.classList.remove("hide");
+  });
+}
+function ragPackOverwriteClose(ok){
+  const el = document.getElementById("ragPackOverwriteModal");
+  if(el) el.classList.add("hide");
+  const r = _ragPackOverwriteResolve;
+  _ragPackOverwriteResolve = null;
+  if(r) r(!!ok);
+}
 function ragVaultDebugPaint(list){
   if(!SHOW_RAG_DEBUG) return;
   try{
@@ -8737,6 +9159,7 @@ function ragVaultRender(){
     /* No rows means no resume target; the footer must not keep a stale button. */
     ragVaultResumeSync();
     ragVaultAddNoteSync();
+    ragVaultPackSync();
     ragVaultDebugPaint(list);   /* TEMP DEBUG */
     return;
   }
@@ -8877,6 +9300,26 @@ function ragVaultRender(){
       if(typeof inp.select === "function") inp.select();
     });
     row.appendChild(main); row.appendChild(ren); row.appendChild(rm);
+    /* SAVE MODE selection. Only a READY row can be ticked; the tick reuses the row's
+       own border (accent) and adds a ✓ — no new chrome. The row's own buttons stop
+       the event, so a rename/remove tap never toggles the tick. */
+    const saveMode = ragSaveSelectMode();
+    if(saveMode){
+      const ready = s.status === RAG_STATUS_READY;
+      const key = ragPackKey(s);
+      row.classList.add(ready ? "is-ready" : "is-locked");
+      if(ready && ragSaveSel.has(key)) row.classList.add("sel");
+      if(ready){
+        const tick = document.createElement("span");
+        tick.className = "rag-src-tick";
+        tick.textContent = ragSaveSel.has(key) ? "✓" : "";
+        row.insertBefore(tick, row.firstChild);
+        row.addEventListener("click", ()=>{
+          ragSaveSelToggle(s);
+          ragVaultRender();
+        });
+      }
+    }
     list.appendChild(row);
   });
   /* Re-derive the footer AFTER the rows paint, so the Resume button and the row it names
@@ -8884,10 +9327,13 @@ function ragVaultRender(){
   ragVaultResumeSync();
   /* Same for the add hint: it follows the rows' readiness, never a click. */
   ragVaultAddNoteSync();
+  ragVaultPackSync();
   ragVaultDebugPaint(list);   /* TEMP DEBUG */
 }
 function ragVaultOpen(){
   if(typeof closeAllOverlays === "function") closeAllOverlays("ragVaultModal");
+  /* Save mode is a per-visit state: a reopened vault always starts out of it. */
+  ragSaveLeave();
   ragVaultRender();
   const el = document.getElementById("ragVaultModal");
   if(el) el.classList.remove("hide");
@@ -26923,6 +27369,27 @@ async function handoffPlanToCode(){
      add URL stores text only (no fetch). Removing the last row re-locks send. */
   document.getElementById("closeRagVault").onclick = ragVaultClose;
   document.getElementById("ragVaultCloseBtn").onclick = ragVaultClose;
+  /* SAVE / LOAD saved sources. "Save sources" toggles the ticking mode; "Save selected"
+     appears only inside that mode and is the single writer. Load opens the pack library. */
+  const saveBtn = document.getElementById("ragVaultSaveBtn");
+  if(saveBtn) saveBtn.onclick = ()=>{
+    if(!ragSaveSelectMode()){ ragSaveEnter(); return; }
+    ragSaveLeave();
+    ragVaultRender();
+  };
+  const saveGo = document.getElementById("ragVaultSaveGo");
+  if(saveGo) saveGo.onclick = ()=>{ ragSaveTicked(); };
+  const loadBtn = document.getElementById("ragVaultLoadBtn");
+  if(loadBtn) loadBtn.onclick = ()=>{ ragPacksOpen(); };
+  document.getElementById("closeRagPacks").onclick = ragPacksClose;
+  document.getElementById("ragPacksLoadBtn").onclick = ()=>{ ragPacksLoadTicked(); };
+  document.getElementById("ragPacksDeleteBtn").onclick = ()=>{ ragPacksDeleteTicked(); };
+  document.getElementById("closeRagPackDelete").onclick = ()=>ragPackDeleteClose(false);
+  document.getElementById("cancelRagPackDelete").onclick = ()=>ragPackDeleteClose(false);
+  document.getElementById("confirmRagPackDelete").onclick = ()=>ragPackDeleteClose(true);
+  document.getElementById("closeRagPackOverwrite").onclick = ()=>ragPackOverwriteClose(false);
+  document.getElementById("cancelRagPackOverwrite").onclick = ()=>ragPackOverwriteClose(false);
+  document.getElementById("confirmRagPackOverwrite").onclick = ()=>ragPackOverwriteClose(true);
   /* RESUME. Same door the add buttons use: ragIngestSource(chat, src) — the checkpoint
      logic inside the PDF loop is what decides which pages are already read, so this
      handler adds no resume logic of its own. The button disables itself for the duration
