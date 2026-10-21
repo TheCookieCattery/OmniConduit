@@ -2219,24 +2219,23 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <input type="text" id="ragSourceUrlInput" data-i18n-placeholder="rag.vault.url.placeholder" placeholder="Paste a link" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
         <button type="button" class="btn ghost" id="ragSourceAddUrlBtn" data-i18n="rag.vault.add.url">Add URL</button>
       </div>
-      <!-- The add hint. It is driven by row readiness on EVERY render, never by the click
-           that opened the panel: an empty bag says a new source is not read yet, a bag with
-           any unread row says the ingest is processing, and a fully read bag hides the line
-           entirely (ragVaultAddNoteSync). The static text below is only the pre-sync
-           default; the live one is rag.vault.add.note / rag.vault.processing.note. -->
-      <p class="hint" id="ragVaultAddNote" data-i18n="rag.vault.add.note">A new source is not read yet.</p>
+      <!-- The add hint. It is BLOCKER-ONLY: hidden unless showIngestBlocker() accepts a
+           row, i.e. a source failed after an auto-resume and nothing is running. A ready
+           bag, an empty bag and a bag that is reading all leave it dark
+           (ragVaultAddNoteSync). The static text below is only the pre-sync default. -->
+      <p class="hint hide" id="ragVaultAddNote" data-i18n="rag.vault.add.note">A new source is not read yet.</p>
       <p class="hint hide" id="ragSaveHint"></p>
       <input type="file" id="ragSourceFileInput" class="visually-hidden-file" tabindex="-1" aria-hidden="true" />
     </div>
     <div class="modal-footer">
-      <!-- Resume: continues an ingest that a kill or a reload left part-way. ALWAYS shown,
-           even with nothing to resume: after a force-close the row can come back thin
-           (localStorage trimmed, pages not yet in memory), so hiding the button on
-           ragPdfUnfinishedInfo left no way to ask for a resume at all. It drives the SAME
-           ragIngestSource path the add doors use, so the checkpoint logic in the PDF loop
-           is what picks up from the last saved page. With no unfinished source it just
-           says so and does nothing. -->
-      <button type="button" class="btn primary" id="ragVaultResumeBtn" data-i18n="rag.vault.resume">Resume</button>
+      <!-- Resume: continues an ingest that a kill or a reload left part-way. BLOCKER-GATED:
+           visible only when showIngestBlocker() accepts a row (a source failed after an
+           auto-resume, nothing running). A ready bag, a bag that is reading and an ordinary
+           failure hide it — there is nothing for this button to rescue there. It drives the
+           SAME ragIngestSource path the add doors use, so the checkpoint logic in the PDF
+           loop is what picks up from the last saved page. Hidden by default in the markup:
+           ragVaultResumeSync() is the only thing that shows it. -->
+      <button type="button" class="btn primary hide" id="ragVaultResumeBtn" data-i18n="rag.vault.resume">Resume</button>
       <button type="button" class="btn ghost" id="ragVaultSaveBtn" data-i18n="rag.vault.save">Save sources</button>
       <button type="button" class="btn primary hide" id="ragVaultSaveGo" data-i18n="rag.vault.save.go">Save selected</button>
       <button type="button" class="btn ghost" id="ragVaultLoadBtn" data-i18n="rag.vault.load">Load sources</button>
@@ -2302,7 +2301,9 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   </div>
 </div>
 
-<!-- Empty-vault gate: shown when a RAG send is attempted with no sources. -->
+<!-- Empty-vault gate: the dialog a refused RAG send opens, and ONLY when the vault carries
+     an ingest BLOCKER (a source failed after auto-resume, nothing running). An empty vault,
+     a mid-ingest vault and an ordinary failure refuse the send silently. -->
 <div class="modal-mask hide" id="ragEmptyVaultModal">
   <div class="modal">
     <div class="modal-header"><h3 data-i18n="rag.empty.title">No sources yet</h3><button type="button" class="icon-btn" id="closeRagEmptyVault" data-i18n-aria="modal.cancel" aria-label="Cancel">✕</button></div>
@@ -3576,6 +3577,9 @@ const I18N = {
     "rag.vault.url.placeholder":"Paste a link",
     "rag.vault.add.note":"A new source is not read yet.",
     "rag.vault.processing.note":"Processing… You can close this and use the app. RAG tab flashes while running. Closing the app stops it.",
+    "rag.vault.blocker.note":"Resuming this source failed: {0}. Tap Resume to try it again.",
+    "rag.vault.blocker.note.many":"Resuming {0} sources failed. Tap Resume to try again.",
+    "rag.vault.blocker.why":"the last attempt stopped without a reason",
     "rag.vault.file.nosave":"File added, bytes not saved to disk.",
     "rag.vault.add.later":"Adding sources is not built yet.",
     "rag.empty.title":"No sources yet",
@@ -4367,6 +4371,9 @@ const I18N = {
     "rag.vault.url.placeholder":"粘贴链接",
     "rag.vault.add.note":"新来源尚未读取。",
     "rag.vault.processing.note":"正在处理… 你可以关闭此面板并继续使用应用。运行时 RAG 标签会闪动。关闭应用会中断处理。",
+    "rag.vault.blocker.note":"续读此来源失败：{0}。点“继续”重试。",
+    "rag.vault.blocker.note.many":"有 {0} 个来源续读失败。点“继续”重试。",
+    "rag.vault.blocker.why":"上一次尝试因未知原因停止",
     "rag.vault.file.nosave":"已添加文件，但字节未保存到磁盘。",
     "rag.vault.add.later":"添加来源尚未实现。",
     "rag.empty.title":"还没有来源",
@@ -6306,6 +6313,11 @@ function autoResumeUnfinished(){
   console.log("[autoResume] resumed source", _arId, "in chat", _arChat && _arChat.id);
   window._lastAutoResumeMsg = "resumed " + _arId + " in chat " + (_arChat && _arChat.id);
   try{ ragVaultRender(); }catch(_){}
+  /* Mark the row as having been through THIS door before the run starts. The flag is never
+     cleared here: a run that ends failed (the 90 s abort included) leaves it standing, which
+     is what lets showIngestBlocker() tell "auto-resume tried and gave up" apart from an
+     ordinary failure or a fresh add. Paint only — the run itself is unchanged. */
+  try{ _arSrc.autoResumeAttempted = true; }catch(_){}
   const _arRun = ragIngestSource(_arChat, _arSrc, { signal: _arCtrl.signal })
     .catch(e => console.warn("[autoResume]", e))
     .finally(()=>{ clearTimeout(_arTimer); try{ ragVaultRender(); }catch(_){} });
@@ -8747,14 +8759,19 @@ function ragVaultResumeTarget(chat){
   return null;
 }
 /* Footer DECORATION, re-derived from the live rows on every render and every open.
-   The button itself is ALWAYS present and always enabled: after a force-close the row can
-   come back with no page data in memory (localStorage trimmed, disk checkpoint not yet
-   read), and hiding it then left nothing to tap. This function only labels it — the
-   count when a target is known, the bare word when one is not. It never hides it. */
+   VISIBILITY comes from showIngestBlocker(): the button is the blocker's door, so it is on
+   screen only when a row failed after an auto-resume and nothing is running. A ready bag,
+   a bag that is reading, and an ordinary failure show no Resume button at all.
+   When it IS shown and a live target is known it carries the count; otherwise it keeps the
+   bare word, so the one case the user is left with still has something to tap. */
 function ragVaultResumeSync(){
   const btn = document.getElementById("ragVaultResumeBtn");
   if(!btn) return;
   const chat = (typeof currentChat === "function") ? currentChat() : null;
+  /* Banked here and applied LAST by ragVaultFooterSync, so Save mode can never quietly
+     restore a button this predicate hid. */
+  const show = ragVaultHasBlocker(chat);
+  ragResumeDecor.shown = show;
   const hit = ragVaultResumeTarget(chat);
   /* A row that is ingesting RIGHT NOW is not a resume target: tapping would start a
      second writer over the same source. The button still shows, it just says why. */
@@ -8762,6 +8779,14 @@ function ragVaultResumeSync(){
   if(hit){
     const id = String(hit.src.id || "");
     target = (id && activeIngests.has("ingest:" + id)) ? null : hit;
+  }
+  if(!show){
+    /* Paint it hidden now; the footer reconcile re-applies this last. */
+    btn.classList.add("hide");
+    btn.disabled = false;
+    btn.textContent = t("rag.vault.resume");
+    btn.title = t("rag.vault.resume.none");
+    return;
   }
   btn.classList.remove("hide");
   if(!target){
@@ -8907,14 +8932,23 @@ function ragVaultPackSay(msg, ms){
   if(msg && ms) el._ragPackTimer = setTimeout(()=>{ el.textContent = ""; }, ms);
 }
 function ragVaultPackSayClear(){ ragVaultPackSay(""); }
+/* The banked Resume visibility. Owned by ragVaultResumeSync(), re-applied last by
+   ragVaultFooterSync() so Save mode and the blocker gate cannot fight over the button.
+   Session-only paint state, like every other face here: never saved. */
+const ragResumeDecor = { shown: false };
 /* Reconcile the footer AFTER the rows paint, in this order on every path:
-     1. Resume's own label/count (it owns the TEXT and the baseline visible state),
-     2. Save-mode faces (Resume visibility, Close label).
-   Doing 1 then 2 is what makes the hide stick: Resume is hidden only while Save mode
-   is on, whatever the row state or the order a caller repaints in. */
+     1. Resume's own label/count AND its blocker-gated visibility,
+     2. Save-mode faces (Resume visibility, Close label),
+     3. Resume visibility ONE LAST TIME.
+   Step 3 is what keeps the blocker predicate authoritative: Save mode's own repaint used
+   to be the last word on this button, so leaving Save mode would have shown a Resume the
+   gate had just hidden. Re-applying the banked decision (ragResumeDecor.shown, written by
+   ragVaultResumeSync in step 1) makes the gate win on every ordering. */
 function ragVaultFooterSync(){
   ragVaultResumeSync();
   ragVaultPackSync();
+  const resume = document.getElementById("ragVaultResumeBtn");
+  if(resume) resume.classList.toggle("hide", !ragResumeDecor.shown);
 }
 /* The footer face of Save mode. Save mode shows exactly TWO footer buttons: "Save
    selected" (primary) and Cancel (the relabelled Close). Resume, "Save sources" and
@@ -8933,10 +8967,11 @@ function ragVaultPackSync(){
      buttons, no label changes beyond Close's own Cancel face below. */
   const go = document.getElementById("ragVaultSaveGo");
   if(go) go.classList.toggle("hide", !mode);
-  /* Resume is HIDDEN in Save mode, never relabelled. Its text and behaviour are
-     ragVaultResumeSync's alone; this only decides visibility, LAST. */
+  /* Save mode hides Resume. Its TEXT and blocker-gated visibility belong to
+     ragVaultResumeSync alone; this only decides the Save-mode half, and
+     ragVaultFooterSync re-applies the blocker gate after it. */
   const resume = document.getElementById("ragVaultResumeBtn");
-  if(resume) resume.classList.toggle("hide", mode);
+  if(resume) resume.classList.toggle("hide", mode || !ragResumeDecor.shown);
   /* The entry button and the pack library both step aside for the picking footer. */
   btn.classList.toggle("hide", mode);
   const loadBtn = document.getElementById("ragVaultLoadBtn");
@@ -9330,10 +9365,12 @@ function ragVaultRender(){
     main.appendChild(nm); main.appendChild(kd);
     /* THE REAL REASON. A failed row used to say only "failed", which hid a "file too
        large", a bridge error or a short save behind one word. The row's error (or a save
-       failure recorded before the row could be read) is shown verbatim in its own line,
-       clamped to two lines so one long message cannot swallow the vault. */
+       failure recorded before the row could be read) is shown verbatim in its own line for
+       a row that ran through AUTO-RESUME — that is the blocker case, and the reason is the
+       whole point of it. An ordinary failure stays a one-line status here; the error the
+       add door flashed at the moment it happened is already on screen. */
     const why = String(s.error || s.persistError || "").trim();
-    if(why && liveStatus === RAG_STATUS_FAILED){
+    if(why && liveStatus === RAG_STATUS_FAILED && showIngestBlocker(s)){
       const errLine = document.createElement("div");
       errLine.className = "rag-src-kind rag-src-error";
       errLine.textContent = why;
@@ -9474,21 +9511,23 @@ function ragVaultAddNoteSync(chat){
   if(!el) return;
   const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
   const rows = ragSourcesOf(c);
-  /* No rows: SHOW the add hint — an empty bag is the one where the very next add is
-     guaranteed to be unread. */
-  if(!rows.length){
-    el.classList.remove("hide");
-    el.textContent = t("rag.vault.add.note");
-    return;
-  }
-  /* A ready row hides it; anything else (ingesting, failed, empty) keeps it and states
-     that processing is in flight. */
-  const allReady = rows.every(s => s && s.status === RAG_STATUS_READY);
-  if(allReady){ el.classList.add("hide"); return; }
+  /* SILENT UNLESS SHOWING A BLOCKER. A ready bag, a bag that is reading, and a bag with an
+     ordinary failure all hide this line: none of them is a problem the user has to
+     act on. The only line left is the one that follows a failed AUTO-RESUME. */
+  if(!ragVaultHasBlocker(c)){ el.classList.add("hide"); return; }
   el.classList.remove("hide");
-  const key = "rag.vault.processing.note";
-  const msg = t(key);
-  el.textContent = (msg && msg !== key) ? msg : t("rag.vault.add.note");
+  const bad = rows.filter(s => showIngestBlocker(s));
+  /* One row: the row's own error is the whole story. Several: name the count.
+     The error is spliced in as a sentence WITHOUT its trailing stop, because the template
+     already ends the sentence — "aborted." + "." read as a typo, not as a reason. */
+  let msg;
+  if(bad.length === 1){
+    const why = String(bad[0].error || bad[0].persistError || "").trim() || t("rag.vault.blocker.why");
+    msg = t("rag.vault.blocker.note", why.replace(/[.。!！?？;；]+$/, ""));
+  }else{
+    msg = t("rag.vault.blocker.note.many", bad.length);
+  }
+  el.textContent = msg;
 }
 /* Remove ONE row. Splices by index into the live array, then takes the SAME save path
    add uses — saveState() AND the per-chat disk write. saveState() alone only rewrites
@@ -9748,6 +9787,26 @@ function ragVaultHasUnready(chat){
   if(!rows.length) return false;
   return rows.some(s => !s || s.status !== RAG_STATUS_READY);
 }
+/* THE ONE CASE WHERE BLOCKER UI IS HONEST. A row is a blocker only when it FAILED, the
+   failure belongs to an AUTO-RESUME attempt (src.autoResumeAttempted, set by
+   autoResumeUnfinished), and no run is executing right now. Everything else — a ready row,
+   a fresh add, a row that is ingesting, an ordinary failure nobody auto-resumed — is
+   silent: idle and in-flight are not problems, and a normal failure is the row's own
+   business.
+   activeIngests is the same liveness test ragTabNeedsGlitter() uses, so the flag on the row
+   can never outvote a run that is actually happening. */
+function showIngestBlocker(src){
+  if(!src || typeof src !== "object") return false;
+  if(String(src.status || "") !== RAG_STATUS_FAILED) return false;
+  if(!src.autoResumeAttempted) return false;
+  try{ return !activeIngests.has("ingest:" + String(src.id || "")); }
+  catch(_){ return true; }
+}
+/* Does the chat on screen carry ANY row that showIngestBlocker() accepts? The vault-wide
+   form of the predicate, for the surfaces that speak for the bag rather than one row. */
+function ragVaultHasBlocker(chat){
+  return ragSourcesOf(chat).some(s => showIngestBlocker(s));
+}
 /* Any row that FAILED to read. Only the button faces care about this: a failed row
    is a terminal "this bag will not answer" state, so it takes the square face and the
    source glitter, same as a still-ingesting row. The send GATE deliberately does not
@@ -9766,7 +9825,12 @@ function ragVaultHasReady(chat){
 function ragVaultBlockSend(){
   try{
     if(typeof currentModeKey !== "function" || currentModeKey() !== "rag") return false;
-    if(!ragVaultIsEmpty() && !ragVaultHasUnready()) return false;
+    /* The BLOCKER is tested FIRST, before the ready shortcut can return false: an empty
+       vault can still carry a failed auto-resumed row, and that is the one case where the
+       dialog must appear. Every other state returns false and stays silent. */
+    if(ragVaultHasBlocker()){ /* fall through and open it */ }
+    else if(!ragVaultIsEmpty() && !ragVaultHasUnready()) return false;
+    else return true;
   }catch(_){ return false; }
   if(typeof closeAllOverlays === "function") closeAllOverlays("ragEmptyVaultModal");
   const el = document.getElementById("ragEmptyVaultModal");
@@ -9783,11 +9847,13 @@ function ragEmptyVaultClose(){
    every paint, so a stream end or a mode entry can never leave a stale face behind.
 
      "none"  — every row ready (or not RAG at all): plain send triangle
-     "pause" — a row is still unready and none failed: square, press is inert
-     "stop"  — vault empty, or a row failed:      square, press is inert
+     "lock"  — the bag cannot answer right now, but that is NOT an error: empty, still
+               ingesting, or a plain failure. The send press is inert and invisible:
+               the square and the Source ring are the BLOCKER's alone.
+     "stop"  — showIngestBlocker() accepted a row: auto-resume already tried and failed.
 
-   "pause" and "stop" are both LOCKED. ragVaultBlockSend() stays the real gate; this
-   is only what the user sees, so bypassing the face still lands in the modal. */
+   Every face keeps the send inert exactly as before; only the PAINT is gated, so a
+   locked press still lands in ragVaultBlockSend() and is refused there. */
 function ragLockFace(chat){
   try{
     /* ragFacesInScope(), not a bare appMode test: switching chats in the sidebar does
@@ -9795,23 +9861,17 @@ function ragLockFace(chat){
        plain send triangle after a chat switch. */
     if(!ragFacesInScope(chat)) return "none";
     const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
-    if(ragVaultIsEmpty(c) || ragVaultHasFailed(c)) return "stop";
-    return ragVaultHasUnready(c) ? "pause" : "none";
+    if(ragVaultHasBlocker(c)) return "stop";
+    if(ragVaultIsEmpty(c) || ragVaultHasFailed(c) || ragVaultHasUnready(c)) return "lock";
+    return "none";
   }catch(_){ return "none"; }
 }
-/* Source glitter: EVERY locked face, not just "stop". The ring is the one thing that
-   says "this bag is the reason you cannot send, and this is the door", so it now covers
-   a mid-ingest bag ("pause") as well as an empty or failed one ("stop").
-
-   A merely-ingesting row used to stay quiet on the theory that "the vault is working".
-   That read badly in practice: the send button was locked with no visible cause and no
-   hint of where to go. The door that shows progress — and, after a kill, the Resume
-   button — IS the Source button, so it is exactly the right thing to pulse.
-
-   "none" (every row ready) and any non-RAG mode stay unlit, so the effect disappears
-   the moment the block clears. */
+/* Source glitter: the ring is the blocker's light and nothing else. A ready bag, an empty
+   bag, a bag that is ingesting and a bag that merely failed all stay unlit — the ring is
+   only ever a "this needs you, resume has given up" signal.
+   It rides ragLockFace() so the two can never disagree: "stop" is the one lit face. */
 function ragSourceNeedsGlitter(chat){
-  return ragLockFace(chat) !== "none";
+  return ragLockFace(chat) === "stop";
 }
 /* The two locked faces. Kept next to ragLockFace so the icons and the branch can
    never drift apart.
@@ -9823,10 +9883,10 @@ function ragSourceNeedsGlitter(chat){
    the Source button's ring, not by a second glyph. */
 const RAG_LOCK_STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 3h18v18H3z"/></svg>';
 function ragLockFaceText(face){
-  /* Any locked face paints the square. "none" is the only face with no glyph, and it
-     never reaches here (the caller keeps the send triangle for it). */
-  if(face === "pause" || face === "stop") return RAG_LOCK_STOP_SVG;
-  return "";
+  /* Every locked face paints the same square. "none" is the only face with no glyph, and
+     it never reaches here (the caller keeps the send triangle for it). */
+  if(face === "none" || !face) return "";
+  return RAG_LOCK_STOP_SVG;
 }
 /* The RAG TAB's own predicate — it tracks a LIVE RUN, not row state.
    The Source button's ring answers "should the vault let you send?" (true for an empty
@@ -9856,7 +9916,7 @@ function ragTabNeedsGlitter(){
 }
 /* RAG tab ring. The tab's own progress light, not a copy of the Source button's lock
    ring: it uses ragTabNeedsGlitter() (a live run only), while #webSearchBtn keeps
-   ragSourceNeedsGlitter() (every locked face). Same class, same keyframes, same palette.
+   ragSourceNeedsGlitter() (the blocker face only). Same class, same keyframes, same palette.
 
    TWO entry points keep it in step with the set:
      · wakeIngestMark() calls it directly, on both add and remove, so the ring flips in the
@@ -9875,11 +9935,10 @@ function ragTabGlitterSync(){
    which is closed most of the time, so an ingest that finishes in the background used
    to leave the send button showing ⏸️ until something else happened to call
    syncComposerUI. Both terminal states call this instead: ready drops the face back to
-   the triangle, failed flips it to ⏹️ and lights the source ring. Cheap and safe when
-   RAG is not the active mode — both callees no-op or paint the plain face. */
+   the triangle, and a failure after an auto-resume flips it to the blocker square and
+   lights the source ring. Cheap and safe when RAG is not the active mode — both callees
+   no-op or paint the plain face. */
 function ragRepaintLockFaces(){
-  console.log("[RESUME-DEBUG] faces:", ragLockFace(),
-    (ragSourcesOf() || []).map(s => ({ id: s.id, status: s.status })));
   if(typeof syncComposerUI === "function") syncComposerUI();
   if(typeof updateSearchToggle === "function") updateSearchToggle();
   /* The RAG TAB wears the same ring as the Source button, from the same predicate. */
@@ -28364,9 +28423,10 @@ async function handoffPlanToCode(){
   /* TEMP DEBUG — repaint the vault once at the end of boot so the [DEBUG] block shows
      the last auto-resume message even if the panel is opened later. */
   try{ if(typeof ragVaultRender === "function") ragVaultRender(); }catch(_){}
-  /* Bring the RAG tab ring up from the PERSISTED rows before any auto-resume timer fires:
-     a row left as "ingesting" by a killed run must paint the ring on the first idle screen,
-     not only once the resume starts. */
+  /* Bring the lock faces up from the PERSISTED rows before any auto-resume timer fires, so
+     a row that finished failing last session can paint its blocker on the first idle
+     screen. The face is derived, not latched: a killed "ingesting" row simply waits for
+     the resume below instead of pulsing the ring on its own. */
   try{ if(typeof ragRepaintLockFaces === "function") ragRepaintLockFaces(); }catch(_){}
   /* TEMP DEBUG — TIMING ONLY. Staggered sample points; none of them resumes anything. */
   try{ setTimeout(() => autoResumeUnfinished(), 0); }catch(_){}
