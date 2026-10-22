@@ -8193,6 +8193,10 @@ function newChat(){
   if(mode === "code") ensureProject(chat);
   // RAG chats carry a source vault. Metadata only; no page text is ever stored here.
   if(mode === "rag") chat.sources = [];
+  /* A fresh Code session starts with thinking off, before the chat is activated, so the
+     first request of this session cannot inherit a previous Code-mode effort choice.
+     Plan and General are untouched. */
+  if(mode === "code") forceCodeEffort(chat, "off");
   state.chats.unshift(chat);
   state.activeChatId = id;
   setActiveIdForMode(mode, id);
@@ -15170,6 +15174,22 @@ function setReasoningEffortForMode(v, mode){
   else state.general.reasoningEffortPlan = v;
   state.general.reasoningEffort = v; // legacy mirror for settings display of "current"
 }
+/* Forced Code-mode effort for the plan→code handoff and for fresh Code sessions.
+   Writes through the canonical setter, then clears the chat's cache pin so the NEXT
+   request actually carries the new value (ensureCachePin() replays an existing pin),
+   repaints the chip, and persists. Plan / General values are never touched. */
+function forceCodeEffort(chat, v){
+  setReasoningEffortForMode(v, "code");
+  const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+  if(c){
+    // A new epoch changes the prompt cache key, so the request cannot reuse the
+    // previous prefix while the thinking/effort knobs have changed underneath it.
+    if(typeof bumpCacheEpoch === "function") bumpCacheEpoch(c);
+    c.cachePin = null;
+  }
+  if(typeof updateEffortSelect === "function") updateEffortSelect();
+  if(typeof saveState === "function") saveState();
+}
 
 function populateModelSelect(){
   const sel = document.getElementById("modelSelect");
@@ -16021,6 +16041,22 @@ async function sendMessage(){
     }
   }
   await streamResponse(chat, aiMsg, sel);
+  /* Plan → Code handoff: the first coding turn ran with thinking forced off. Now that it
+     is finished, put Code-mode effort at "low" for the next turn. One-shot via the flag,
+     so later user turns never overwrite an effort the user picked themselves. A
+     user-changed pick during the turn (applyEffortChoice already cleared the pin and
+     bumped the epoch) is left alone. */
+  if(normalizeChatMode(chat.mode) === "code" && chat.fromPlanId && !chat.handoffEffortDone){
+    chat.handoffEffortDone = true;
+    // Never write "low" over a value that is already "low"; forceCodeEffort persists,
+    // repaints the chip and clears the pin on its own, so it must not be gated on the
+    // pin being absent (a fixed harness pin would then silently block the flip).
+    const effNow = String((typeof reasoningEffortDisplayForMode === "function")
+      ? reasoningEffortDisplayForMode("code")
+      : (state.general && state.general.reasoningEffortCode));
+    if(effNow !== "low") forceCodeEffort(chat, "low");
+    else saveState(); // already low: just persist the one-shot flag
+  }
   // After the vendor has the bytes: drop live dataUrls that OPFS already holds so
   // the next saveState cannot blow the 5 MB LS cap again.
   try{
@@ -26794,6 +26830,12 @@ async function handoffPlanToCode(){
      sendMessage() re-reads the textarea itself — never btn.onclick(), which may be bound
      to Stop or the RAG lock face at this moment. */
   if(state.general.autoPlanToCodeHandoff){
+    /* Force thinking off on the new Code chat immediately before the coding request.
+       sendMessage() is synchronous up to its first await, so the pin cannot be read
+       between this write and the request. sendMessage() switches it to "low" once this
+       first coding turn ends (one-shot, see chat.handoffEffortDone). Applies to the manual
+       path too: the user's later Send is the handoff's first coding turn. */
+    if(!codeChat.handoffEffortDone) forceCodeEffort(codeChat, "off");
     sendMessage();
   }
 }
