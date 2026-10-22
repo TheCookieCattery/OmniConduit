@@ -7,4 +7,8 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- Loader / window background: pitch black, matching the video's background.
+         Painted by the theme before onCreate, then carried by the TextureView
+         surface until the page is ready. -->
+    <color name="loader_background">#FF000000</color>
 </resources>

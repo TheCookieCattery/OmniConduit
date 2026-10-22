@@ -6,6 +6,8 @@ import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -14,6 +16,8 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -42,6 +46,35 @@ import java.net.URLDecoder
 class MainActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityMainBinding
+
+    /* ---------------- native loader (loading.mp4 behind the WebView) ----------------
+       The HTML side cannot cover the window before the page starts loading, so the
+       loader lives here: the TextureView plays assets/loading.mp4 from the first frame,
+       holds its last frame, and is faded out once the page is usable. */
+
+    /** Backing store for the MediaPlayer. Must outlive it — kept for the activity's life. */
+    private var loaderPlayer: MediaPlayer? = null
+
+    /** Video texture callback; removed in [releaseLoader] so a dead activity leaks nothing. */
+    private var loaderTextureListener: TextureView.SurfaceTextureListener? = null
+
+    /** One-shot: the overlay is revealed at most once (completion hold or hard timeout). */
+    private var loaderDismissed = false
+
+    /** True once the video reached its end AND the last frame was parked. */
+    private var loaderVideoCompleted = false
+
+    /** True until the very first navigation reaches onPageFinished (informational only). */
+    private var loaderPageFinished = false
+
+    /** Hard backstop if the video never completes. Cleared as soon as the overlay is revealed. */
+    private var loaderTimeout: Runnable? = null
+
+    /** Invoked once when the TextureView's media texture is available. */
+    private var onLoaderTextureReady: (() -> Unit)? = null
+
+    /** The exact 300 ms hold on the last frame. Its run is the single reveal trigger. */
+    private var loaderFinishHold: Runnable? = null
 
     /** True when this launch came from the "Settings" shortcut and the page still has to act on it. */
     private var portsRequested = false
@@ -126,11 +159,23 @@ class MainActivity : ComponentActivity() {
         logLaunchIntent("onCreate", launchIntent, portsRequested)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        // Loader first: its texture is ready before the WebView is ever shown.
+        showLoader()
         setupWebView()
         /* Unconditional first paint. Nothing else loads the page any more (the
            permission callback no longer does), so a cold start that never shows the
            permissions dialog would otherwise sit on a blank WebView. */
         loadUrl()
+        // Hard backstop ONLY — the video completion + 300 ms hold is the normal,
+        // and single source-of-truth, path. This covers a video that never
+        // completes (e.g. a stalled prepare) so the page can't be blocked forever.
+        val timeout = Runnable {
+            loaderTimeout = null
+            releaseLoader()
+            revealLoader()
+        }
+        loaderTimeout = timeout
+        mainHandler.postDelayed(timeout, LOADER_TIMEOUT_MS)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // Let the page consume back first (e.g. the chat-photo lightbox).
@@ -362,6 +407,11 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
+                /* The page is ready, but the loader is NOT dismissed here: the video
+                   still owns the screen until it plays through and holds its last
+                   frame. The page loads behind the overlay; revealLoader() is the
+                   only path that brings it down (completion hold or hard timeout). */
+                loaderPageFinished = true
                 maybeOpenPorts()
             }
         }
@@ -432,6 +482,166 @@ class MainActivity : ComponentActivity() {
             }
             return "{\"ok\":true}"
         }
+    }
+
+    /* ---------------- native loader ---------------- */
+
+    /**
+     * Plays assets/loading.mp4 into [loaderVideo] and leaves the WebView invisible.
+     * Called right after setContentView, before the WebView is configured or loads
+     * anything, so the very first painted frame is already the video surface.
+     */
+    private fun showLoader() {
+        val texture = binding.loaderVideo
+        texture.alpha = 1f
+        texture.visibility = View.VISIBLE
+        binding.webView.visibility = View.INVISIBLE
+
+        val start = { prepareLoaderVideo() }
+        if (texture.isAvailable) {
+            start()
+        } else {
+            /* MediaPlayer.setSurface() needs a real SurfaceTexture. A TextureView
+               before its first layout (e.g. restored from a saved instance) reports
+               isAvailable == false, so wait for onSurfaceTextureAvailable. */
+            onLoaderTextureReady = start
+            val listener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                    onLoaderTextureReady?.invoke()
+                    onLoaderTextureReady = null
+                }
+
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                    // Only reachable mid-load (a dismiss hides the view first); the
+                    // player's surface is gone, so fail open rather than hang.
+                    if (!loaderDismissed) {
+                        releaseLoader()
+                        revealLoader()
+                    }
+                    return true
+                }
+
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            }
+            loaderTextureListener = listener
+            texture.surfaceTextureListener = listener
+        }
+    }
+
+    private fun prepareLoaderVideo() {
+        if (loaderDismissed || isFinishing || isDestroyed) return
+        val player = try {
+            assets.openFd(LOADER_ASSET).use { afd ->
+                MediaPlayer().apply {
+                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    setSurface(Surface(binding.loaderVideo.surfaceTexture))
+                    setOnPreparedListener {
+                        if (loaderDismissed) {
+                            releaseLoader()
+                        } else {
+                            it.isLooping = false
+                            it.setVolume(0f, 0f) // silent splash, regardless of the file's track
+                            it.start()
+                        }
+                    }
+                    setOnCompletionListener { mp ->
+                        /* Played through exactly once (isLooping == false). No seek here:
+                           seeking back from the end frame would jump the visible last
+                           frame. The engine has already delivered the final frame to
+                           the TextureView, so simply hold it for the fixed delay. */
+                        if (loaderDismissed || loaderFinishHold != null) return@setOnCompletionListener
+                        loaderVideoCompleted = true
+                        val hold = Runnable {
+                            loaderFinishHold = null
+                            /* End of the video and the 300 ms hold are the single source
+                               of truth for bringing the overlay down. The page has been
+                               loading behind it the whole time (or loads as soon as it
+                               becomes visible) — either way it is revealed here.
+                               revealLoader() hides the loader and releases the player
+                               itself, in one step. */
+                            revealLoader()
+                        }
+                        loaderFinishHold = hold
+                        mainHandler.postDelayed(hold, LOADER_LAST_FRAME_HOLD_MS)
+                    }
+                    setOnErrorListener { _, what, extra ->
+                        // A broken/absent video must never trap the user on the loader.
+                        Log.w(TAG_LOADER, "loader video error what=$what extra=$extra")
+                        releaseLoader()
+                        revealLoader()
+                        true
+                    }
+                    prepareAsync()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG_LOADER, "loader video unavailable", e)
+            releaseLoader()
+            revealLoader()
+            return
+        }
+        loaderPlayer = player
+    }
+
+    /**
+     * Brings the overlay down in ONE UI-thread step: hide the loader, free the player,
+     * show the WebView. There is deliberately no cross-fade — the TextureView is a
+     * separate UI-thread video layer, so animating it against the view-tree visibility
+     * ran them on different schedules and the black background always vanished first.
+     *
+     * The video completion + 300 ms hold is the single source of truth and the only
+     * intended caller. The remaining callers are failure paths that must never leave
+     * the user staring at a loader: the 8 s hard timeout, a media error, an
+     * unreadable asset, and the texture being torn down mid-load.
+     */
+    private fun revealLoader() {
+        if (loaderDismissed) return
+        loaderDismissed = true
+        loaderTimeout?.let { mainHandler.removeCallbacks(it) }
+        loaderTimeout = null
+        // A pending hold can only exist after a real completion; let it finish and
+        // run the reveal itself, so the last frame is never cut short.
+        if (loaderFinishHold != null) return
+        if (isFinishing || isDestroyed || !::binding.isInitialized) return
+        val texture = binding.loaderVideo
+        texture.animate().cancel()   // drop any in-flight alpha animation
+        texture.alpha = 1f           // and any half-faded value left behind
+        texture.visibility = View.GONE
+        releaseLoader()
+        binding.webView.visibility = View.VISIBLE
+    }
+
+    /** Drops the MediaPlayer and the texture listener. Idempotent. */
+    private fun releaseLoader() {
+        loaderTextureListener?.let { binding.loaderVideo.surfaceTextureListener = null }
+        loaderTextureListener = null
+        onLoaderTextureReady = null
+        loaderPlayer?.let { player ->
+            try {
+                if (player.isPlaying) player.stop()
+            } catch (e: IllegalStateException) {
+                // not started / already released — nothing to stop
+            }
+            try {
+                player.setSurface(null)
+            } catch (e: IllegalStateException) {
+                // released concurrently
+            }
+            player.release()
+        }
+        loaderPlayer = null
+    }
+
+    override fun onDestroy() {
+        loaderTimeout?.let { mainHandler.removeCallbacks(it) }
+        loaderTimeout = null
+        loaderFinishHold?.let { mainHandler.removeCallbacks(it) }
+        loaderFinishHold = null
+        if (::binding.isInitialized) binding.loaderVideo.animate().cancel()
+        releaseLoader()
+        super.onDestroy()
     }
 
     private fun blockedResponse(): WebResourceResponse {
@@ -723,5 +933,9 @@ class MainActivity : ComponentActivity() {
         private const val EXTRA_OC_ENTRY = "oc_entry"
         private const val TAG_PORTS = "HtmlShellPorts"
         private const val TAG_PICKED = "HtmlShellPicked"
+        private const val TAG_LOADER = "HtmlShellLoader"
+        private const val LOADER_ASSET = "loading.mp4"
+        private const val LOADER_TIMEOUT_MS = 8_000L
+        private const val LOADER_LAST_FRAME_HOLD_MS = 300L
     }
 }

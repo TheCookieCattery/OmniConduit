@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.ChatbotCodeHTML" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- windowBackground is the ONLY surface painted before onCreate, so it must
+         already be the loader's dark backdrop: the default Material.Light window
+         background is the white/"ugly native" frame the user sees first. -->
+    <style name="Theme.ChatbotCodeHTML" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/loader_background</item>
+    </style>
 </resources>

@@ -1,5 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<WebView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/webView"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent" />
+    android:layout_height="match_parent"
+    android:background="@color/loader_background">
+
+    <!-- Stays invisible until the page is ready (onPageFinished or the load timeout),
+         so the white WebView never paints over the loader. -->
+    <WebView
+        android:id="@+id/webView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="invisible" />
+
+    <!-- Native loader. TextureView (not SurfaceView) so it can be alpha-faded.
+         elevation keeps it above the hardware-layered WebView. -->
+    <TextureView
+        android:id="@+id/loaderVideo"
+        android:layout_width="480px"
+        android:layout_height="640px"
+        android:layout_gravity="center"
+        android:elevation="10dp"
+        android:visibility="visible" />
+
+</FrameLayout>
