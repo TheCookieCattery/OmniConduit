@@ -283,8 +283,17 @@ body.standalone .pwa-only{display:inline-flex}
 .ptr-indicator .ptr-icon{display:inline-block;margin-right:8px;font-size:16px;transition:transform .2s}
 .ptr-indicator.ready .ptr-icon{transform:rotate(180deg);color:var(--accent)}
 .ptr-indicator.refreshing .ptr-icon{animation:reloadspin .9s linear infinite;color:var(--accent)}
-.new-chat{margin:8px;padding:10px;background:var(--accent);color:#fff;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px}
-.new-chat:hover{background:var(--accent-2)}
+/* Mode-aware: the button paints in the CURRENT mode's colour so "+ New chat"
+   reads teal, Cite violet, Plan orange, Code green. Only the two colour
+   declarations below were swapped (--accent → --mode-send, --accent-2 →
+   --mode-send-hover); the resting/hover pair is the same token pair .send-btn:776
+   already uses, and each mode declares those two in the token blocks at ~line 94.
+   Chat keeps its exact old look: in [data-app-mode="general"] --mode-send is
+   #0c9384 (dark: #23b3a2) and --mode-send-hover is #0a7d70 (dark: #46ccbb),
+   identical to --accent / --accent-2 there. No new hex is introduced.
+   Specificity is unchanged (0,1,0): source order decides, so keep below. */
+.new-chat{margin:8px;padding:10px;background:var(--mode-send);color:#fff;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px}
+.new-chat:hover{background:var(--mode-send-hover)}
 .new-chat.scenario{margin-top:0;background:var(--bg-3);color:var(--fg);border:1px solid var(--border)}
 .new-chat.scenario:hover{background:var(--bg-2)}
 /* Chat Debug hold on the NEW CHAT long-press (slice 4). The composer glitter is not
@@ -15646,7 +15655,7 @@ function renderChatList(){
     // Desktop reorder only — touch devices use swipe-to-delete
     div.draggable = !(("ontouchstart" in window) || (navigator.maxTouchPoints > 0));
     div.dataset.id = c.id;
-    const icon = c.kind === "scenario" ? "🎬" : (wantMode === "code" ? "🧩" : (wantMode === "general" ? "💬" : "📋"));
+    const icon = c.kind === "scenario" ? "🎬" : (wantMode === "code" ? "🧩" : (wantMode === "general" ? "💬" : (wantMode === "rag" ? "🗂️" : "📋")));
     div.innerHTML = `
       <span class="mode-icon" data-act="fav" role="button" title="${escapeHtml(c.fav ? t("chat.fav.remove") : t("chat.fav.add"))}">${c.fav ? "★" : icon}</span>
       <span class="title">${escapeHtml(c.title||t("chat.untitled"))}</span>
