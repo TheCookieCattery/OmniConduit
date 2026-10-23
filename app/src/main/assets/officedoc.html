@@ -17,7 +17,8 @@
   html.compose-pending #goXlsx,
   html.compose-pending #goDocx,
   html.compose-pending h1,
-  html.compose-pending p.sub { display: none !important; }
+  html.compose-pending p.sub,
+  html.compose-pending p.sub-note { display: none !important; }
   body {
     margin: 0;
     padding: 24px;
@@ -27,6 +28,8 @@
   }
   h1 { font-size: 20px; margin: 0 0 4px; }
   p.sub { margin: 0 0 20px; color: #9aa0a6; font-size: 14px; }
+  /* Model-support notice, one line under the compose line and in the same style. */
+  p.sub-note { margin: -16px 0 20px; color: #9aa0a6; font-size: 14px; }
   button {
     font: inherit;
     padding: 12px 18px;
@@ -64,17 +67,10 @@
     background: #2a2e35;
     color: #e8eaed;
   }
-  /* The Debug log toggle: sits in the actions row without taking a button slot. */
-  .compose-actions .inline-toggle {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    color: #9aa0a6;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .compose-actions .inline-toggle input { margin: 0; }
+  /* The Debug log toggle is hidden from the UI (off by default, as before). The label,
+     checkbox and its change listener stay in the DOM so composeEl still resolves and
+     the Debug log path keeps working; nothing about that logic is removed. */
+  .compose-actions .inline-toggle { display: none; }
   .compose-foot {
     display: flex;
     justify-content: space-between;
@@ -107,6 +103,7 @@
 
 <h1>Officedoc</h1>
 <p class="sub">Compose an Office file from a handed-off chat to build a text framework you can continue in other software. Raw Markdown export is available.</p>
+<p class="sub-note">Officedoc has only been verified to work reliably with DeepSeek models. Md export does not involve AI.</p>
 
 <div class="panel">
   <div class="field">
@@ -171,7 +168,7 @@
     <textarea id="composeInstruction" placeholder="Leave blank to use the whole handed chat."></textarea>
   </div>
   <div class="field">
-    <label for="composeImages">Images</label>
+    <label for="composeImages">Images - officedoc will fit images to the document.</label>
     <input id="composeImages" type="file" accept="image/jpeg,image/png,image/webp" multiple>
   </div>
   <div class="field compose-actions">
@@ -3983,6 +3980,8 @@
 
     var sub = document.querySelector("p.sub");
     if (sub) sub.textContent = "Compose an Office file from a handed-off chat to build a text framework you can continue in other software.";
+    /* The model-support notice goes with the compose line, so it stays visible in the
+       compose view exactly where p.sub is. Only the pre-paint guard hides it. */
 
     var panel = composeEl("composePanel");
     if (panel) panel.classList.remove("hide");
