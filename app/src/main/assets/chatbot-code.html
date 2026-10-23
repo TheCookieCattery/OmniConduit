@@ -5401,6 +5401,13 @@ document.addEventListener("visibilitychange", ()=>{
   if(document.visibilityState === "hidden" && typeof _chatDiskReady !== "undefined" && _chatDiskReady){
     try{ if(typeof flushAllChatsToDisk === "function") flushAllChatsToDisk(); }catch(e){}
   }
+  /* State blob: saveState() is debounced now, so a hide arriving inside the debounce
+     window would otherwise leave the last action unsaved, and the WebView can be killed
+     while backgrounded. flushStateSave() writes synchronously ONLY when something is
+     pending, so the common case costs nothing here. Same "never throws" rule. */
+  if(document.visibilityState === "hidden"){
+    try{ if(typeof flushStateSave === "function") flushStateSave(); }catch(e){ console.warn("[saveState] hide flush", e); }
+  }
   /* Composer draft, unprefixed on purpose: this one must fire even before init() has
      run, because hide can arrive during load. It is the hard guarantee for the Back
      case — flush the debounce and write now, so a finish() that follows immediately
@@ -5830,6 +5837,15 @@ function loadState(){
 function isQuotaExceeded(e){
   return e && (e.name==="QuotaExceededError" || e.name==="NS_ERROR_DOM_QUOTA_REACHED" || e.code===22 || e.code===1014);
 }
+/* ======================= Self-contained slimmers (shared with the worker) =======
+   These run on BOTH threads. The worker compiles them from Function#toString, so they
+   must touch nothing but their arguments and each other: no outer variables, no
+   module-scope constants. DESK_SNAPSHOTS_KEEP is therefore passed IN by the caller
+   instead of being read from module scope.
+
+   Do not inline the module constant back into this default: that would make the worker
+   copy throw ReferenceError, and the save would silently fall back to the main thread. */
+const DESK_SNAPSHOTS_KEEP = 3;   /* read by saveState()/cloneStateForStorage() only; the worker gets it via init */
 function slimAttachmentForStorage(a, keepFullBytes){
   if(!a) return a;
   const out = {
@@ -5849,7 +5865,6 @@ function slimAttachmentForStorage(a, keepFullBytes){
    Live `state` still keeps full snapshots for the Versions panel this session.
    Persisted rows keep metadata always, and `after` only for the newest N edits.
    `before` is never written — restore reconstructs it from the previous after. */
-const DESK_SNAPSHOTS_KEEP = 3;
 function slimDeskHistoryEntry(e, keepAfter){
   if(!e) return e;
   const out = {
@@ -5929,6 +5944,7 @@ function stripHtmlDocumentsFromMessages(messages){
     return clone;
   });
 }
+
 /* ------------------- C5-evict: keep chats[] OUT of localStorage -------------------
    The whole point of the disk work: chats leave the 5 MB string store, and disk (plus
    the C5c merge and the empty-LS boot await) is how they come back.
@@ -5995,7 +6011,7 @@ function cloneStateForStorage(keepAttachmentMessages, snapshotKeep){
   // so every slimming step above still ran (they are harmless) and so the omit is the
   // single, obvious line that decides what leaves the string store. Everything else
   // stays: notepad, config + API keys, general settings, desks, microapps, lang, and the
-  // backfill/evict markers live in their own keys and are untouched either way.
+  // backfill/evict markers lie in their own keys and are untouched either way.
   //
   // `chats` is set to an empty array rather than deleted: loadState() merges the parsed
   // payload over DEFAULT_STATE, and an absent key would leave whatever default was
@@ -6014,6 +6030,7 @@ function cloneStateForStorage(keepAttachmentMessages, snapshotKeep){
   }
   return s;
 }
+
 /* Settings → Data meter. LS_SOFT_CAP is a DISPLAY DENOMINATOR ONLY — the real
    WebView localStorage quota is not readable from JS, so the bar shows the payload
    against a fixed ~5 MB reference, not against a measured limit. */
@@ -7101,9 +7118,389 @@ function runNukeADelete(){
   // TODO(nuke-b) nukeDiskForRemovedChats(removed)   <- intentionally not defined yet
   void removed;
 }
-function saveState(){
-  logSaveDebug("saveState() ENTER", "ok");
-  const configuredKeep = Math.max(0, Number(state.general?.attachmentKeepRecent ?? 1)||0);
+/* ======================= Non-blocking state persistence =======================
+   saveState() used to do structuredClone(state) + JSON.stringify(clone) + setItem
+   synchronously on the main thread. That is what made every state-committing action
+   (mode tab, model select, thinking mode, reply length) cost ~0.3 s, and it grew with
+   the whole workspace. Now saveState() only bumps a counter and schedules; a debounced
+   timer sends ONE structuredClone(state) snapshot to a worker, which reuses the page's
+   own slimmers (compiled from their source) to build the payload; the main thread then
+   does only the setItem.
+
+   HARD INVARIANTS — this is a transport change only:
+     - THE STORAGE FORMAT IS UNCHANGED. Same key (LS_KEY), same string: what
+       JSON.stringify(cloneStateForStorage(att, snaps)) produces, with the same attempt
+       ladder and the same two last-resort fallbacks, in the same order.
+     - cloneStateForStorage(), slimAttachmentForStorage(), slimDeskHistoryEntry(),
+       slimProjectsInClone(), dropDeskFileBodies() and stripHtmlDocumentsFromMessages()
+       are NOT rewritten or duplicated. They are serialized with Function#toString and
+       compiled inside the worker, so both sides run the same code. This is only sound
+       because those functions are self-contained (they reference only each other and
+       DESK_SNAPSHOTS_KEEP / LS_KEY, which the worker receives in `init`). If one of them
+       ever starts touching another outer binding, that binding must be added to the
+       init message.
+     - When the worker cannot be created, cannot compile the slimmers, or dies, saving
+       falls back to the old synchronous body (runStateSaveSync) so nothing is lost.
+
+   Concurrency model — one worker, one job at a time, last write wins:
+     - _saveSeq increments on every saveState(); a finished payload is written only if
+       its seq is still the newest AND the job was not marked doomed.
+     - A job is started only when none is in flight, so there is never a queue of
+       stale snapshots. If a save becomes due while a job runs, its job is marked
+       doomed (the newer state supersedes it) and a retry is armed, which always starts
+       from the CURRENT live state.
+     - term() of the worker is only ever called when no job is in flight. */
+
+const SAVE_DEBOUNCE_MS = 150;
+/* However often state changes, a save is forced through once this long has passed
+   since writing began. Bounds the worst case a hard process kill can lose. */
+const SAVE_MAX_DELAY_MS = 2000;
+
+let _saveTimer = null;
+let _saveFirstDirtyAt = 0;   // start of the current dirty window (0 = clean)
+let _saveLastWriteAt = 0;
+let _saveSeq = 0;            // newest requested save; identifies "the latest state"
+let _saveBusy = false;       // a worker job is in flight
+let _saveDoomed = false;     // the in-flight job must not be written (state moved on)
+let _saveInFlight = null;    // { seq, payload } waiting on worker init
+let _saveNeedSync = false;   // worker unusable: save synchronously from now on
+let _saveWorker = null;
+let _saveWorkerCodes = null; // {clone, slimAtt, ...} last sent in init
+let _saveFailStreak = 0;
+let _saveWorkerBlockedUntil = 0;
+
+/* True when the slimmers still look like what the worker is wired to compile. Cheap:
+   a browser-lowered Function#toString allocation per function, no state scan. Any
+   drift simply disables the worker, never changes what is stored. */
+function stateSaveWorkerShapeOk(){
+  const fnSrcs = [cloneStateForStorage, slimAttachmentForStorage, slimDeskHistoryEntry,
+                  slimProjectsInClone, dropDeskFileBodies, stripHtmlDocumentsFromMessages];
+  for(const f of fnSrcs){
+    if(typeof f !== "function") return false;
+    try{ if(Function.prototype.toString.call(f).indexOf("{") < 0) return false; }catch(e){ return false; }
+  }
+  return true;
+}
+
+/* The worker body. Assembled as text because it must be a single Blob: an IIFE that
+   receives the page's function sources, compiles them, and answers build requests. */
+const STATE_SAVE_WORKER_CODE = "(" + function(){
+  var src = {};      // name -> source text (from init)
+  var fn = {};       // name -> compiled function
+  var key = "";
+  var snapsKeep = 3;
+  var buildState = null;   // the snapshot being serialized (see build())
+  /* Same meaning as the page's chatLsEvictEnabled(): read-only probe of the v2 flag.
+     The worker shares this origin's localStorage with the page, so this agrees. */
+  var evictProbe = function(){
+    try{ return localStorage.getItem("chatbox_lite_chats_ls_evict_v2") === "1"; }
+    catch(e){ return false; }
+  };
+
+  /* Compile all six sources into ONE unit, so helpers calling each other resolve inside
+     the same closure: the page's own text is what runs here, so worker and page
+     serialize identically. `state` / `chatLsEvictEnabled` / DESK_SNAPSHOTS_KEEP are
+     supplied as parameters — they capture those bindings exactly as the page's module
+     scope would have. */
+  function compile(){
+    var names = Object.keys(src);
+    if(!names.length) return false;
+    var body = "";
+    for(var i = 0; i < names.length; i++){
+      var n = names[i];
+      if(typeof src[n] !== "string" || !src[n]) return false;
+      body += src[n] + "\n\n";
+    }
+    var f = new Function("state", "chatLsEvictEnabled", "DESK_SNAPSHOTS_KEEP",
+                         body + "\nreturn { clone: cloneStateForStorage, slimAtt: slimAttachmentForStorage," +
+                         " slimDesk: slimDeskHistoryEntry, slimProj: slimProjectsInClone," +
+                         " dropDesk: dropDeskFileBodies, stripHtml: stripHtmlDocumentsFromMessages };");
+    fn = f(buildState, evictProbe, snapsKeep) || {};
+    /* Each helper must be callable, or a compile that silently produced the wrong
+       arity would corrupt the payload rather than fail loudly. */
+    return typeof fn.clone === "function" && fn.clone.length >= 2
+        && typeof fn.slimAtt === "function" && fn.slimAtt.length >= 1
+        && typeof fn.slimDesk === "function" && fn.slimDesk.length >= 2
+        && typeof fn.slimProj === "function" && fn.slimProj.length >= 2
+        && typeof fn.dropDesk === "function"
+        && typeof fn.stripHtml === "function";
+  }
+
+  /* Exactly the old saveState() ladder, executed on the worker's own copy of the
+     snapshot. Returns the string the main thread will store, or an error. */
+  function build(job){
+    /* The snapshot crossed the boundary as structured-clone data (a value, never a
+       live reference), so the worker slims its own copy and the page is untouched.
+       Bind it BEFORE compiling: compile() captures it as the slimmers' `state`. */
+    buildState = job.raw;
+    /* Compile per build, not just at init: the slimmers close over `state`, so a
+       compile done at init would capture a null snapshot forever. Compiling from
+       cached source text is microseconds, against the clone/stringify it precedes. */
+    if(!compile()) return { ok: false, error: "worker compile failed" };
+    var raw = job.raw;
+    var att = Math.max(0, Number(job.att) || 0);
+    var snaps = Math.max(0, Number(job.snaps) || 0);
+    var attempts = [
+      { att: att, snaps: snaps },
+      { att: 1, snaps: snaps },
+      { att: 0, snaps: snaps },
+      { att: 0, snaps: 1 },
+      { att: 0, snaps: 0 }
+    ];
+    var lastErr = null, i, step, out;
+    /* SAME call shape as the page: cloneStateForStorage() reads the workspace from its
+       own `state` binding (bound to each build's snapshot by compile()) and takes only
+       the two slimmer knobs positionally. Passing the snapshot as a trailing argument
+       would shift `keep` to 0 and persist every attachment in full. */
+    for(i = 0; i < attempts.length; i++){
+      step = attempts[i];
+      try{
+        out = JSON.stringify(fn.clone(step.att, step.snaps));
+        return { ok: true, level: "primary", keep: step.att, snaps: step.snaps, json: out };
+      }catch(e){ lastErr = e; }
+    }    try{
+      var slim = fn.clone(0, 0);
+      var chats = slim.chats || [];
+      for(var c = 0; c < chats.length; c++){
+        var msgs = (chats[c] && chats[c].messages) || [];
+        for(var m = 0; m < msgs.length; m++) delete msgs[m].reasoning;
+      }
+      return { ok: true, level: "trimmed", json: JSON.stringify(slim) };
+    }catch(e){ lastErr = e; }
+    try{
+      var slim2 = fn.clone(0, 0);
+      var chats2 = slim2.chats || [];
+      for(var c2 = 0; c2 < chats2.length; c2++){
+        var msgs2 = (chats2[c2] && chats2[c2].messages) || [];
+        for(var m2 = 0; m2 < msgs2.length; m2++) delete msgs2[m2].reasoning;
+      }
+      fn.dropDesk(slim2);
+      return { ok: true, level: "desk-dropped", json: JSON.stringify(slim2) };
+    }catch(e){ lastErr = e; }
+    return { ok: false, error: (lastErr && lastErr.message) || "serialize failed" };
+  }
+
+  self.onmessage = function(ev){
+    var d = ev && ev.data;
+    if(!d || typeof d !== "object") return;
+    if(d.type === "init"){
+      if(typeof d.key === "string" && d.key) key = d.key;
+      if(Number(d.snaps) > 0) snapsKeep = Number(d.snaps);
+      src = d.src || {};
+      var ready = false, error = "";
+      try{ ready = compile(); }catch(e){ error = (e && e.message) || String(e); }
+      self.postMessage({ type: "ready", ready: ready, error: error });
+      return;
+    }
+    if(d.type === "build"){
+      var res;
+      try{ res = build(d); }
+      catch(e){ res = { ok: false, error: (e && e.message) || String(e) }; }
+      res.type = "built";
+      res.seq = d.seq;
+      res.pass = Number(d.pass) || 0;
+      res.rawSize = Number(d.rawSize) || 0;
+      res.key = key;
+      res.snaps = snapsKeep;
+      self.postMessage(res);
+    }
+  };
+}.toString() + ")()";
+
+function dropStateSaveWorker(){
+  if(_saveWorker){ try{ _saveWorker.terminate(); }catch(e){} }
+  _saveWorker = null;
+  _saveWorkerCodes = null;
+  _saveInFlight = null;
+  _saveBusy = false;
+}
+
+/* Get a live, initialized worker. Returns null when workers are unavailable or were
+   disabled by repeated failures; every caller then falls back to the sync path. */
+function ensureStateSaveWorker(){
+  if(_saveWorker) return _saveWorker;
+  if(_saveFailStreak >= 3 && Date.now() < _saveWorkerBlockedUntil) return null;
+  if(!stateSaveWorkerShapeOk()){ _saveNeedSync = true; return null; }
+  try{
+    if(typeof Worker !== "function" || typeof Blob !== "function" || typeof URL === "undefined") return null;
+    const url = URL.createObjectURL(new Blob([STATE_SAVE_WORKER_CODE], { type: "text/javascript" }));
+    let w = null;
+    try{ w = new Worker(url); }
+    finally{ try{ URL.revokeObjectURL(url); }catch(e){} }
+    w.onmessage = onStateSaveMessage;
+    w.onerror = (e)=>{
+      const msg = (e && (e.message || (e.target && e.target.src))) || e;
+      console.warn("[saveState] worker error; using synchronous saves", msg);
+      onStateSaveWorkerLost();
+    };
+    w.onmessageerror = ()=>{ console.warn("[saveState] worker message error; using synchronous saves"); onStateSaveWorkerLost(); };
+    _saveWorker = w;
+    _saveWorkerCodes = null;
+    return w;
+  }catch(e){
+    console.warn("[saveState] worker unavailable; using synchronous saves", e);
+    return null;
+  }
+}
+
+function onStateSaveWorkerLost(){
+  const hadJob = _saveBusy;
+  dropStateSaveWorker();
+  _saveFailStreak++;
+  _saveWorkerBlockedUntil = Date.now() + 60000;
+  _saveNeedSync = true;
+  /* A snapshot is still live in memory (the forced writes read `state` directly), so
+     losing the worker costs one debounced write, never the data: the next save — and
+     any visibilitychange/flush — writes synchronously. */
+  if(hadJob) console.warn("[saveState] in-flight save lost with the worker; next save is synchronous");
+}
+
+/* Send (or re-send) the code for this worker, then the waiting job if there is one. */
+function postStateSaveInit(w){
+  const codes = {
+    clone: Function.prototype.toString.call(cloneStateForStorage),
+    slimAtt: Function.prototype.toString.call(slimAttachmentForStorage),
+    slimDesk: Function.prototype.toString.call(slimDeskHistoryEntry),
+    slimProj: Function.prototype.toString.call(slimProjectsInClone),
+    dropDesk: Function.prototype.toString.call(dropDeskFileBodies),
+    stripHtml: Function.prototype.toString.call(stripHtmlDocumentsFromMessages)
+  };
+  _saveWorkerCodes = codes;
+  _saveFailStreak = 0;
+  w.postMessage({ type: "init", key: LS_KEY, snaps: DESK_SNAPSHOTS_KEEP, src: codes });
+  const slot = _saveInFlight;
+  if(slot){
+    try{
+      w.postMessage({ type: "build", seq: slot.seq, pass: 0, raw: slot.payload.raw,
+                      att: slot.payload.att, snaps: slot.payload.snaps, rawSize: slot.payload.rawSize });
+    }catch(e){
+      console.warn("[saveState] post after init failed; saving synchronously", e);
+      onStateSaveWorkerLost();
+      runStateSaveSync();
+    }
+  }
+}
+
+function onStateSaveMessage(ev){
+  const d = ev && ev.data;
+  if(!d || typeof d !== "object") return;
+  if(d.type === "ready"){
+    if(d.ready) return;    // init already re-sent the waiting job
+    // Compiled from text the browser lowers on us, the slimmers can fail here (e.g. a
+    // CSP that forbids eval in workers). Give up on the worker permanently for this
+    // page rather than half-saving.
+    console.warn("[saveState] worker init failed; using synchronous saves", d.error || "");
+    _saveNeedSync = true;
+    _saveFailStreak = 99;
+    _saveWorkerBlockedUntil = Date.now() + 3600000;
+    dropStateSaveWorker();
+    runStateSaveSync();
+    return;
+  }
+  if(d.type !== "built") return;
+  const seq = Number(d.seq) || 0;
+  const pass = Number(d.pass) || 0;
+  _saveBusy = false;
+  _saveInFlight = null;
+  /* The worker rejected the snapshot and cannot be asked to try again from a string. */
+  if(!d.ok){
+    console.warn("[saveState] worker serialize failed; saving synchronously", d.error || "");
+    onStateSaveWorkerLost();
+    runStateSaveSync();
+    return;
+  }
+  /* Stale (a newer saveState ran) or doomed (state moved on while this job ran):
+     the worker did the work, we simply must not let it overwrite newer bytes. */
+  if(seq !== _saveSeq || _saveDoomed){
+    _saveDoomed = false;
+    _saveSeq++;          // the in-flight payload is never reused once superseded
+    _saveTimerArm(0);
+    return;
+  }
+  // The storage key the payload was built for. If it changed, this payload belongs to
+  // a previous workspace (import) and must not be written under the new key.
+  if(d.key !== LS_KEY){ _saveTimerArm(0); return; }
+  try{
+    localStorage.setItem(LS_KEY, d.json);
+    _saveLastWriteAt = Date.now();
+    if(_saveFirstDirtyAt) _saveFirstDirtyAt = 0;
+    logSaveDebug("saveState() SUCCESS keep=" + (d.keep == null ? "-" : d.keep) + " size=" + d.json.length +
+                 (d.rawSize ? " (raw " + d.rawSize + ")" : ""), "ok");
+    if(d.level === "primary") showSaveStatus("saved");
+    else if(d.level === "trimmed") showSaveStatus("saved (chat trimmed)", 2400);
+    else showSaveStatus("saved — desk snapshots dropped (storage full)", 3200);
+  }catch(e){
+    if(pass === 0 && isQuotaExceeded(e)){
+      /* The bytes were built but do not fit. Final fallback: the sync body, whose
+         ladder ends in the same two last resorts — run now so the user sees the same
+         "trimming…" feedback the old code gave. */
+      logSaveDebug("quota on worker payload; running synchronous fallback", "warn");
+      runStateSaveSync();
+      return;
+    }
+    console.warn("[saveState] worker payload write failed; saving synchronously", e);
+    onStateSaveWorkerLost();
+    runStateSaveSync();
+  }
+}
+
+/* Arm the debounce. 0 = run on the next tick (a superseded job needs a re-run). */
+function _saveTimerArm(delay){
+  if(_saveTimer) clearTimeout(_saveTimer);
+  _saveTimer = setTimeout(onStateSaveTimerFired, delay);
+}
+
+function onStateSaveTimerFired(){
+  _saveTimer = null;
+  if(_saveBusy){
+    /* One job at a time. This one's snapshot is older than the pending state, so mark
+       it doomed and retry once it lands (onStateSaveMessage re-arms). */
+    _saveDoomed = true;
+    return;
+  }
+  runStateSave();
+}
+
+/* Fork A: one structuredClone(state) on the main thread, then the worker does the
+   slimming and the JSON.stringify. The clone is the minimum to keep the payload a
+   consistent snapshot; the expensive passes leave the thread. */
+function runStateSave(){
+  if(_saveNeedSync) return runStateSaveSync();
+  const configuredKeep = Math.max(0, Number((state.general && state.general.attachmentKeepRecent) ?? 1) || 0);
+  let w = ensureStateSaveWorker();
+  if(!w) return runStateSaveSync();
+  let raw = null;
+  try{
+    raw = structuredClone(state);
+  }catch(e){
+    console.warn("[saveState] snapshot failed; saving synchronously", e);
+    return runStateSaveSync();
+  }
+  const job = { raw: raw, att: configuredKeep, snaps: DESK_SNAPSHOTS_KEEP, rawSize: 0 };
+  _saveBusy = true;
+  _saveDoomed = false;
+  _saveInFlight = { seq: _saveSeq, payload: job };
+  try{
+    if(!_saveWorkerCodes){ postStateSaveInit(w); return; }   // init re-sends the job
+    w.postMessage({ type: "build", seq: _saveSeq, pass: 0, raw: job.raw, att: job.att,
+                    snaps: job.snaps, rawSize: job.rawSize });
+  }catch(e){
+    console.warn("[saveState] worker post failed; saving synchronously", e);
+    onStateSaveWorkerLost();
+    runStateSaveSync();
+  }
+}
+
+/* The original synchronous body, kept verbatim in behaviour. Used when the worker is
+   unavailable, when a write must be durable immediately (page hidden, import, debug
+   tap), and after any worker failure. */
+function runStateSaveSync(){
+  if(_saveTimer){ clearTimeout(_saveTimer); _saveTimer = null; }
+  /* Anything in flight belongs to an older state; make sure its result is not written
+     over what we store here. */
+  _saveSeq++;
+  _saveDoomed = true;
+  const configuredKeep = Math.max(0, Number((state.general && state.general.attachmentKeepRecent) ?? 1) || 0);
   const attempts = [
     { att: configuredKeep, snaps: DESK_SNAPSHOTS_KEEP },
     { att: 1, snaps: DESK_SNAPSHOTS_KEEP },
@@ -7120,6 +7517,8 @@ function saveState(){
       logSaveDebug("size before dedup: " + rawSize + ", after: " + payload.length, "ok");
       logSaveDebug("attempt keep=" + step.att + " snaps=" + step.snaps + " size=" + payload.length + " bytes", "ok");
       localStorage.setItem(LS_KEY, payload);
+      _saveLastWriteAt = Date.now();
+      _saveFirstDirtyAt = 0;
       logSaveDebug("saveState() SUCCESS keep=" + step.att + " size=" + payload.length, "ok");
       showSaveStatus("saved");
       return true;
@@ -7139,6 +7538,8 @@ function saveState(){
     }
     const payload1 = JSON.stringify(slim);
     localStorage.setItem(LS_KEY, payload1);
+    _saveLastWriteAt = Date.now();
+    _saveFirstDirtyAt = 0;
     logSaveDebug("saveState() SUCCESS (chat trimmed) size=" + payload1.length, "ok");
     showSaveStatus("saved (chat trimmed)", 2400);
     return true;
@@ -7153,6 +7554,8 @@ function saveState(){
     dropDeskFileBodies(slim);
     const payload2 = JSON.stringify(slim);
     localStorage.setItem(LS_KEY, payload2);
+    _saveLastWriteAt = Date.now();
+    _saveFirstDirtyAt = 0;
     logSaveDebug("saveState() SUCCESS (desk dropped) size=" + payload2.length, "ok");
     showSaveStatus("saved — desk snapshots dropped (storage full)", 3200);
     return true;
@@ -7162,6 +7565,33 @@ function saveState(){
     showSaveStatus("save failed — storage full. Export a backup.", 4000);
     return false;
   }
+}
+
+/* Public API. Same name, same call shape, same "returns true" contract as before
+   (it now means "accepted and scheduled"). Callers keep working untouched. */
+function saveState(){
+  _saveSeq++;
+  const now = Date.now();
+  if(!_saveFirstDirtyAt) _saveFirstDirtyAt = now;
+  /* Back-pressure: however often state changes, force the write through once the
+     dirty window has reached SAVE_MAX_DELAY_MS instead of letting the debounce slide. */
+  if(now - _saveFirstDirtyAt >= SAVE_MAX_DELAY_MS){
+    _saveTimerArm(0);
+    return true;
+  }
+  _saveTimerArm(SAVE_DEBOUNCE_MS);
+  return true;
+}
+
+/* Durability hook for the page-hide path: stop the debounce and write now, so a hide
+   arriving inside the debounce window cannot lose the last action. No-ops when nothing
+   is pending, so the common case costs nothing. Never throws. */
+function flushStateSave(){
+  if(_saveFirstDirtyAt || _saveTimer || _saveBusy){
+    _saveDoomed = true;     // a worker result still in flight is older than this write
+    runStateSaveSync();
+  }
+  return true;
 }
 
 /* Visible save feedback on the composer status hint. The Android WebView has no
@@ -23623,7 +24053,10 @@ async function applyImportedWorkspace(){
       try{ if(typeof chatIndexPersist === "function") await chatIndexPersist(); }catch(e){ console.warn("[import] index", e); }
     }
   }catch(e){ console.warn("[import] pre-evict disk flush", e); }
-  saveState(); applyTheme(); applyI18n(); populateModelSelect(); renderChatList(); renderMessages(); updateTopBar();
+  /* An import replaces the workspace wholesale, so this one is written synchronously:
+     a debounced write could land after a reload (or be superseded by an unrelated
+     early saveState() that still holds pre-import state) and lose the import. */
+  runStateSaveSync(); applyTheme(); applyI18n(); populateModelSelect(); renderChatList(); renderMessages(); updateTopBar();
   // Shadow copy: imported chats are now in state, so mirror them to chats/ on disk.
   // This is the single choke point both import modes (merge/overwrite) pass through.
   // Best-effort: a missing bridge or a failed write never breaks the import.
