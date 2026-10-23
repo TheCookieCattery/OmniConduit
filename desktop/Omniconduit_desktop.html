@@ -19955,6 +19955,19 @@ const DEFAULT_COSTS = {
   k26:    { miss:0.95, hit:0.16,  out:4 },
   k27:    { miss:0.95, hit:0.19,  out:4 },
   kother: { miss:0.60, hit:0.10,  out:3 },
+  /* xAI / Grok, official 2026-10 list prices (docs.x.ai/developers/pricing), USD / 1M
+     tokens, short-context band (<200k prompt). FALLBACK ONLY, like the Kimi/DeepSeek
+     rows above: a valid CostCard always wins, and with Debug OFF the card is still the
+     only source (see ratesForCall). These exist so a Grok model with a missing or
+     rejected card is never silently unpriceable — which is exactly how a 1000x card
+     went unnoticed on Grok while DeepSeek and Kimi had a reference to compare against.
+     xg47 = grok-4.5/4.6/4.7 (2 / 0.50 / 6). xg43 = grok-4.3 and grok-4.20-*
+     (1.25 / 0.20 / 2.50). xgother is the safe middle for any Grok we do not know.
+     Long-context (>=200k prompt) doubles input/output; the calculator has no prompt
+     count at hand, so it prices the short band — the conservative under-estimate. */
+  xg47:   { miss:2.00, hit:0.50,  out:6.00 },
+  xg43:   { miss:1.25, hit:0.20,  out:2.50 },
+  xgother:{ miss:2.00, hit:0.50,  out:6.00 },
   dsTz: "Asia/Hong_Kong",
   dsWeekdaysOnly: true,
   dsPeak1: "09:00-12:00",
@@ -20000,6 +20013,12 @@ function getCosts(){
     k26: trioFrom(c.k26, DEFAULT_COSTS.k26),
     k27: trioFrom(c.k27, DEFAULT_COSTS.k27),
     kother: trioFrom(c.kother, DEFAULT_COSTS.kother),
+    /* Grok fallback rows. Deliberately NOT user-editable and NOT part of the migration
+       above: a stale stored xg* key would be a second way to show a wrong number, so
+       these always come from DEFAULT_COSTS. */
+    xg47: trioFrom(DEFAULT_COSTS.xg47, DEFAULT_COSTS.xg47),
+    xg43: trioFrom(DEFAULT_COSTS.xg43, DEFAULT_COSTS.xg43),
+    xgother: trioFrom(DEFAULT_COSTS.xgother, DEFAULT_COSTS.xgother),
     dsTz: (c.dsTz || DEFAULT_COSTS.dsTz).trim() || DEFAULT_COSTS.dsTz,
     dsWeekdaysOnly: c.dsWeekdaysOnly !== false,
     dsPeak1: c.dsPeak1 || DEFAULT_COSTS.dsPeak1,
@@ -20064,6 +20083,42 @@ function getCosts(){
 const COST_CARD_UNIT = "usd_per_1m_tokens";
 const COST_CARD_SOURCES = ["official_usd", "fx"];
 const COST_CARD_DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+/* ---- Rate-scale guard -----------------------------------------------------------------
+   A card's numbers are USD per 1,000,000 tokens. Nothing upstream enforces that: the
+   Costing AI writes the JSON, and a price table quoted per 1K, or in cents, validates
+   cleanly and then prices every call 1000x high (26k tokens -> $123 instead of $0.12).
+   No current text model costs more than a few tens of dollars per 1M, so a trio that
+   clears this ceiling was written on some other scale. Above it the trio is divided by
+   1000 (per-1K and cents-per-1M are the same 1000x), and the card, the peak block and
+   every threshold band are caught by the one chokepoint they all pass through. */
+const COST_RATE_CEIL = 100;
+function costRateScaleTooLarge(trio){
+  if(!trio) return false;
+  return trio.input_miss > COST_RATE_CEIL || trio.input_hit > COST_RATE_CEIL || trio.output > COST_RATE_CEIL;
+}
+/* Divide by 1000 as many times as it takes to clear the ceiling, so a second slip (per-1K
+   of a cents figure) still lands somewhere sane instead of at 1e6x. Never returns 0. */
+function costRateRightScale(trio){
+  if(!trio) return null;
+  let miss = trio.input_miss, hit = trio.input_hit, out = trio.output, steps = 0;
+  while(costRateScaleTooLarge({ input_miss: miss, input_hit: hit, output: out }) && steps < 4){
+    miss = miss / 1000; hit = hit / 1000; out = out / 1000; steps++;
+  }
+  if(!steps) return trio;
+  const r6 = (n)=>Math.round(n * 1e6) / 1e6;
+  return { input_miss: r6(miss), input_hit: r6(hit), output: r6(out) };
+}
+/* One warning per offending key, not per call: ratesForCall() runs on every footer paint,
+   and an unthrottled warn would flood the console. */
+const _costRateWarned = Object.create(null);
+function costRateWarnOnce(key, line){
+  if(_costRateWarned[key]) return;
+  _costRateWarned[key] = true;
+  try{
+    console.warn("[costCard] " + line);
+    if(typeof costCardLog === "function") costCardLog("RATE SCALE: " + line);
+  }catch(e){}
+}
 function cardRateTrio(src){
   src = src || {};
   const miss = Number(src.input_miss);
@@ -20228,30 +20283,44 @@ function costOffPeakTrioFromText(text){
 /* Returns {peak, changed, dropped, swapped}. Never throws. */
 function costNormalizePeak(obj, notes){
   const peak = obj && obj.peak;
-  if(peak == null) return { peak:null, changed:false, dropped:false, swapped:false };
-  if(typeof peak !== "object" || Array.isArray(peak)) return { peak:null, changed:false, dropped:true, swapped:false };
-  const trio = cardRateTrio(peak);
+  if(peak == null) return { peak:null, changed:false, dropped:false, swapped:false, scaled:false };
+  if(typeof peak !== "object" || Array.isArray(peak)) return { peak:null, changed:false, dropped:true, swapped:false, scaled:false };
+  const rawTrio = cardRateTrio(peak);
+  /* A peak block is USD per 1M like the base trio, so it gets the same guard here. */
+  const trio = (rawTrio && costRateScaleTooLarge(rawTrio)) ? costRateRightScale(rawTrio) : rawTrio;
+  const scaled = trio !== rawTrio;
   const tz = String(peak.timezone || "").trim();
   const days = costNormalizeDays(peak.days);
   const ranges = costNormalizeRanges(peak.ranges);
-  const changed = (Array.isArray(peak.days) ? peak.days.join(",") : String(peak.days||"")) !== days.join(",")
+  const changed = scaled
+    || (Array.isArray(peak.days) ? peak.days.join(",") : String(peak.days||"")) !== days.join(",")
     || !Array.isArray(peak.ranges);
   if(!trio || !tz || !days.length || !ranges.length){
     /* Unrepairable window: keep the prices, drop the schedule. */
-    return { peak:null, changed:changed, dropped:true, swapped:false };
+    return { peak:null, changed:changed, dropped:true, swapped:false, scaled:scaled };
   }
   return {
     peak: { input_miss: trio.input_miss, input_hit: trio.input_hit, output: trio.output, timezone: tz, days: days, ranges: ranges },
     changed: changed,
     dropped: false,
-    swapped: false
+    swapped: false,
+    scaled: scaled
   };
 }
 function validateCostCard(obj){
   const fail = (msg)=>({ ok:false, card:null, error:msg });
   if(!obj || typeof obj !== "object" || Array.isArray(obj)) return fail("not an object");
-  const base = cardRateTrio(obj.rates);
-  if(!base) return fail("rates need finite >= 0 input_miss, input_hit, output");
+  const baseRaw = cardRateTrio(obj.rates);
+  if(!baseRaw) return fail("rates need finite >= 0 input_miss, input_hit, output");
+  /* Scale guard. A trio written per-1K (or in cents per 1M) is the same 1000x error and
+     used to validate clean, then price every call 1000x high. Rescale here, where every
+     save and every recompute passes, and report it so the caller can say so out loud. */
+  let rateScaled = false;
+  let base = baseRaw;
+  if(costRateScaleTooLarge(baseRaw)){
+    base = costRateRightScale(baseRaw);
+    rateScaled = true;
+  }
   const unit = String(obj.unit || "");
   if(unit !== COST_CARD_UNIT) return fail("unit must be " + COST_CARD_UNIT);
   const source = String(obj.usd_source || "");
@@ -20294,8 +20363,10 @@ function validateCostCard(obj){
           : "threshold min_input_tokens must be a finite number >= 0");
       }
     }
-    const trio = cardRateTrio(t.rates);
-    if(!trio) return fail("threshold rates invalid");
+    const trioRaw = cardRateTrio(t.rates);
+    if(!trioRaw) return fail("threshold rates invalid");
+    const trio = costRateScaleTooLarge(trioRaw) ? costRateRightScale(trioRaw) : trioRaw;
+    if(trio !== trioRaw) rateScaled = true;
     const tPeak = costNormalizePeak(t, obj.notes).peak;
     thresholds.push({ min_input_tokens: min, rates: trio, peak: tPeak });
   }
@@ -20341,7 +20412,7 @@ function validateCostCard(obj){
        : (obj.raw && typeof obj.raw === "object") ? obj.raw
        : null
   };
-  return { ok:true, card:card, error:"", peakChanged:!!peakN.changed, peakDropped:!!peakN.dropped };
+  return { ok:true, card:card, error:"", peakChanged:!!peakN.changed, peakDropped:!!peakN.dropped, rateScaled: rateScaled };
 }
 function costCardKey(providerId, modelId){
   return String(providerId || "") + "::" + String(modelId || "");
@@ -20359,11 +20430,35 @@ function getCostCard(modelId){
     const info = costProviderKind(modelId);
     const store = getCosts().cards;
     if(!store) return null;
-    const raw = store[costCardKey(info.prov, info.model)];
+    const key = costCardKey(info.prov, info.model);
+    const raw = store[key];
     if(!raw) return null;
     if(costCardIsFailed(raw)) return null;   /* marker, not a price sheet */
     const v = validateCostCard(raw);
-    return v.ok ? v.card : null;
+    if(!v.ok) return null;
+    /* One-time repair for cards saved before the scale guard existed: a good card
+       returns the SAME object here, a 1000x one is rewritten with its corrected trio
+       and persisted, so the heart-attack number cannot come back after a restart.
+       Kicked off on a timer, not inline: this runs inside a footer paint, and saveState()
+       is too heavy to block on while a stream is rendering. The corrected card is
+       already what validateCostCard returned for THIS call, so the display is right
+       immediately and only the persistence waits a tick. */
+    if(v.rateScaled){
+      costRateWarnOnce("migrate:" + key,
+        "card " + key + " had rates > " + COST_RATE_CEIL +
+        " USD/1M; stored values rescaled to " + JSON.stringify(v.card.rates) + " (USD/1M)");
+      try{
+        setTimeout(function(){
+          try{
+            if(!state.costs || typeof state.costs !== "object") return;
+            if(!state.costs.cards || typeof state.costs.cards !== "object") return;
+            state.costs.cards[key] = v.card;
+            if(typeof saveState === "function") saveState();
+          }catch(e){ console.warn("[costCard] rate-scale persist failed", e); }
+        }, 0);
+      }catch(e){}
+    }
+    return v.card;
   }catch(e){
     console.warn("[costCard] get failed", e);
     return null;
@@ -20490,7 +20585,18 @@ function costProviderKind(modelId){
   const base = cfg.base || "";
   if(prov === "kimi" || isMoonshotEndpoint(base) || /kimi|moonshot/i.test(model||"")) return { kind:"kimi", model, prov };
   if(isDeepSeekEndpoint(base) || /deepseek/i.test(model||"") || /deepseek/i.test(base)) return { kind:"ds", model, prov };
+  /* xAI / Grok. Mirrors the onGrok test that callOpenAICompat uses for include_usage, so
+     the provider that REPORTS usage and the provider that PRICES it cannot disagree. */
+  if(prov === "xai" || prov === "x" || hostOf(base) === "api.x.ai" || /^grok/i.test(model||"")) return { kind:"xai", model, prov };
   return { kind:"", model, prov };
+}
+/* Grok fallback row: 4.5/4.6/4.7 share one price, 4.3 and the 4.20 family share a
+   cheaper one, anything else takes the middle. */
+function grokFallbackKey(model){
+  const m = String(model || "").toLowerCase();
+  if(/grok[-_.]?4[.\-]?(5|6|7)\b/.test(m)) return "xg47";
+  if(/grok[-_.]?4[.\-]?(3|20)\b/.test(m)) return "xg43";
+  return "xgother";
 }
 function ratesForCall(modelId, ts, promptTokens){
   /* Card first, and with Debug OFF the card is the ONLY source. getCostCard()
@@ -20523,6 +20629,7 @@ function ratesForCall(modelId, ts, promptTokens){
     if(pro) return peak ? c.dspPk : c.dspOff;
     return peak ? c.dsfPk : c.dsfOff;
   }
+  if(kind === "xai") return c[grokFallbackKey(model)] || c.xgother;
   return null;
 }
 function estimateUsageUsd(u, modelId, ts){
@@ -23926,7 +24033,8 @@ async function costCardUpdateOnce(providerId, modelId, btnEl){
          emitted — Edit JSON opened an empty template. */
       return { ok:false, error:v.error, lastRaw:parsed };
     }
-    costCardLog("validate: " + (v.peakDropped ? "ok (peak dropped)" : v.peakChanged ? "ok (peak normalized)" : "ok"));
+    costCardLog("validate: " + (v.peakDropped ? "ok (peak dropped)" : v.peakChanged ? "ok (peak normalized)" : "ok")
+      + (v.rateScaled ? " [RATE SCALE: corrected to " + JSON.stringify(v.card.rates) + " USD/1M]" : ""));
     costCardLog("--- parsed card ---");
     costCardLog(JSON.stringify(v.card, null, 2));
     const res = setCostCard(v.card, providerId);
@@ -24402,12 +24510,19 @@ function costCardSave(){
   }
   const v = validateCostCard(parsed);
   if(!v.ok){ setErr(v.error); return; }
+  /* A hand-entered card on the wrong scale is corrected on the way in, but never
+     silently: name the numbers we actually stored. */
+  if(v.rateScaled){
+    const line = "Rates looked per-1K/cents-scale; stored as USD/1M: " + JSON.stringify(v.card.rates);
+    costRateWarnOnce("save:" + _costCardEdit.key, line);
+    toast(line);
+  }
   const res = setCostCard(v.card, _costCardEdit.providerId);
   if(!res.ok){ setErr(res.error); return; }
   setErr("");
   costCardClose();
   renderCostCards();
-  if(typeof flashStatus === "function") flashStatus("Rate card saved");
+  if(!v.rateScaled && typeof flashStatus === "function") flashStatus("Rate card saved");
 }
 function costCardClear(){
   const key = _costCardEdit.key;

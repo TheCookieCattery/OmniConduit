@@ -64,6 +64,17 @@
     background: #2a2e35;
     color: #e8eaed;
   }
+  /* The Debug log toggle: sits in the actions row without taking a button slot. */
+  .compose-actions .inline-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: #9aa0a6;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .compose-actions .inline-toggle input { margin: 0; }
   .compose-foot {
     display: flex;
     justify-content: space-between;
@@ -166,9 +177,15 @@
   <div class="field compose-actions">
     <button id="composeGenerate" type="button">Generate framework</button>
     <button id="composeCancel" type="button" class="ghost">Cancel</button>
-    <!-- Debug is HIDDEN, not removed: composeDebugSetEnabled() and the click
-         binding still resolve the element, so restoring it is deleting style="display:none". -->
+    <!-- Debug is UNHIDDEN only while the Debug log toggle is on: composeDebugFace()
+         sets display from the toggle, and the click binding resolves it either way.
+         Still disabled until a run settles (or its 120 s fallback fires). -->
     <button id="composeDebug" type="button" class="ghost" disabled style="display:none">Debug</button>
+    <!-- Observation only. When on, every Generate run fills the debug record (calls,
+         raw replies, vision replies, provider), and a 120 s fallback timer dumps it. -->
+    <label class="inline-toggle" for="composeDebugLog" title="Record this run's prompts and replies. Never changes the run.">
+      <input id="composeDebugLog" type="checkbox"> Debug log
+    </label>
   </div>
   <!-- Hidden: image placement is working, so the on-screen image debug is off.
        The element stays in the DOM so composeEl still resolves and the console
@@ -2392,17 +2409,28 @@
      the phone (Download root) and a browser download on desktop. No model call at all. */
   function composeRunMd(job, direction, btnG){
     var text = composeBuildMarkdown(job.messages, direction);
+    /* Debug log on: write the md run's final status into the record composeRun
+       already placed in composeLastRun. Observation only; nothing here affects
+       the export below. */
+    var mdRec = composeDebugLogOn() ? composeLastRun : null;
     if (text.trim() === "") {
       composeSetStatus("Nothing to export.");
+      if (mdRec) mdRec.finalStatus = "Nothing to export.";
       if (btnG) btnG.disabled = false;
       return;
     }
     composeSetStatus("Markdown exported");
+    if (mdRec) {
+      mdRec.finalStatus = "Markdown exported";
+      mdRec.state = "settled";
+    }
     var blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
     Promise.resolve()
       .then(function(){ return save(blob, composeMdFilename(job), "text/markdown"); })
       .catch(function(err){
-        composeSetStatus("Error: " + ((err && err.message) ? err.message : String(err)));
+        var msg = "Error: " + ((err && err.message) ? err.message : String(err));
+        composeSetStatus(msg);
+        if (mdRec) { mdRec.error = msg; mdRec.finalStatus = msg; }
       })
       .then(function(){ if (btnG) btnG.disabled = false; });
   }
@@ -2943,9 +2971,15 @@
     return parts.join(" · ");
   }
 
-  /* ---- Debug: the last run, in memory only. Never localStorage, never
-     sessionStorage. The Debug button stays disabled until a Generate finishes a
-     call, a failed one included. It writes one plain .txt and never navigates. --- */
+  /* ---- Debug: the current run, in memory only. Never localStorage, never
+     sessionStorage. With the Debug log toggle on, the Debug button is enabled at
+     once and writes one plain .txt at any moment — before a run, while a model
+     call is still pending, or after it settles. Never navigates.
+
+     Additive fields (debug log toggle): provider/model/endpoint, the full message
+     arrays as actually sent, raw vision replies, the docx JSON/plain-text decision,
+     and the final status. Every write below is a plain assignment on this object:
+     nothing here reads control flow back. ------------------------------------- */
   var composeLastRun = null;
 
   function composeRunRecordInit(){
@@ -2953,10 +2987,85 @@
       direction: "", format: "", instruction: "",
       oneSystem: "", oneUser: "", oneRaw: "", oneParsed: null,
       twoSystem: "", twoUser: "", twoRaw: "", twoParsed: null,
-      images: [], error: ""
+      images: [], error: "",
+      /* Provider / model / endpoint, as used by this run. The key is NEVER stored. */
+      provider: "", model: "", endpoint: "",
+      /* The message arrays the two callModelRaw calls were actually given. */
+      oneMessages: null, twoMessages: null,
+      /* Raw vision replies, one per image: {id, ask, raw, error}. */
+      vision: [],
+      /* "json" | "plain-text" | "" (not decided, e.g. call one never answered). */
+      docxShape: "", docxShapeNote: "",
+      /* The run's final status line, and the document format actually written. */
+      finalStatus: "", exportedFormat: "",
+      /* "idle" before Generate; "running" once a run starts filling this record;
+         "settled" once it finishes on its own. The download reads it to say what
+         state the capture is in. */
+      state: "idle"
     };
   }
 
+  /* Strip image bytes out of a message array before it goes into the record.
+     A base64 JPEG is megabytes of noise in a .txt; the id and byte count is the
+     observable fact. Returns a public-safe copy; never throws. */
+  function composeDebugRedactMessages(messages){
+    var out = [];
+    try {
+      (messages || []).forEach(function(m){
+        var copy = { role: asText(m && m.role), content: "" };
+        if (Array.isArray(m && m.content)) {
+          copy.content = m.content.map(function(part){
+            if (part && part.type === "image_url") {
+              var url = asText(part.image_url && part.image_url.url);
+              return { type: "image_url", image_url: "[data URL, " + url.length + " chars]" };
+            }
+            return part;
+          });
+        } else {
+          copy.content = asText(m && m.content);
+        }
+        out.push(copy);
+      });
+    } catch (e) { return [{ role: "(unreadable)", content: String(e) }]; }
+    return out;
+  }
+
+  /* The same treatment for a parsed spec: the docx branch carries the attached
+     images' dataUrl in spec.slideImages (sectionsToDocxSpec copies them in), so a
+     naive JSON dump of oneParsed would put megabytes back into the .txt. Any string
+     value starting "data:" is replaced by its length. Presentation only. */
+  function composeDebugRedactParsed(v){
+    if (v === null || v === undefined) return v;
+    try {
+      return JSON.parse(JSON.stringify(v, function(k, val){
+        if (typeof val === "string" && val.slice(0, 5) === "data:") {
+          return "[data URL, " + val.length + " chars]";
+        }
+        return val;
+      }));
+    } catch (e) { return "(unserialisable)"; }
+  }
+
+  /* The toggle in the compose actions row. Off by default; the choice survives the
+     run only in memory (never localStorage) so a fresh page starts off. */
+  function composeDebugLogOn(){
+    var el = composeEl("composeDebugLog");
+    return !!(el && el.checked);
+  }
+
+  /* The Debug download button follows the toggle alone: visible and ENABLED the
+     moment the toggle is on, whether or not a run has started. Pressing it at any
+     time writes whatever the current record holds. */
+  function composeDebugFace(){
+    var btnD = composeEl("composeDebug");
+    if (!btnD) return;
+    btnD.style.display = composeDebugLogOn() ? "" : "none";
+    btnD.disabled = !composeDebugLogOn();
+  }
+
+  /* There is no timer. While a run is in flight the record is already on
+     composeLastRun (bound at the start of composeRun), so pressing Debug dumps the
+     live record. A run that finishes later replaces the same object's fields. */
   function composeDebugSetEnabled(on){
     var el = composeEl("composeDebug");
     if (el) el.disabled = !on;
@@ -2978,6 +3087,24 @@
     L.push("officedoc debug");
     L.push("==============");
     L.push("");
+    /* The status banner goes at the top, before any section: a capture taken before
+       or during a run must say so plainly rather than look like an empty log. */
+    var sentAny = !!(rec.oneMessages || rec.twoMessages ||
+      (rec.vision && rec.vision.length) || asText(rec.oneRaw) !== "" || asText(rec.twoRaw) !== "");
+    if (!sentAny) {
+      L.push("*** NOTHING SENT YET ***");
+      L.push(asText(rec.state) === "running"
+        ? "Generate is running, but no prompt has been recorded yet. " +
+          "Press Debug again later to capture what has been sent and received."
+        : "No model call has been made since this page loaded. " +
+          "Press Generate, then Debug again to capture the run.");
+      L.push("");
+    } else if (asText(rec.state) === "running") {
+      L.push("*** CAPTURE IN PROGRESS — PARTIAL ***");
+      L.push("The run had not finished when this log was written. Whatever had been " +
+        "sent and received at that moment is below; press Debug again for a later capture.");
+      L.push("");
+    }
     L.push("--- Direction ---");
     L.push(composeTextBlock(rec.direction));
     L.push("");
@@ -2987,17 +3114,30 @@
     L.push("--- Instruction ---");
     L.push(composeTextBlock(rec.instruction));
     L.push("");
+    L.push("--- Provider ---");
+    L.push("provider: " + (asText(rec.provider) === "" ? "(not reported)" : rec.provider));
+    L.push("model: " + composeTextBlock(rec.model));
+    L.push("endpoint: " + composeTextBlock(rec.endpoint));
+    L.push("api key: (never recorded)");
+    L.push("");
+    L.push("--- Run state ---");
+    L.push("state: " + (asText(rec.state) === "" ? "idle" : rec.state));
+    L.push("captured at: " + new Date().toString());
+    L.push("");
     L.push("--- Call one: system prompt ---");
     L.push(composeTextBlock(rec.oneSystem));
     L.push("");
     L.push("--- Call one: user text ---");
     L.push(composeTextBlock(rec.oneUser));
     L.push("");
+    L.push("--- Call one: messages sent ---");
+    L.push(composeJsonBlock(rec.oneMessages));
+    L.push("");
     L.push("--- Call one: raw reply ---");
     L.push(composeTextBlock(rec.oneRaw));
     L.push("");
     L.push("--- Call one: parsed JSON ---");
-    L.push(composeJsonBlock(rec.oneParsed));
+    L.push(composeJsonBlock(composeDebugRedactParsed(rec.oneParsed)));
     L.push("");
     L.push("--- Call two: system prompt ---");
     L.push(composeTextBlock(rec.twoSystem));
@@ -3005,11 +3145,30 @@
     L.push("--- Call two: user text ---");
     L.push(composeTextBlock(rec.twoUser));
     L.push("");
+    L.push("--- Call two: messages sent ---");
+    L.push(composeJsonBlock(rec.twoMessages));
+    L.push("");
     L.push("--- Call two: raw reply ---");
     L.push(composeTextBlock(rec.twoRaw));
     L.push("");
     L.push("--- Call two: parsed JSON ---");
-    L.push(composeJsonBlock(rec.twoParsed));
+    L.push(composeJsonBlock(composeDebugRedactParsed(rec.twoParsed)));
+    L.push("");
+    L.push("--- Reply shape (docx) ---");
+    L.push("treated as: " + (asText(rec.docxShape) === "" ? "(not decided)" : rec.docxShape));
+    if (asText(rec.docxShapeNote) !== "") L.push("note: " + rec.docxShapeNote);
+    L.push("");
+    L.push("--- Vision replies ---");
+    if (!rec.vision || !rec.vision.length) {
+      L.push("(none)");
+    } else {
+      rec.vision.forEach(function(v, i){
+        L.push("#" + (i + 1) + " " + asText(v.id));
+        L.push("  ask: " + composeTextBlock(v.ask));
+        L.push("  raw reply: " + composeTextBlock(v.raw));
+        if (asText(v.error) !== "") L.push("  error: " + v.error);
+      });
+    }
     L.push("");
     L.push("--- Images ---");
     if (!rec.images.length) {
@@ -3022,18 +3181,26 @@
       });
     }
     L.push("");
+    L.push("--- Final status ---");
+    L.push(composeTextBlock(rec.finalStatus));
+    L.push("exported format: " + (asText(rec.exportedFormat) === "" ? "(none)" : rec.exportedFormat));
+    L.push("");
     L.push("--- Error ---");
     L.push(composeTextBlock(rec.error));
     L.push("");
     return L.join("\n");
   }
 
-  /* Writes the .txt through the same save ladder. No Office file, no navigation. */
+  /* Writes the .txt through the same save ladder. No Office file, no navigation.
+     Callable at any moment while the toggle is on: with a live or finished record it
+     dumps that record, and with no record at all it still writes a .txt saying
+     nothing has been sent yet. */
   function composeDebugDownload(){
-    if (!composeLastRun) return;
     var btnD = composeEl("composeDebug");
     if (btnD && btnD.disabled) return;
     if (btnD) btnD.disabled = true;
+    /* No record yet: write a fresh idle one so the file explains itself. */
+    if (!composeLastRun) composeLastRun = composeRunRecordInit();
     var text = composeDebugText(composeLastRun);
     var blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     Promise.resolve()
@@ -3041,7 +3208,7 @@
       .catch(function(err){
         composeSetStatus("Error: " + ((err && err.message) ? err.message : String(err)));
       })
-      .then(function(){ if (btnD) btnD.disabled = false; });
+      .then(function(){ composeDebugFace(); });
   }
 
   function composeRun(){
@@ -3062,11 +3229,22 @@
     var instruction = composeEl("composeInstruction").value;
 
     /* md leaves the Office path entirely: no endpoint, no key, no model, no instruction,
-       no images, no JSON spec, no call one or call two, no debug record. It serializes
-       the handed messages and saves. This branch is before the credential checks because
-       a raw export needs no provider. */
+       no images, no JSON spec, no call one or call two. It serializes the handed
+       messages and saves. This branch is before the credential checks because a raw
+       export needs no provider. */
     if (format === "md") {
       if (!job.messages.length) { composeSetStatus("Error: the handed chat had no messages"); btnG.disabled = false; return; }
+      /* Debug log on: even a raw export gets a record, so the .txt says which format
+         ran and what the final status was. No model call happens here, so the call
+         sections stay empty by design and the log says nothing was sent. */
+      if (composeDebugLogOn()) {
+        var mdRec = composeRunRecordInit();
+        mdRec.format = format;
+        mdRec.direction = direction;
+        mdRec.instruction = instruction;
+        mdRec.docxShapeNote = "md: no model call — the handed messages are serialized as-is.";
+        composeLastRun = mdRec;
+      }
       composeRunMd(job, direction, btnG);
       return;
     }
@@ -3102,10 +3280,25 @@
     rec.instruction = instruction;
     rec.oneSystem = composeSystemOne(direction, format);
     rec.twoSystem = SYSTEM_TEXT;
+    /* Provider/model/endpoint as this run will actually use them (already resolved
+       from the shell slot by composeApplyModelId before composeRun read the fields).
+       The key is deliberately never recorded. */
+    rec.provider = asText(job.provider).trim();
+    rec.model = model;
+    rec.endpoint = endpoint;
+    rec.state = "running";
+
+    /* Bind this run's record as the current one immediately, so Debug can be
+       pressed while the model is still working and dumps what exists so far. The
+       object is filled in place below; no later copy replaces it. */
+    if (composeDebugLogOn()) {
+      composeLastRun = rec;
+      composeDebugFace();
+    }
 
     composeSetStatus(images.length ? "Reading the images..." : "Asking the model...");
     /* One vision call per image. A failed call skips that image, never the run. */
-    composeCaptionImages(endpoint, model, key, images, instruction, usageRun)
+    composeCaptionImages(endpoint, model, key, images, instruction, usageRun, rec)
       .then(function(vision){
         captions = vision.captions;
         skipped = vision.skipped;
@@ -3115,6 +3308,11 @@
         });
         composeSetStatus("Asking the model...");
         rec.oneUser = composeUserOne(transcript, instruction, format, captions);
+        /* The exact two-message array handed to call one. */
+        rec.oneMessages = composeDebugRedactMessages([
+          { role: "system", content: rec.oneSystem },
+          { role: "user", content: rec.oneUser }
+        ]);
         return callModelRaw(endpoint, model, key, rec.oneSystem, rec.oneUser);
       })
       .then(function(one){
@@ -3126,12 +3324,19 @@
         if (format === "docx") {
           var oneObj = JSON.parse(stripFence(content));
           rec.oneParsed = oneObj;
+          /* Observation: the docx path parses the reply as JSON. Recorded before the
+             shape check so even a rejection proves JSON was attempted. */
+          rec.docxShape = "json";
+          rec.docxShapeNote = "docx: call one is trimmed of any fence, then JSON.parse'd. " +
+            "Call two does not run on this format.";
           if (!oneObj || typeof oneObj !== "object" || Array.isArray(oneObj)) {
+            rec.docxShapeNote += " Rejected: not a JSON object.";
             throw new Error("Call one did not return a JSON object");
           }
           docxFromOne = sectionsToDocxSpec(oneObj, job.title);
           rec.oneParsed = docxFromOne;
           if (!docxFromOne.blocks.length) {
+            rec.docxShapeNote += " Rejected: JSON object carried no document content.";
             throw new Error("Call one returned no document content");
           }
           composeSetStatus("Building docx...");
@@ -3139,11 +3344,21 @@
         }
         shaped = JSON.parse(stripFence(content));
         rec.oneParsed = shaped;
+        /* Observation: every non-docx format is also JSON.parse'd, never read as prose. */
+        rec.docxShape = "json";
+        rec.docxShapeNote = format + ": call one is trimmed of any fence, then JSON.parse'd " +
+          "into a spec, not read as plain text.";
         if (!shaped || typeof shaped !== "object" || Array.isArray(shaped)) {
+          rec.docxShapeNote += " Rejected: not a JSON object.";
           throw new Error("Call one did not return a JSON object");
         }
         composeSetStatus("Shaping the " + format + "...");
         rec.twoUser = composeUserTwo(shaped, format);
+        /* The exact two-message array handed to call two. */
+        rec.twoMessages = composeDebugRedactMessages([
+          { role: "system", content: rec.twoSystem },
+          { role: "user", content: rec.twoUser }
+        ]);
         return callModelRaw(endpoint, model, key, rec.twoSystem, rec.twoUser);
       })
       .then(function(two){
@@ -3156,6 +3371,7 @@
           rec.twoRaw = "";
           rec.twoParsed = dspec;
           dspec.localImage = "";
+          rec.exportedFormat = dspec.format;
           composeSetStatus("Building docx...");
           return Promise.resolve(render(dspec)).then(function(out){
             return save(out.blob, filenameFor(dspec), MIME_FOR[dspec.format]).then(function(){
@@ -3183,6 +3399,7 @@
         /* The page places the bytes; call one only named the slot. */
         var placedNote = composeAttachImages(spec, images, shaped);
         if (placedNote) spec.notice = (spec.notice ? spec.notice + " " : "") + placedNote;
+        rec.exportedFormat = spec.format;
         composeSetStatus("Laying out the framework as " + spec.format + "...");
         return Promise.resolve(render(spec)).then(function(out){
           return save(out.blob, filenameFor(spec), MIME_FOR[spec.format]).then(function(){
@@ -3201,8 +3418,19 @@
       .then(function(){
         btnG.disabled = false;
         composeRunActive = false;
-        /* A finished call, failed one included, arms Debug. Memory only. */
+        rec.state = "settled";
+        /* The final status, read back from whichever foot span this run wrote:
+           composeExportResultLine puts success in #composeCount, composeSetStatus
+           puts progress and errors in #composeStatus. Read-only. */
+        var cntEl = composeEl("composeCount");
+        var stEl = composeEl("composeStatus");
+        var cntTxt = cntEl ? asText(cntEl.textContent) : "";
+        var stTxt = stEl ? asText(stEl.textContent) : "";
+        rec.finalStatus = stTxt !== "" ? stTxt : (cntTxt !== "" ? cntTxt : "");
+        /* The record is already the current one; keep it and re-face the button.
+           Memory only. */
         composeLastRun = rec;
+        composeDebugFace();
         composeDebugSetEnabled(true);
       });
   }
@@ -3684,8 +3912,10 @@
   }
 
   /* One vision call per image. A failed call skips that image and is remembered.
-     The user instruction rides along so each label is drawn from it. */
-  function composeCaptionImages(endpoint, model, key, images, instruction, run){
+     The user instruction rides along so each label is drawn from it.
+     rec is an optional debug sink: when given, each image's raw reply (or error) is
+     appended to rec.vision. It is write-only — the labelling below never reads it. */
+  function composeCaptionImages(endpoint, model, key, images, instruction, run, rec){
     var out = { captions: [], skipped: [] };
     var ask = composeVisionAsk(instruction);
     var chain = Promise.resolve();
@@ -3695,11 +3925,19 @@
           .then(function(res){
             /* One vision call per image: each reported usage adds to the run. */
             composeAddUsage(run, res && res.usage);
+            /* The raw answer, captured before composeVisionParse flattens it. */
+            if (rec && rec.vision) {
+              rec.vision.push({ id: img.id, ask: ask, raw: asText(res && res.content), error: "" });
+            }
             var parsed = composeVisionParse(res && res.content);
             out.captions.push({ id: img.id, label: parsed.label, summary: parsed.summary });
           })
           .catch(function(err){
-            out.skipped.push({ id: img.id, reason: (err && err.message) ? err.message : String(err) });
+            var reason = (err && err.message) ? err.message : String(err);
+            if (rec && rec.vision) {
+              rec.vision.push({ id: img.id, ask: ask, raw: "", error: reason });
+            }
+            out.skipped.push({ id: img.id, reason: reason });
           });
       });
     });
@@ -3857,12 +4095,15 @@
     composeImageCountText();
 
     if (btnG) btnG.addEventListener("click", composeRun);
-    /* Debug stays disabled until a Generate finishes a call, failed one included. */
+    /* The Debug button's enabled state follows the toggle alone (composeDebugFace).
+       Pressing it writes the current record at any moment. */
     var btnD = composeEl("composeDebug");
-    if (btnD) {
-      btnD.disabled = true;
-      btnD.addEventListener("click", composeDebugDownload);
-    }
+    if (btnD) btnD.addEventListener("click", composeDebugDownload);
+    /* The Debug log toggle: on reveals an immediately usable Debug button, off hides
+       and disables it. Nothing else changes. */
+    var dbgLogEl = composeEl("composeDebugLog");
+    if (dbgLogEl) dbgLogEl.addEventListener("change", composeDebugFace);
+    composeDebugFace();
     if (btnC) {
       btnC.addEventListener("click", function(){
         /* Write nothing; drop the keys if they somehow survived, then go back. */
