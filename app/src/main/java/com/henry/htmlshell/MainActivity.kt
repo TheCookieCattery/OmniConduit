@@ -58,11 +58,8 @@ class MainActivity : ComponentActivity() {
     /** Video texture callback; removed in [releaseLoader] so a dead activity leaks nothing. */
     private var loaderTextureListener: TextureView.SurfaceTextureListener? = null
 
-    /** One-shot: the overlay is revealed at most once (completion hold or hard timeout). */
+    /** One-shot: the overlay is revealed at most once (completion or hard timeout). */
     private var loaderDismissed = false
-
-    /** True once the video reached its end AND the last frame was parked. */
-    private var loaderVideoCompleted = false
 
     /** True until the very first navigation reaches onPageFinished (informational only). */
     private var loaderPageFinished = false
@@ -72,9 +69,6 @@ class MainActivity : ComponentActivity() {
 
     /** Invoked once when the TextureView's media texture is available. */
     private var onLoaderTextureReady: (() -> Unit)? = null
-
-    /** The exact 300 ms hold on the last frame. Its run is the single reveal trigger. */
-    private var loaderFinishHold: Runnable? = null
 
     /** True when this launch came from the "Settings" shortcut and the page still has to act on it. */
     private var portsRequested = false
@@ -543,28 +537,19 @@ class MainActivity : ComponentActivity() {
                         } else {
                             it.isLooping = false
                             it.setVolume(0f, 0f) // silent splash, regardless of the file's track
+                            // Play at 1.7x. Applied before start() so the whole clip
+                            // (not just the tail) plays fast.
+                            it.playbackParams = it.playbackParams.setSpeed(LOADER_SPEED)
                             it.start()
                         }
                     }
-                    setOnCompletionListener { mp ->
+                    setOnCompletionListener {
                         /* Played through exactly once (isLooping == false). No seek here:
                            seeking back from the end frame would jump the visible last
-                           frame. The engine has already delivered the final frame to
-                           the TextureView, so simply hold it for the fixed delay. */
-                        if (loaderDismissed || loaderFinishHold != null) return@setOnCompletionListener
-                        loaderVideoCompleted = true
-                        val hold = Runnable {
-                            loaderFinishHold = null
-                            /* End of the video and the 300 ms hold are the single source
-                               of truth for bringing the overlay down. The page has been
-                               loading behind it the whole time (or loads as soon as it
-                               becomes visible) — either way it is revealed here.
-                               revealLoader() hides the loader and releases the player
-                               itself, in one step. */
-                            revealLoader()
-                        }
-                        loaderFinishHold = hold
-                        mainHandler.postDelayed(hold, LOADER_LAST_FRAME_HOLD_MS)
+                           frame. Reveal takes the last frame down at once, holding
+                           nothing back — the 8 s timeout remains for a video that
+                           never completes. */
+                        revealLoader()
                     }
                     setOnErrorListener { _, what, extra ->
                         // A broken/absent video must never trap the user on the loader.
@@ -591,8 +576,8 @@ class MainActivity : ComponentActivity() {
      * separate UI-thread video layer, so animating it against the view-tree visibility
      * ran them on different schedules and the black background always vanished first.
      *
-     * The video completion + 300 ms hold is the single source of truth and the only
-     * intended caller. The remaining callers are failure paths that must never leave
+     * The video completing is the single source of truth and the only intended
+     * caller. The remaining callers are failure paths that must never leave
      * the user staring at a loader: the 8 s hard timeout, a media error, an
      * unreadable asset, and the texture being torn down mid-load.
      */
@@ -601,9 +586,6 @@ class MainActivity : ComponentActivity() {
         loaderDismissed = true
         loaderTimeout?.let { mainHandler.removeCallbacks(it) }
         loaderTimeout = null
-        // A pending hold can only exist after a real completion; let it finish and
-        // run the reveal itself, so the last frame is never cut short.
-        if (loaderFinishHold != null) return
         if (isFinishing || isDestroyed || !::binding.isInitialized) return
         val texture = binding.loaderVideo
         texture.animate().cancel()   // drop any in-flight alpha animation
@@ -637,8 +619,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         loaderTimeout?.let { mainHandler.removeCallbacks(it) }
         loaderTimeout = null
-        loaderFinishHold?.let { mainHandler.removeCallbacks(it) }
-        loaderFinishHold = null
         if (::binding.isInitialized) binding.loaderVideo.animate().cancel()
         releaseLoader()
         super.onDestroy()
@@ -936,6 +916,6 @@ class MainActivity : ComponentActivity() {
         private const val TAG_LOADER = "HtmlShellLoader"
         private const val LOADER_ASSET = "loading.mp4"
         private const val LOADER_TIMEOUT_MS = 8_000L
-        private const val LOADER_LAST_FRAME_HOLD_MS = 300L
+        private const val LOADER_SPEED = 1.7f
     }
 }
