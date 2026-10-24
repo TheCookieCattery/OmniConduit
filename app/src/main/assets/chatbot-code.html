@@ -2543,12 +2543,12 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
 <!-- Libraries -->
 <script src="https://cdn.jsdelivr.net/npm/marked@14.1.3/marked.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.10.0/highlight.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.10.0/highlight.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.7/dist/purify.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.7.76/build/pdf.min.mjs" type="module"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.7.76/build/pdf.min.mjs" type="module"></script>
 
 <script type="module">
 import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.7.76/build/pdf.min.mjs";
@@ -6625,6 +6625,56 @@ function chatShellFromIndexRow(r){
   return shell;
 }
 
+/* Sidebar-first COLD-START paint, before DOMContentLoaded.
+   Why this exists: the six blocking CDN <script> tags at the bottom of <body> hold the
+   first DOMContentLoaded back by seconds on a cold WebView, so init() — and therefore the
+   first renderChatList() — cannot run until every library has downloaded. The sidebar
+   skeleton (#sidebar / #chatList{overflow-y:auto}) is static HTML+CSS and is already
+   parsed by then, so this paints titles into it while the parser is still blocked.
+   Purely presentational: rows only, no click/swipe/drag handlers (init()'s own
+   renderChatList() binds those later and replaces these nodes). Does not touch state,
+   does not persist, does not run the private wipe (rows carrying private:true are simply
+   never painted) and does not hydrate a body. No bridge, or an unreadable index, = no-op.
+   Returns the number of rows painted. */
+function chatBootPrePaintSidebarTitles(){
+  try{
+    const list = document.getElementById("chatList");
+    if(!list || list.childElementCount) return 0;   // already painted: never overwrite
+    const rows = (typeof chatReadIndexShellRows === "function") ? chatReadIndexShellRows() : [];
+    if(!rows.length) return 0;
+    /* The mode whose titles to show. state is alive by now (loadState() ran), but
+       appMode is a `let` declared ~10k lines below this call, so it is still in its
+       temporal dead zone: read state directly, never through currentModeKey(). Same
+       fallback init() applies when it derives appMode from the active chat. */
+    let mode = "plan";
+    try{
+      const ac = (state && Array.isArray(state.chats))
+        ? state.chats.find(c => c && c.id === state.activeChatId) : null;
+      if(ac && ac.mode) mode = normalizeChatMode(ac.mode);
+    }catch(e){}
+    const favsOnly = !!(state && state.general && state.general.favsOnly);
+    const iconFor = (wantMode) => wantMode === "code" ? "🧩"
+      : wantMode === "general" ? "💬"
+      : wantMode === "rag" ? "🗂️" : "📋";
+    const frag = document.createDocumentFragment();
+    for(const c of rows){
+      if(normalizeChatMode(c.mode) !== mode) continue;
+      if(favsOnly && !c.fav) continue;
+      const wrap = document.createElement("div");
+      wrap.className = "chat-item-swipe";
+      const div = document.createElement("div");
+      div.className = "chat-item";
+      div.dataset.id = c.id;
+      div.innerHTML = '<span class="mode-icon">' + (c.fav ? "★" : iconFor(mode)) + '</span>'
+        + '<span class="title">' + escapeHtml(c.title || t("chat.untitled")) + '</span>';
+      wrap.appendChild(div);
+      frag.appendChild(wrap);
+    }
+    list.appendChild(frag);
+    return list.childElementCount;
+  }catch(e){ console.warn("[chatPrePaint] skipped", e); return 0; }
+}
+
 /* Empty-LS boot, sidebar-first. Reads chats/index.json ONCE (a small file), installs
    body-less shell chats from its rows, hydrates ONLY the active chat's body, repaints,
    and returns the row count so the caller can tell "disk has a workspace" from "disk
@@ -7778,6 +7828,10 @@ marked.setOptions({
       // highlightAuto on a 30–80KB HTML dump freezes mobile WebViews for seconds.
       // Skip heavy work for large fences; enhanceCodeBlocks can still add copy buttons.
       if(!code || code.length > 12000) return code;
+      /* highlight.js is deferred (it loads after this script), so the first renders
+         before `load` have no hljs. Returning the raw code keeps the fence correct;
+         the catch below already belongs to this callback. */
+      if(typeof hljs === "undefined") return code;
       if(lang && hljs.getLanguage(lang)) return hljs.highlight(code,{language:lang}).value;
       // Avoid highlightAuto on medium-large unknown blocks (still expensive)
       if(code.length > 4000) return code;
@@ -29208,6 +29262,15 @@ async function handoffPlanToCode(){
   try{ setTimeout(() => autoResumeUnfinished(), 1500); }catch(_){}
   try{ setTimeout(() => autoResumeUnfinished(), 3000); }catch(_){}
 }
+
+/* Cold-start sidebar paint. This line runs at the END of <script> evaluation, i.e. the
+   moment the parser clears the six blocking CDN tags — always BEFORE DOMContentLoaded
+   fires, which the tags still hold back. Painting here makes the chat titles appear and
+   scroll while the document is still loading. It is a pure ADDITION: init()'s
+   renderChatList() below repaints the list with live state and binds every handler
+   exactly as before, so normal boot, the shell path, hydrate and the overlay are all
+   untouched. No bridge (plain browser) or an empty index = one cheap no-op. */
+try{ chatBootPrePaintSidebarTitles(); }catch(e){ console.warn("[chatPrePaint] boot hook", e); }
 
 document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });
 </script>
