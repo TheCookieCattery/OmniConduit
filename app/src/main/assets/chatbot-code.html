@@ -29150,9 +29150,14 @@ async function handoffPlanToCode(){
   /* First launch: the flag is absent/false on a fresh install or a wiped blob.
      Opened after the boot paint so it never races the loader; it blocks the
      shell by covering it, and nothing else auto-opens behind it.
-     Splash animation OFF skips it: that switch says "no startup animation". */
+     The gate is the flag ALONE. It used to also require splashAnimationEnabled(),
+     which tied the wizard to the startup animation: that switch governs the native
+     loader (the loading.png fade), never whether a first-launch wizard is owed, and
+     on a shell whose blob never got firstLaunchDone that made the z-index:150
+     overlay sit over the ☰ button and swallow taps for seconds after the page
+     showed — the hamburger lag seen with the splash on. */
   try{
-    if(!state.firstLaunchDone && splashAnimationEnabled()){
+    if(!state.firstLaunchDone){
       const loader = document.getElementById("pageLoader");
       const stillLoading = !!(loader && loader.dataset.done !== "1");
       if(stillLoading) setTimeout(openFirstLaunch, 620);

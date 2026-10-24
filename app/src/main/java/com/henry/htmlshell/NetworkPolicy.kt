@@ -143,7 +143,7 @@ fun mergedAllowedHttpsHosts(context: Context): Set<String> =
 private const val UI_PREFS = "htmlshell_ui"
 private const val SPLASH_ANIMATION_KEY = "splash_animation"
 
-/** Startup splash (assets/loading.mp4). ON for every install, new or existing. */
+/** Startup splash (assets/loading.png, 500 ms fade + 300 ms hold). ON for every install, new or existing. */
 fun readSplashAnimation(context: Context): Boolean =
     context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
         .getBoolean(SPLASH_ANIMATION_KEY, true)

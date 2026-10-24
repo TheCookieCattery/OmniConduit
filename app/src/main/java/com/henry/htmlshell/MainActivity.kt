@@ -6,8 +6,7 @@ import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -16,9 +15,8 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
-import android.view.Surface
-import android.view.TextureView
 import android.view.View
+import android.view.animation.LinearInterpolator
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
@@ -47,33 +45,26 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityMainBinding
 
-    /* ---------------- native loader (loading.mp4 behind the WebView) ----------------
+    /* ---------------- native loader (loading.png behind the WebView) ----------------
        The HTML side cannot cover the window before the page starts loading, so the
-       loader lives here: the TextureView plays assets/loading.mp4 from the first frame,
-       holds its last frame, and is faded out once the page is usable. */
+       loader lives here: a black window (theme + layout background) with assets/loading.png
+       faded in over the top. The splash is a fixed timeline, never a media completion:
+       fade the cat in 500 ms, hold it 300 ms, then reveal the WebView at 800 ms. */
 
-    /** Backing store for the MediaPlayer. Must outlive it — kept for the activity's life. */
-    private var loaderPlayer: MediaPlayer? = null
-
-    /** Video texture callback; removed in [releaseLoader] so a dead activity leaks nothing. */
-    private var loaderTextureListener: TextureView.SurfaceTextureListener? = null
-
-    /** One-shot: the overlay is revealed at most once (completion or hard timeout). */
+    /** One-shot: the overlay is revealed at most once (end of the timeline, or a failure). */
     private var loaderDismissed = false
 
     /** True until the very first navigation reaches onPageFinished (informational only). */
     private var loaderPageFinished = false
 
-    /** Hard backstop if the video never completes. Cleared as soon as the overlay is revealed. */
-    private var loaderTimeout: Runnable? = null
-
-    /** Invoked once when the TextureView's media texture is available. */
-    private var onLoaderTextureReady: (() -> Unit)? = null
+    /** The two pending steps of the splash timeline. Cleared as soon as the overlay is revealed. */
+    private var loaderHold: Runnable? = null
+    private var loaderReveal: Runnable? = null
 
     /** True when this launch came from the "Settings" shortcut and the page still has to act on it. */
     private var portsRequested = false
 
-    /** Settings → Splash animation, read once per launch. Off also skips the page's welcome overlay. */
+    /** Settings → Splash animation, read once per launch. Off skips the fade and reveals at once. */
     private var splashAnimationOn = true
 
     /** Hosts already warned about this process, so the toast fires once per host. */
@@ -158,30 +149,22 @@ class MainActivity : ComponentActivity() {
         setContentView(binding.root)
         /* Splash animation (Settings → Splash animation). OFF still paints the loader
            surface for this one frame and then reveals in the same UI-thread pass, so the
-           TextureView is already hidden when the WebView becomes visible — the window
-           never flashes black before the page's first paint. */
+           loader is already hidden when the WebView becomes visible — the window never
+           flashes black before the page's first paint. */
         splashAnimationOn = readSplashAnimation(this)
-        // Loader first: its texture is ready before the WebView is ever shown.
+        // Loader first: the black backdrop (and the cat at alpha 0) is up before the
+        // WebView is ever shown. The image is never decoded behind the WebView.
         showLoader()
-        if (!splashAnimationOn) revealLoader()
         setupWebView()
         /* Unconditional first paint. Nothing else loads the page any more (the
            permission callback no longer does), so a cold start that never shows the
            permissions dialog would otherwise sit on a blank WebView. */
         loadUrl()
-        // Hard backstop ONLY — the video completion + 300 ms hold is the normal,
-        // and single source-of-truth, path. This covers a video that never
-        // completes (e.g. a stalled prepare) so the page can't be blocked forever.
-        // Skipped when the splash is off: revealLoader() already ran and removed it.
-        if (splashAnimationOn) {
-            val timeout = Runnable {
-                loaderTimeout = null
-                releaseLoader()
-                revealLoader()
-            }
-            loaderTimeout = timeout
-            mainHandler.postDelayed(timeout, LOADER_TIMEOUT_MS)
-        }
+        /* The fade starts here, not in showLoader(), so the page load has the full
+           800 ms timeline to itself. revealLoader() is on that timer, not on a media
+           callback, so the page can never outgrow the splash and the splash can never
+           outlive its timeline. */
+        startSplashTimeline()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // Let the page consume back first (e.g. the chat-photo lightbox).
@@ -420,10 +403,10 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
-                /* The page is ready, but the loader is NOT dismissed here: the video
-                   still owns the screen until it plays through and holds its last
-                   frame. The page loads behind the overlay; revealLoader() is the
-                   only path that brings it down (completion hold or hard timeout). */
+                /* The page is ready, but the loader is NOT dismissed here: the splash
+                   timeline (500 ms fade + 300 ms hold) owns the screen and runs its own
+                   clock from onCreate. The page loads behind it, and revealLoader() is
+                   the only path that brings it down. */
                 loaderPageFinished = true
                 maybeOpenPorts()
             }
@@ -500,146 +483,96 @@ class MainActivity : ComponentActivity() {
     /* ---------------- native loader ---------------- */
 
     /**
-     * Plays assets/loading.mp4 into [loaderVideo] and leaves the WebView invisible.
+     * Puts the loader up: the cat at alpha 0 over the black backdrop, WebView hidden.
      * Called right after setContentView, before the WebView is configured or loads
-     * anything, so the very first painted frame is already the video surface.
+     * anything, so the very first painted frame is already the black loader. No fade
+     * starts here — [startSplashTimeline] owns the clock.
      */
     private fun showLoader() {
-        val texture = binding.loaderVideo
-        texture.alpha = 1f
-        texture.visibility = View.VISIBLE
+        val cat = binding.loaderImage
+        cat.animate().cancel()
+        cat.alpha = 0f
+        cat.visibility = View.VISIBLE
         binding.webView.visibility = View.INVISIBLE
-
-        val start = { prepareLoaderVideo() }
-        if (texture.isAvailable) {
-            start()
-        } else {
-            /* MediaPlayer.setSurface() needs a real SurfaceTexture. A TextureView
-               before its first layout (e.g. restored from a saved instance) reports
-               isAvailable == false, so wait for onSurfaceTextureAvailable. */
-            onLoaderTextureReady = start
-            val listener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                    onLoaderTextureReady?.invoke()
-                    onLoaderTextureReady = null
-                }
-
-                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                    // Only reachable mid-load (a dismiss hides the view first); the
-                    // player's surface is gone, so fail open rather than hang.
-                    if (!loaderDismissed) {
-                        releaseLoader()
-                        revealLoader()
-                    }
-                    return true
-                }
-
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-            }
-            loaderTextureListener = listener
-            texture.surfaceTextureListener = listener
-        }
-    }
-
-    private fun prepareLoaderVideo() {
-        if (loaderDismissed || isFinishing || isDestroyed) return
-        val player = try {
-            assets.openFd(LOADER_ASSET).use { afd ->
-                MediaPlayer().apply {
-                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                    setSurface(Surface(binding.loaderVideo.surfaceTexture))
-                    setOnPreparedListener {
-                        if (loaderDismissed) {
-                            releaseLoader()
-                        } else {
-                            it.isLooping = false
-                            it.setVolume(0f, 0f) // silent splash, regardless of the file's track
-                            // Play at 1.7x. Applied before start() so the whole clip
-                            // (not just the tail) plays fast.
-                            it.playbackParams = it.playbackParams.setSpeed(LOADER_SPEED)
-                            it.start()
-                        }
-                    }
-                    setOnCompletionListener {
-                        /* Played through exactly once (isLooping == false). No seek here:
-                           seeking back from the end frame would jump the visible last
-                           frame. Reveal takes the last frame down at once, holding
-                           nothing back — the 8 s timeout remains for a video that
-                           never completes. */
-                        revealLoader()
-                    }
-                    setOnErrorListener { _, what, extra ->
-                        // A broken/absent video must never trap the user on the loader.
-                        Log.w(TAG_LOADER, "loader video error what=$what extra=$extra")
-                        releaseLoader()
-                        revealLoader()
-                        true
-                    }
-                    prepareAsync()
-                }
+        /* Decoded here, deliberately simply: the file is a 464x688 PNG (the neon cat),
+           so this is one small synchronous decode on the main thread before the first
+           layout — the same slot the MediaPlayer prepare used to take. A null or failed
+           decode leaves alpha-0 over black: the splash still runs, it just has no cat. */
+        if (!splashAnimationOn) return
+        try {
+            assets.open(SPLASH_ASSET).use { stream ->
+                cat.setImageBitmap(BitmapFactory.decodeStream(stream))
             }
         } catch (e: Exception) {
-            Log.w(TAG_LOADER, "loader video unavailable", e)
-            releaseLoader()
-            revealLoader()
-            return
+            Log.w("HtmlShell", "splash image unavailable", e)
         }
-        loaderPlayer = player
     }
 
     /**
-     * Brings the overlay down in ONE UI-thread step: hide the loader, free the player,
-     * show the WebView. There is deliberately no cross-fade — the TextureView is a
-     * separate UI-thread video layer, so animating it against the view-tree visibility
-     * ran them on different schedules and the black background always vanished first.
+     * The splash timeline, in one place: fade the cat in from pitch black over exactly
+     * 500 ms, hold it fully visible for exactly 300 ms, then [revealLoader] the WebView.
+     * 800 ms total, and nothing waits on the page, a media callback or a timeout.
      *
-     * The video completing is the single source of truth and the only intended
-     * caller. The remaining callers are failure paths that must never leave
-     * the user staring at a loader: the 8 s hard timeout, a media error, an
-     * unreadable asset, and the texture being torn down mid-load.
+     * The hold+reveal is driven by mainHandler postDelayed off the same start instant
+     * rather than by the animator's end callback, so the 300 ms hold is measured from
+     * t=500 whether the fade's frames landed on time or not. Splash OFF reveals here.
+     */
+    private fun startSplashTimeline() {
+        if (!splashAnimationOn) {
+            revealLoader()
+            return
+        }
+        if (loaderDismissed || isFinishing || isDestroyed) return
+        val cat = binding.loaderImage
+        cat.animate()
+            .alpha(1f)
+            .setDuration(SPLASH_FADE_MS)
+            .setInterpolator(LinearInterpolator())
+            .start()
+        val hold = Runnable {
+            loaderHold = null
+            if (loaderDismissed || isFinishing || isDestroyed || !::binding.isInitialized) return@Runnable
+            cat.alpha = 1f   // land on exactly 1 whatever the last frame drew
+            val reveal = Runnable {
+                loaderReveal = null
+                revealLoader()
+            }
+            loaderReveal = reveal
+            mainHandler.postDelayed(reveal, SPLASH_HOLD_MS)
+        }
+        loaderHold = hold
+        mainHandler.postDelayed(hold, SPLASH_FADE_MS)
+    }
+
+    /**
+     * Brings the loader down in ONE UI-thread step: drop the cat, show the WebView. The
+     * end of the splash timeline is the single source of truth and the only intended
+     * caller. The remaining caller is splash OFF, which must reveal without a fade.
+     * Unlike the old video path there is no failure branch to fail open from: an
+     * ImageView has nothing to stall, and the timeline is a pair of messages.
      */
     private fun revealLoader() {
         if (loaderDismissed) return
         loaderDismissed = true
-        loaderTimeout?.let { mainHandler.removeCallbacks(it) }
-        loaderTimeout = null
+        cancelSplashTimeline()
         if (isFinishing || isDestroyed || !::binding.isInitialized) return
-        val texture = binding.loaderVideo
-        texture.animate().cancel()   // drop any in-flight alpha animation
-        texture.alpha = 1f           // and any half-faded value left behind
-        texture.visibility = View.GONE
-        releaseLoader()
+        val cat = binding.loaderImage
+        cat.animate().cancel()   // drop any in-flight alpha animation
+        cat.visibility = View.GONE
         binding.webView.visibility = View.VISIBLE
     }
 
-    /** Drops the MediaPlayer and the texture listener. Idempotent. */
-    private fun releaseLoader() {
-        loaderTextureListener?.let { binding.loaderVideo.surfaceTextureListener = null }
-        loaderTextureListener = null
-        onLoaderTextureReady = null
-        loaderPlayer?.let { player ->
-            try {
-                if (player.isPlaying) player.stop()
-            } catch (e: IllegalStateException) {
-                // not started / already released — nothing to stop
-            }
-            try {
-                player.setSurface(null)
-            } catch (e: IllegalStateException) {
-                // released concurrently
-            }
-            player.release()
-        }
-        loaderPlayer = null
+    /** Drops the pending fade/hold messages. Idempotent. */
+    private fun cancelSplashTimeline() {
+        loaderHold?.let { mainHandler.removeCallbacks(it) }
+        loaderHold = null
+        loaderReveal?.let { mainHandler.removeCallbacks(it) }
+        loaderReveal = null
     }
 
     override fun onDestroy() {
-        loaderTimeout?.let { mainHandler.removeCallbacks(it) }
-        loaderTimeout = null
-        if (::binding.isInitialized) binding.loaderVideo.animate().cancel()
-        releaseLoader()
+        cancelSplashTimeline()
+        if (::binding.isInitialized) binding.loaderImage.animate().cancel()
         super.onDestroy()
     }
 
@@ -932,9 +865,11 @@ class MainActivity : ComponentActivity() {
         private const val EXTRA_OC_ENTRY = "oc_entry"
         private const val TAG_PORTS = "HtmlShellPorts"
         private const val TAG_PICKED = "HtmlShellPicked"
-        private const val TAG_LOADER = "HtmlShellLoader"
-        private const val LOADER_ASSET = "loading.mp4"
-        private const val LOADER_TIMEOUT_MS = 8_000L
-        private const val LOADER_SPEED = 1.7f
+        /* Splash timeline, in ms: fade the cat in from black, hold it, then reveal.
+           These two are the whole schedule — there is no media callback and no
+           hard timeout any more. */
+        private const val SPLASH_ASSET = "loading.png"
+        private const val SPLASH_FADE_MS = 500L
+        private const val SPLASH_HOLD_MS = 300L
     }
 }

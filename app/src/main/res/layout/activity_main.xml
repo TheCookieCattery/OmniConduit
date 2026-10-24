@@ -4,22 +4,32 @@
     android:layout_height="match_parent"
     android:background="@color/loader_background">
 
-    <!-- Stays invisible until the page is ready (onPageFinished or the load timeout),
-         so the white WebView never paints over the loader. -->
+    <!-- Stays invisible until the splash timeline reveals it (revealLoader), so the
+         page never paints over the loader. -->
     <WebView
         android:id="@+id/webView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="invisible" />
 
-    <!-- Native loader. TextureView (not SurfaceView) so it can be alpha-faded.
-         elevation keeps it above the hardware-layered WebView. -->
-    <TextureView
-        android:id="@+id/loaderVideo"
-        android:layout_width="480px"
-        android:layout_height="640px"
+    <!-- Native loader: assets/loading.png (the neon cat) faded in from pitch black.
+         The asset is loaded from assets/ at runtime, not res/drawable: 238 KB of PNG at
+         twice its on-screen size would be rescaled and re-stored by aapt on every
+         resource config, and the WebViewAssetLoader already maps the same file.
+         The root FrameLayout is @color/loader_background and the window background is the
+         same pure black, so alpha 0 reads as "pitch black". The view is the asset's own
+         464x688 px so the art is drawn 1:1 with no scaling blur; the rest of the window
+         is black anyway. elevation keeps it above the hardware-layerable WebView.
+         alpha starts at 0: the splash fades the cat in. -->
+    <ImageView
+        android:id="@+id/loaderImage"
+        android:layout_width="464px"
+        android:layout_height="688px"
         android:layout_gravity="center"
         android:elevation="10dp"
-        android:visibility="visible" />
+        android:alpha="0"
+        android:scaleType="fitXY"
+        android:visibility="visible"
+        android:contentDescription="@null" />
 
 </FrameLayout>
