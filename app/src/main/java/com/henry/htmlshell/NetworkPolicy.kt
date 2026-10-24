@@ -136,6 +136,25 @@ fun writeAllowedHttpsExtras(context: Context, hosts: Collection<String>): Set<St
 fun mergedAllowedHttpsHosts(context: Context): Set<String> =
     ALLOWED_HTTPS_HOSTS + readAllowedHttpsExtras(context)
 
+/**
+ * UI prefs that belong to the shell rather than to the network policy. They live in
+ * their own file so htmlshell_network stays a pure allowlist store.
+ */
+private const val UI_PREFS = "htmlshell_ui"
+private const val SPLASH_ANIMATION_KEY = "splash_animation"
+
+/** Startup splash (assets/loading.mp4). ON for every install, new or existing. */
+fun readSplashAnimation(context: Context): Boolean =
+    context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(SPLASH_ANIMATION_KEY, true)
+
+fun writeSplashAnimation(context: Context, on: Boolean) {
+    context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(SPLASH_ANIMATION_KEY, on)
+        .apply()
+}
+
 fun isAllowedHttps(url: Uri, context: Context): Boolean {
     if (url.scheme != "https") return false
     val host = url.host?.lowercase() ?: return false

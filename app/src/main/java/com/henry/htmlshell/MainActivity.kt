@@ -73,6 +73,9 @@ class MainActivity : ComponentActivity() {
     /** True when this launch came from the "Settings" shortcut and the page still has to act on it. */
     private var portsRequested = false
 
+    /** Settings → Splash animation, read once per launch. Off also skips the page's welcome overlay. */
+    private var splashAnimationOn = true
+
     /** Hosts already warned about this process, so the toast fires once per host. */
     private val blockedHostsReported = mutableSetOf<String>()
 
@@ -153,8 +156,14 @@ class MainActivity : ComponentActivity() {
         logLaunchIntent("onCreate", launchIntent, portsRequested)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        /* Splash animation (Settings → Splash animation). OFF still paints the loader
+           surface for this one frame and then reveals in the same UI-thread pass, so the
+           TextureView is already hidden when the WebView becomes visible — the window
+           never flashes black before the page's first paint. */
+        splashAnimationOn = readSplashAnimation(this)
         // Loader first: its texture is ready before the WebView is ever shown.
         showLoader()
+        if (!splashAnimationOn) revealLoader()
         setupWebView()
         /* Unconditional first paint. Nothing else loads the page any more (the
            permission callback no longer does), so a cold start that never shows the
@@ -163,13 +172,16 @@ class MainActivity : ComponentActivity() {
         // Hard backstop ONLY — the video completion + 300 ms hold is the normal,
         // and single source-of-truth, path. This covers a video that never
         // completes (e.g. a stalled prepare) so the page can't be blocked forever.
-        val timeout = Runnable {
-            loaderTimeout = null
-            releaseLoader()
-            revealLoader()
+        // Skipped when the splash is off: revealLoader() already ran and removed it.
+        if (splashAnimationOn) {
+            val timeout = Runnable {
+                loaderTimeout = null
+                releaseLoader()
+                revealLoader()
+            }
+            loaderTimeout = timeout
+            mainHandler.postDelayed(timeout, LOADER_TIMEOUT_MS)
         }
-        loaderTimeout = timeout
-        mainHandler.postDelayed(timeout, LOADER_TIMEOUT_MS)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // Let the page consume back first (e.g. the chat-photo lightbox).
@@ -362,6 +374,13 @@ class MainActivity : ComponentActivity() {
 
     private fun setupWebView() {
         val webView = binding.webView
+        /* Host -> page channel for the Splash animation setting, which lives in native
+           prefs (the Settings dialog is the allowlist editor). Read-only and namespaced,
+           so the page still has exactly one file bridge (HtmlShell). */
+        webView.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface
+            fun readSplashAnimation(): Boolean = splashAnimationOn
+        }, "OmniConduitUI")
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true

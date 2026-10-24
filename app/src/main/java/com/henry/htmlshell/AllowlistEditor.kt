@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
@@ -133,17 +134,54 @@ object AllowlistEditor {
             addView(addButton)
         }
 
-        rebuild()
-        root.addView(addRow)
-        root.addView(resetButton)
-        root.addView(scroll)
-
-        AlertDialog.Builder(context)
+        /* Splash toggle. Written immediately on toggle, NOT on OK: the loader it
+           controls runs before this dialog is ever built, and it sits on the same
+           row as OK so the footer keeps one line on a narrow phone. */
+        val dialog = AlertDialog.Builder(context)
             .setTitle("Allowed HTTPS hosts")
             .setView(root)
             .setPositiveButton("OK", null)
             .show()
+
+        val okButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE) ?: return
+        /* Same row as OK, to its left. The row is its own view so its gravity cannot
+           drag the OK button away from where setPositiveButton already put it; the
+           label gets the slack, so on a narrow phone it ellipsizes and OK never
+           wraps to a second line. The switch is written immediately (the loader it
+           controls runs before this dialog exists), and the label carries ON/OFF in
+           text so the state does not depend on the switch graphic alone. */
+        val splashLabel = TextView(context).apply {
+            text = splashLabelFor(readSplashAnimation(context))
+            setPadding(0, 0, (context.resources.displayMetrics.density * 8).toInt(), 0)
+        }
+        val splashSwitch = Switch(context).apply { isChecked = readSplashAnimation(context) }
+        splashSwitch.setOnCheckedChangeListener { _, on ->
+            writeSplashAnimation(context, on)
+            splashLabel.text = splashLabelFor(on)
+        }
+        splashLabel.setOnClickListener { splashSwitch.isChecked = !splashSwitch.isChecked }
+        val splashRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(splashLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(splashSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        (okButton.parent as? ViewGroup)?.let { footer ->
+            footer.addView(
+                splashRow,
+                0,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+
+        rebuild()
+        root.addView(addRow)
+        root.addView(resetButton)
+        root.addView(scroll)
     }
+
+    private fun splashLabelFor(on: Boolean) =
+        "Splash animation · " + if (on) "ON" else "OFF"
 
     private fun toast(context: Context, msg: String) =
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()

@@ -6576,6 +6576,157 @@ function chatReadIndexRows(){
   }catch(e){ console.warn("[chatReadIndexRows] index read failed (no-op)", e); return []; }
 }
 
+/* Same index.json, keeping the fields the SIDEBAR needs: id, title, mode, fav and the
+   two timestamps. Used ONLY by the empty-LS boot path, which paints the chat list from
+   these rows before any chat body is read. Rows flagged private are dropped here as a
+   belt-and-suspenders measure — wipePrivateChatsAtBoot already pruned the index, but a
+   stale write must never resurrect one. Returns [] on any failure: callers must read
+   that as "no information", never as "no chats on disk". */
+function chatReadIndexShellRows(){
+  try{
+    const b = (typeof deskBridgeRead === "function") ? deskBridgeRead() : null;
+    if(!b || typeof deskReadB64Sync !== "function") return [];
+    const b64 = deskReadB64Sync(CHAT_INDEX_NAME, CHAT_DISK_FOLDER);
+    if(!b64) return [];
+    const txt = (typeof decodeB64Text === "function") ? decodeB64Text(b64) : "";
+    if(!txt) return [];
+    const idx = JSON.parse(txt);
+    if(!idx || !Array.isArray(idx.chats)) return [];
+    return idx.chats.filter(r => r && r.id && r.private !== true)
+      .map(r => ({
+        id: String(r.id),
+        title: String(r.title || ""),
+        mode: (typeof normalizeChatMode === "function") ? normalizeChatMode(r.mode) : String(r.mode || "plan"),
+        fav: !!r.fav,
+        createdAt: Number(r.createdAt) || 0,
+        updatedAt: Number(r.updatedAt) || 0
+      }));
+  }catch(e){ console.warn("[chatReadIndexShellRows] index read failed (no-op)", e); return []; }
+}
+
+/* One index row -> a body-less chat object good enough for the sidebar and for
+   currentChat() lookups. messages stays EMPTY on purpose: every consumer that needs
+   the transcript already treats an empty chat as "hydrate me from disk"
+   (maybeHydrateChatFromDisk on open, chatHydrateEmptyFromDiskOnce in the background),
+   and the disk writers refuse to persist a chat with no writable content, so a shell
+   can never overwrite its own body file. RAG shells get an empty sources array, the
+   same backfill init() applies, so vault scans over shells are quiet no-ops. */
+function chatShellFromIndexRow(r){
+  const shell = {
+    id: r.id,
+    title: r.title,
+    mode: r.mode,
+    fav: !!r.fav,
+    createdAt: r.createdAt || 0,
+    updatedAt: r.updatedAt || 0,
+    messages: []
+  };
+  if(r.mode === "rag") shell.sources = [];
+  return shell;
+}
+
+/* Empty-LS boot, sidebar-first. Reads chats/index.json ONCE (a small file), installs
+   body-less shell chats from its rows, hydrates ONLY the active chat's body, repaints,
+   and returns the row count so the caller can tell "disk has a workspace" from "disk
+   is empty" WITHOUT reading every chat body first. The remaining bodies are filled by
+   the existing background sweep (chatHydrateEmptyFromDiskOnce), and a chat opened
+   before the sweep reaches it is filled by maybeHydrateChatFromDisk — both keyed on
+   empty messages, which is exactly what a shell has.
+   Returns 0 when the index is missing/empty/unreadable; 0 installs nothing and never
+   throws. The private wipe runs before this in the chain, so pruned rows never paint. */
+function chatBootInstallShellsFromIndex(){
+  try{
+    const rows = (typeof chatReadIndexShellRows === "function") ? chatReadIndexShellRows() : [];
+    if(!rows.length) return 0;
+    /* Drop the blank welcome placeholder init() seeded: it has no text, so it is not
+       real content, and leaving it would put a dead "Welcome" row at the top of a
+       recovered sidebar. Same guard the old recovery path used: isWelcome + nothing
+       writable, so a real chat can never be removed here. */
+    state.chats = (state.chats || []).filter(c => !(c && c.isWelcome && !chatHasWritableContent(c)));
+    /* Install shells for rows with no live slot. A live chat always wins. This path
+       only runs when LS had nothing writable, so a "live" chat here is at most the
+       blank chat init() created, whose fresh id cannot collide with an index row. */
+    const known = new Set();
+    for(const c of state.chats){ if(c && c.id) known.add(String(c.id)); }
+    let added = 0;
+    for(const row of rows){
+      if(known.has(row.id)) continue;
+      state.chats.push(chatShellFromIndexRow(row));
+      known.add(row.id);
+      added++;
+    }
+    if(!added) return 0;   // every row already had a live slot: nothing new to paint
+    /* Back-finish view restore, the same deferred half the old recovery path ran:
+       tried FIRST and independently, so an explicit Back lands on the session the
+       user left instead of the newest chat. */
+    const restoredBack = (typeof applyPendingLastSession === "function") ? applyPendingLastSession() : false;
+    if(!restoredBack && !state.chats.some(c => c && c.id === state.activeChatId)){
+      // The active id pointed at the placeholder (or was nulled by the evict);
+      // re-point at newest and follow its mode.
+      const newest = newestChatIdFor(state.chats);
+      state.activeChatId = newest;
+      const nc = state.chats.find(c => c && c.id === newest);
+      if(nc){
+        appMode = (normalizeChatMode(nc.mode) === "code") ? "code"
+                : (normalizeChatMode(nc.mode) === "rag") ? "rag"
+                : (normalizeChatMode(nc.mode) === "plan") ? "plan" : "general";
+        applyModeUI();
+      }
+    }
+    /* Per-mode active slots were nulled by the evict; re-seed them from the shells,
+       same rule init() uses (first chat of each mode). */
+    if(!state.activePlanChatId){
+      const p = state.chats.find(c => normalizeChatMode(c.mode) === "plan");
+      if(p) state.activePlanChatId = p.id;
+    }
+    if(!state.activeCodeChatId){
+      const c = state.chats.find(x => normalizeChatMode(x.mode) === "code");
+      if(c) state.activeCodeChatId = c.id;
+    }
+    if(!state.activeGeneralChatId){
+      const g = state.chats.find(x => normalizeChatMode(x.mode) === "general");
+      if(g) state.activeGeneralChatId = g.id;
+    }
+    if(!state.activeRagChatId){
+      const r = state.chats.find(x => normalizeChatMode(x.mode) === "rag");
+      if(r) state.activeRagChatId = r.id;
+    }
+    /* Hydrate the ACTIVE chat's body before first paint: ONE file read, so the user
+       lands on a real transcript rather than a briefly-empty shell. A failed read
+       leaves the shell in place — the background sweep / C5a will retry it. The desk
+       is hydrated too, exactly like every other swap-in path, so a Code chat does not
+       come back with the harness off. */
+    try{
+      const ac = (typeof currentChat === "function") ? currentChat() : null;
+      if(ac && !chatHasWritableContent(ac) && typeof chatReadFile === "function"){
+        const disk = chatReadFile(ac);
+        if(disk){
+          const i = state.chats.findIndex(c => c && c.id === ac.id);
+          if(i >= 0) state.chats[i] = disk;
+          try{ if(typeof hydrateDeskFromDisk === "function") hydrateDeskFromDisk(disk); }catch(e){ console.warn("[chatShells] desk", e); }
+        }
+      }
+    }catch(e){ console.warn("[chatShells] active hydrate", e); }
+    saveState();   // first save of this launch; the placeholder never persists
+    renderChatList(); renderMessages(); updateTopBar();
+    /* The composer model dropdown still shows whatever init() picked for the seeded
+       placeholder chat; re-point it at the (now hydrated) active chat's model. */
+    try{
+      const _ms = document.getElementById("modelSelect");
+      const _ac = (typeof currentChat === "function") ? currentChat() : null;
+      if(_ms && _ac && _ac.model) _ms.value = _ac.model;
+    }catch(e){}
+    try{ if(typeof updateSearchToggle === "function") updateSearchToggle(); }catch(e){}
+    try{ if(typeof updateNewChatBtnLabel === "function") updateNewChatBtnLabel(); }catch(e){}
+    /* Titles are on screen — drop the loader NOW instead of holding it for the body
+       sweep. Idempotent: the settle handler calls it again as a fallback. */
+    try{ if(typeof finishPageLoader === "function") finishPageLoader(); }catch(e){}
+    console.info("[chatShells] sidebar painted from index: " + rows.length + " row(s), "
+      + added + " shell(s); bodies hydrate in the background");
+    return rows.length;
+  }catch(e){ console.warn("[chatShells] aborted", e); return 0; }
+}
+
 /* ------------------- Boot-time private wipe (pure shrink) -------------------
    Runs after loadState() and BEFORE any recovery that can re-add chats (the backfill
    write pass, chatHydrateEmptyFromDiskOnce / the C5c index merge). Its whole job is to
@@ -26305,6 +26456,17 @@ function renderExamples(){
 /* ------------------------- First launch ------------------------- */
 /* Placeholder welcome gate. Flag lives in the shared LS_KEY blob
    (state.firstLaunchDone); missing === false === show the page. */
+/* Android shell only: Settings → Splash animation OFF means "skip the startup
+   animation", so the welcome overlay is skipped for that launch too. Read every time
+   (it is one bridge call) so flipping the toggle applies on the next launch without a
+   restart. Any host without the bridge, or any error, keeps today's gate exactly. */
+function splashAnimationEnabled(){
+  try{
+    const ui = window.OmniConduitUI;
+    if(ui && typeof ui.readSplashAnimation === "function") return ui.readSplashAnimation() !== false;
+  }catch(e){ /* no bridge / detached WebView: treat as ON */ }
+  return true;
+}
 function openFirstLaunch(){
   const el = document.getElementById("firstLaunchOverlay");
   if(!el) return;
@@ -28855,26 +29017,38 @@ async function handoffPlanToCode(){
   // chatPersistNow() is a no-op, so nothing runs at parse time or first paint.
   _chatDiskReady = true;
 
-  // C4-fixed: give every writable chat already in localStorage a chats/ file, once per
-  // run. Deliberately NOT awaited — init() has already painted, and a long history must
-  // not hold up boot. It yields between batches and never touches LS.
-  // C5b: after it settles, ONE sweep that fills in slots which are empty in memory but
-  // have a real body on disk. Chained off the same promise so it can never run before
-  // the writes above finish. Still not awaited by boot.
   // C5-boot-await: _lsHadWritableChats was measured inside loadState(), BEFORE init()
-  // could seed a blank welcome chat. When LS really did have text (the normal case) this
-  // is exactly the old fire-and-forget chain and first paint is untouched. When LS had
-  // NO writable chat — a wiped or lost workspace — disk is the only remaining copy, so
-  // we hold the loader open and let migrate -> hydrate -> merge run to completion first.
+  // could seed a blank welcome chat. When LS really did have text (the normal case)
+  // the disk work below is exactly the old fire-and-forget chain and first paint is
+  // untouched. When LS had NO writable chat — C5-evict on, or a wiped/lost workspace —
+  // the sidebar is painted from chats/index.json SHELLS first
+  // (chatBootInstallShellsFromIndex), the loader drops immediately after, and the chat
+  // bodies hydrate behind it in the existing background sweep.
   // `_bootDiskSettle` is that awaited chain; it is null on the normal path.
   let _bootDiskSettle = null;
   try{
-    if(typeof chatMigrateToDiskIfNeeded === "function"){
+    if(_lsHadWritableChats === false){
+      /* Empty-LS path. The private wipe still goes FIRST: it prunes the index on disk,
+         and the shell paint reads the index right after, so a pruned row never paints.
+         chatMigrateToDiskIfNeeded deliberately does NOT run on this path: its job is
+         backfilling LS-resident chats to disk (there are none here), and its
+         empty-chat refusal would call chatBodyRemove on the just-installed shells,
+         deleting the very body files the background sweep is about to read. */
+      _bootDiskSettle = wipePrivateChatsAtBoot()
+        .catch(e => console.warn("[privateWipe]", e))
+        .then(() => {
+          try{
+            return (typeof chatBootInstallShellsFromIndex === "function")
+              ? chatBootInstallShellsFromIndex() : 0;
+          }catch(e){ console.warn("[chatShells]", e); return 0; }
+        });
+    }else if(typeof chatMigrateToDiskIfNeeded === "function"){
+      // NORMAL launch: LS delivered writable chats, so this is fire-and-forget.
       // Private wipe goes FIRST, ahead of the backfill write pass and ahead of
       // chatHydrateEmptyFromDiskOnce (whose C5c merge re-adds chats from index rows).
       // Running it later would let the backfill write a body for a chat we are about
       // to delete, and would let the merge re-push a row we just pruned.
-      const chain = wipePrivateChatsAtBoot()
+      wipePrivateChatsAtBoot()
         .catch(e => console.warn("[privateWipe]", e))
         .then(() => chatMigrateToDiskIfNeeded())
         .catch(e => console.warn("[chatBackfill]", e))
@@ -28885,12 +29059,10 @@ async function handoffPlanToCode(){
             }
           }catch(e){ console.warn("[chatHydrate]", e); }
         });
-      if(_lsHadWritableChats === false) _bootDiskSettle = chain;
     }else{
       // Defensive: the wipe must not depend on the backfill existing. Run it alone so
       // a pruned flag can never be skipped just because migrate is unavailable.
-      const solo = wipePrivateChatsAtBoot().catch(e => console.warn("[privateWipe]", e));
-      if(_lsHadWritableChats === false) _bootDiskSettle = solo;
+      wipePrivateChatsAtBoot().catch(e => console.warn("[privateWipe]", e));
     }
   }catch(e){ console.warn(e); }
 
@@ -28898,58 +29070,46 @@ async function handoffPlanToCode(){
     // Empty-LS recovery path only. Two possible reasons LS had no writable chat:
     //   (a) C5-evict is already on and chats live on disk  -> normal, expected;
     //   (b) LS really lost them -> disk is the last copy.
-    // Either way the loader stays up until recovery has run, and the evict key is NEVER
-    // set from here (rule 3): this path must not be able to enable eviction itself.
-    _bootDiskSettle.then(() => {
+    // The chain resolves to the number of rows the disk index carried AFTER the
+    // private wipe. That count — not a post-hydration body check — is what decides
+    // whether the workspace is genuinely empty: the sidebar is already painted from
+    // those rows, and the bodies are still arriving in the background. The evict key
+    // is NEVER set from here (rule 3): this path must not be able to enable eviction.
+    _bootDiskSettle.then((diskRows) => {
+      const rows = Number(diskRows) || 0;
       try{
-        let recovered = 0;
-        try{
-          recovered = Array.isArray(state.chats) ? state.chats.filter(c => chatHasWritableContent(c)).length : 0;
-        }catch(e){ recovered = 0; }
-        // Only now, with disk given its chance, decide the workspace is genuinely empty.
-        if(recovered > 0){
-          // Drop the blank welcome placeholder init() added: it has no text, so it is
-          // not real content, and leaving it would put a dead "Welcome" row at the top
-          // of a recovered sidebar. Guarded on isWelcome + no writable content so a
-          // real chat can never be removed here.
-          const before = state.chats.length;
-          state.chats = state.chats.filter(c => !(c && c.isWelcome && !chatHasWritableContent(c)));
-          /* Back-finish view restore, deferred half. The chats only became visible just
-             now (they came from disk, not from LS). If the previous termination was an
-             explicit Back press, this re-points the view at the session the user left and
-             repaints. It must be tried FIRST and independently of whether the placeholder
-             was dropped — otherwise the "newest chat" fallback below wins and Back lands
-             on a blank chat again. Returns false on every non-finish launch (nothing
-             pending), leaving this recovery path exactly as it was. */
-          const restoredBack = applyPendingLastSession();
-          if(!restoredBack && state.chats.length !== before){
-            // The active id may have pointed at the placeholder; re-point at newest.
-            if(!state.chats.some(c => c && c.id === state.activeChatId)){
-              const newest = newestChatIdFor(state.chats);
-              state.activeChatId = newest;
-              const nc = state.chats.find(c => c && c.id === newest);
-              if(nc){
-                appMode = (normalizeChatMode(nc.mode) === "code") ? "code"
-                        : (normalizeChatMode(nc.mode) === "rag") ? "rag"
-                        : (normalizeChatMode(nc.mode) === "plan") ? "plan" : "general";
-                applyModeUI();
-              }
+        if(rows > 0){
+          /* Shells are installed, the sidebar is painted and the loader is already
+             down (all inside chatBootInstallShellsFromIndex). What remains is the
+             background body sweep: it fills exactly the empty slots the shells occupy
+             (C5b), stays a no-op for everything already hydrated, and its C5c merge
+             finds no unknown rows — the shells claim every id the index knows. */
+          try{
+            if(typeof chatHydrateEmptyFromDiskOnce === "function"){
+              chatHydrateEmptyFromDiskOnce()
+                .catch(e => console.warn("[chatHydrate]", e))
+                .then(() => {
+                  /* The boot-time RAG auto-resume scans ran against source-less
+                     shells; re-offer once now that real bodies (and their vaults)
+                     are back. The one-resume-per-launch guard only latches on an
+                     actual start, so a second offer is free when nothing is pending. */
+                  try{ if(typeof ragRepaintLockFaces === "function") ragRepaintLockFaces(); }catch(_){}
+                  try{ if(typeof autoResumeUnfinished === "function") autoResumeUnfinished(); }catch(_){}
+                });
             }
-            saveState();   // first save of this launch; placeholder never persists
-          }
-          renderChatList(); renderMessages(); updateTopBar();
+          }catch(e){ console.warn("[chatHydrate]", e); }
         }else{
-          // Rule 4: recovery produced nothing writable. If the evict flag is what hid
-          // the chats, turn it OFF and immediately save WITH chats, so the next launch
-          // is LS-full again instead of staring at an empty sidebar forever. This is the
-          // safety valve for the whole feature: a failure here costs one launch, not the
-          // workspace.
+          // Rule 4: the disk index has no rows — recovery produced nothing. If the
+          // evict flag is what hid the chats, turn it OFF and immediately save WITH
+          // chats, so the next launch is LS-full again instead of staring at an
+          // empty sidebar forever. This is the safety valve for the whole feature:
+          // a failure here costs one launch, not the workspace.
           let rolledBack = false;
           try{
             if(typeof chatLsEvictEnabled === "function" && chatLsEvictEnabled()){
               setChatLsEvict(false);
               rolledBack = true;
-              console.warn("[chatEvict] disk recovery found nothing writable — evict flag cleared, saving chats back to LS");
+              console.warn("[chatEvict] disk index has no rows — evict flag cleared, saving chats back to LS");
             }
           }catch(e){ console.warn("[chatEvict] rollback", e); }
           // saveState() now writes chats[] again because the flag is gone. State is
@@ -28959,7 +29119,8 @@ async function handoffPlanToCode(){
           renderChatList(); renderMessages(); updateTopBar();
         }
       }catch(e){ console.warn("[boot] empty-LS repaint", e); }
-      // Loader comes down last, whether disk recovered anything or not.
+      // Loader comes down last, whether disk recovered anything or not. On the shells
+      // path it is already down; finishPageLoader() is idempotent.
       finishPageLoader();
     }).catch(e => { console.warn("[boot] empty-LS disk settle", e); finishPageLoader(); });
   }else{
@@ -28988,9 +29149,10 @@ async function handoffPlanToCode(){
   try{ if(typeof costQueueBootNotice === "function") costQueueBootNotice(); }catch(e){}
   /* First launch: the flag is absent/false on a fresh install or a wiped blob.
      Opened after the boot paint so it never races the loader; it blocks the
-     shell by covering it, and nothing else auto-opens behind it. */
+     shell by covering it, and nothing else auto-opens behind it.
+     Splash animation OFF skips it: that switch says "no startup animation". */
   try{
-    if(!state.firstLaunchDone){
+    if(!state.firstLaunchDone && splashAnimationEnabled()){
       const loader = document.getElementById("pageLoader");
       const stillLoading = !!(loader && loader.dataset.done !== "1");
       if(stillLoading) setTimeout(openFirstLaunch, 620);
