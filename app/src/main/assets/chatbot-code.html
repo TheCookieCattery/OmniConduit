@@ -6429,15 +6429,16 @@ async function chatPersistNow(chat){
   // Refuse to write a shell. Checked BEFORE chatToJson so nothing is stringified and
   // nothing is saved; returning 0 makes callers skip _chatDiskSizes and the index, so
   // a skipped persist never stamps bytes:0 over a good size from earlier this session.
-  // An emptied chat must also drop any body file it already had, or the stale body is
-  // re-hydrated and the deleted messages come back.
+  // NOTHING is deleted here. A body-less chat is either a cold-start SHELL installed from
+  // an index row (its real body file is still on disk, and deleting it here — once per
+  // shell, from a debounce/flush/backfill burst — is what wiped the older transcripts and
+  // left their rows at msgCount:0/bytes:0) or a chat the user emptied. In both cases the
+  // in-memory copy proves nothing about the FILE: chatReadFile() already refuses a
+  // shell-looking file, so keeping it can never resurrect deleted messages, while deleting
+  // it can destroy a good transcript. Body removal belongs to the explicit delete paths
+  // (deleteChat / deleteChatSilent).
   if(!chatHasWritableContent(chat)){
     chatDiskWarn("empty chat " + name, null);
-    // Awaited on purpose: the delete must be finished before this call returns, so a
-    // persist queued right behind it (a debounce, a flush, a later sources/note write)
-    // cannot have its freshly written body removed by an orphan delete that was still
-    // in flight. Awaiting is also what makes the surrounding try/catch real.
-    try{ if(typeof chatBodyRemove === "function") await chatBodyRemove(chat); }catch(e){}
     return 0;
   }
   let json = "";
@@ -29085,9 +29086,10 @@ async function handoffPlanToCode(){
       /* Empty-LS path. The private wipe still goes FIRST: it prunes the index on disk,
          and the shell paint reads the index right after, so a pruned row never paints.
          chatMigrateToDiskIfNeeded deliberately does NOT run on this path: its job is
-         backfilling LS-resident chats to disk (there are none here), and its
-         empty-chat refusal would call chatBodyRemove on the just-installed shells,
-         deleting the very body files the background sweep is about to read. */
+         backfilling LS-resident chats to disk (there are none here), and it had nothing
+         to write for the just-installed shells anyway. Its empty-chat refusal no longer
+         deletes anything (see chatPersistNow), so this skip is now about avoiding a
+         pointless pass, not about protecting the body files. */
       _bootDiskSettle = wipePrivateChatsAtBoot()
         .catch(e => console.warn("[privateWipe]", e))
         .then(() => {
