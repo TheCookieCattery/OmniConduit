@@ -6869,7 +6869,78 @@ function chatBootInstallShellsFromIndex(){
       known.add(row.id);
       added++;
     }
-    if(!added) return 0;   // every row already had a live slot: nothing new to paint
+    /* General-blank settle (BOOT PATH ONLY). init() seeds one blank general chat before
+       this runs, and every launch that finds LS empty makes a fresh one; the shells merged
+       just above bring the real workspace alongside it, so the list otherwise grows by one
+       blank "New chat" per restart. Now that the merge has run, keep EXACTLY ONE blank
+       general chat:
+         - none  -> newChat() once (still safe here: _chatDiskReady is false for this whole
+                    call — it is set at the very end of init() — and newChat() does no disk
+                    I/O before it checks that flag);
+         - many  -> keep the newest createdAt (else the one already in front) and drop the
+                    rest.
+       Only genuinely typeless chats are candidates: no messages at all AND no writable
+       content. Two exclusions, both deliberate. continuityEnabled: a Continuity thread
+       legitimately holds a role:"system-note" welcome row and would otherwise read as
+       blank. isWelcome: the filter above owns the init() placeholder — if one survived it
+       has real content, so it is a used chat, not a blank to prune. Favourited chats are
+       never removed here. This is the only place any of these chats is dropped; newChat(),
+       the evict flag, setAppMode and every explicit user-created chat are left alone.
+       Runs BEFORE the !added return below on purpose: the empty-LS boot can merge nothing
+       new and still need the prune, and the old early return would silently skip it. */
+    let _settledGeneralId = null;
+    try{
+      /* A chat with a row in the on-disk index is a REAL chat whose body has simply not
+         been hydrated yet — chatShellFromIndexRow() leaves messages empty on purpose. If
+         the settle treated those as blank it would delete the user's whole restored
+         workspace. So only chats with NO index row are candidates for the prune. */
+      const _indexedIds = new Set((rows || []).map(r => r && r.id != null ? String(r.id) : "").filter(Boolean));
+      const _isBlankGeneral = (c)=> c
+        && normalizeChatMode(c.mode) === "general"
+        && !c.isWelcome
+        && !_indexedIds.has(String(c.id))
+        && !chatHasWritableContent(c)
+        && !(Array.isArray(c.messages) && c.messages.length > 0)
+        && !c.continuityEnabled;
+      const _blankGeneral = (state.chats || []).filter(_isBlankGeneral);
+      let _settledKeep = null;
+      if(!_blankGeneral.length){
+        if(typeof newChat === "function") newChat();
+        _settledKeep = (typeof currentChat === "function") ? currentChat() : null;
+        if(!_isBlankGeneral(_settledKeep)) _settledKeep = (state.chats || []).find(_isBlankGeneral) || null;
+      }else{
+        _settledKeep = _blankGeneral[0];
+        for(const c of _blankGeneral){
+          if((Number(c.createdAt) || 0) > (Number(_settledKeep.createdAt) || 0)) _settledKeep = c;
+        }
+        if(_blankGeneral.length > 1){
+          const _dropIds = new Set(_blankGeneral.filter(c => c !== _settledKeep).map(c => String(c.id)));
+          state.chats = state.chats.filter(c => !(c && _dropIds.has(String(c.id))));
+          // Pointers may name a chat that is gone now; the per-mode re-seed further down
+          // only fills nulls, so anything dangling must be fixed here or a mode tab would
+          // mint a second chat on its first tap.
+          if(state.activeChatId != null && _dropIds.has(String(state.activeChatId))) state.activeChatId = _settledKeep.id;
+          if(state.activeGeneralChatId != null && _dropIds.has(String(state.activeGeneralChatId))) state.activeGeneralChatId = _settledKeep.id;
+          /* Index rows for the pruned blanks. chatPersistNow refuses a chat with no
+             writable content, so a dropped blank has no body file to remove; this only
+             keeps a stale row from carrying the duplicate forward. */
+          try{ if(typeof chatsIndexAfterRemoval === "function") chatsIndexAfterRemoval(Array.from(_dropIds)); }catch(e){ console.warn("[chatSettle] index", e); }
+        }
+      }
+      /* The kept blank is this launch's general slot — never a dangling id. */
+      if(_settledKeep && _settledKeep.id) state.activeGeneralChatId = _settledKeep.id;
+      _settledGeneralId = _settledKeep ? _settledKeep.id : null;
+    }catch(e){ console.warn("[chatSettle] general blank", e); }
+    if(!added){
+      /* Nothing new to merge. The settle may still have created or dropped chats, so
+         repaint/label only when it actually moved the picture, then keep the old
+         "nothing new to paint" contract. */
+      if(_settledGeneralId){
+        try{ renderChatList(); renderMessages(); updateTopBar(); }catch(e){}
+        try{ if(typeof updateNewChatBtnLabel === "function") updateNewChatBtnLabel(); }catch(e){}
+      }
+      return 0;
+    }
     /* Back-finish view restore, the same deferred half the old recovery path ran:
        tried FIRST and independently, so an explicit Back lands on the session the
        user left instead of the newest chat. */
@@ -9067,6 +9138,16 @@ function newChat(){
     systemPrompt: systemPromptForMode(mode),
     mode,
     fav: false,
+    /* TEMPORARY BOOT PLACEHOLDER only, and only for the empty-chats seed in init():
+       with C5-evict on, LS hands back no chats, so that seed used to leave an untagged
+       blank chat which the disk restore could never drop — one more per launch. The
+       flag is what chatBootInstallShellsFromIndex()'s isWelcome filter and its
+       general-blank settle step both key on. It is set HERE, at construction, because
+       newChat() has no arguments and a post-hoc tag cannot see _chatDiskReady
+       (newChat() publishes with renderChatList() before this init() call site can even
+       look at the flag). Every other mint site calls newChat() with disk ready on a
+       non-empty workspace and therefore gets no flag at all. */
+    isWelcome: !(typeof _chatDiskReady !== "undefined" && _chatDiskReady),
     messages: [], createdAt: Date.now()
   };
   if(mode === "code") ensureProject(chat);
