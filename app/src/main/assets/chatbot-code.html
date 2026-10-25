@@ -4240,6 +4240,7 @@ const I18N = {
     "confirm.clearChat":"Clear all messages in the current chat?",
     "confirm.import":"Merge or overwrite current data? OK to overwrite, Cancel to merge chats.",
     "alert.importFailed":"Import failed: ",
+    "alert.stateCorrupt":"Chat data was unreadable and has been reset. A copy of the bad data was saved under chatbox_lite_v1_corrupt.",
     "error.invalidFile":"Invalid file",
     "alert.fetchFailed":"Failed to fetch model list: {0}\n\nCheck your Base URL, API Key, and the target service's CORS setup (Ollama needs OLLAMA_ORIGINS=*).",
     "confirm.emptyPicker":"No models selected. The current model list will be cleared. Continue?",
@@ -5036,6 +5037,7 @@ const I18N = {
     "confirm.clearChat":"清空当前对话的所有消息？",
     "confirm.import":"将合并/覆盖当前数据？点击确定覆盖，取消则合并对话。",
     "alert.importFailed":"导入失败：",
+    "alert.stateCorrupt":"聊天数据无法读取，已重置。损坏数据的副本已保存到 chatbox_lite_v1_corrupt。",
     "error.invalidFile":"无效文件",
     "alert.fetchFailed":"获取模型列表失败：{0}\n\n请检查 Base URL、API Key 是否正确，以及目标服务的 CORS 设置（Ollama 需 OLLAMA_ORIGINS=*）。",
     "confirm.emptyPicker":"没有勾选任何模型，将清空当前模型列表，确定继续？",
@@ -5994,6 +5996,24 @@ function loadState(){
   }catch(e){
     try{ logSaveDebug("loadState() FAILED: " + ((e && e.message) || e), "err"); }catch(_){}
     console.error(e);
+    /* Corrupt-blob backup: the next saveState() overwrites LS_KEY, so keep the
+       unreadable bytes under a second key first. Own try/catch: a quota error here
+       must never break boot. */
+    let rawBad = null;
+    try{ rawBad = localStorage.getItem(LS_KEY); }catch(_){ rawBad = null; }
+    if(rawBad){
+      try{ localStorage.setItem("chatbox_lite_v1_corrupt", rawBad); }catch(_){}
+    }
+    /* One-time, user-visible, independent of saveDebug. Queued to 0ms so it runs after
+       this <script> finishes evaluating (the wizard and first paint come first). */
+    try{
+      setTimeout(()=>{
+        let msg;
+        try{ msg = t("alert.stateCorrupt"); }catch(_){ msg = ""; }
+        if(!msg) msg = "Chat data was unreadable and has been reset. A copy of the bad data was saved under chatbox_lite_v1_corrupt.";
+        alert(msg);
+      }, 0);
+    }catch(_){}
     return structuredClone(DEFAULT_STATE);
   }
 }
