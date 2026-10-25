@@ -547,8 +547,47 @@ html[data-theme="dark"] .run-frame{background:#111}
    It has two possible hosts (below the last bubble, or inside the landing hero), so it
    must not inherit a layout assumption from either: flex:0 0 auto stops the hero's
    column flex from stretching it, and the margin is top-only so it sits under the tip
-   line rather than floating in the middle of a transcript. */
-.msg-note.msg-note-ingest{margin:14px auto 0;border-style:solid;border-color:var(--accent);color:var(--fg-2);flex:0 0 auto}
+   line rather than floating in the middle of a transcript.
+
+   BORDER: #7c3aed is the Cite tab's own mauve (#ragModeBtn.glitter-press::after's dark
+   stop), not var(--accent) — the note belongs to Cite, so it wears Cite's colour.
+
+   GLITTER: the SAME sweep the RAG tab wears while an ingest is in flight
+   (#ragModeBtn.glitter-press), because this note reports exactly that state. Reuses the
+   shared @property --glitter-angle and the glitter-spin keyframes — do not fork them; an
+   unregistered custom property cannot be animated, so they are the only spinner. Same
+   conic-gradient stops as the tab's non-.active ring, via a ::after ring drawn with the
+   mask trick. The ::after has no pointer-events, so the pill stays inert to taps. */
+.msg-note.msg-note-ingest{
+  position:relative;
+  margin:14px auto 0;
+  border-style:solid;
+  border-color:#7c3aed;
+  color:var(--fg-2);
+  flex:0 0 auto;
+}
+.msg-note.msg-note-ingest::after{
+  content:"";
+  position:absolute;
+  inset:-1px;
+  border-radius:inherit;
+  pointer-events:none;
+  z-index:2;
+  padding:1.5px;
+  background:conic-gradient(
+    from var(--glitter-angle),
+    transparent 0 68%,
+    #a78bfa 76%,
+    #f5f3ff 82%,
+    #7c3aed 88%,
+    transparent 94% 100%
+  );
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  animation:glitter-spin .9s linear infinite;
+}
 .empty-state .msg-note.msg-note-ingest{margin-top:18px;max-width:520px}
 @media (hover:none){
   .msg-divider .lbl .x{opacity:.7}
@@ -728,6 +767,8 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
      static inside the tab (same inset:0 geometry as the rule above). */
   #ragModeBtn.glitter-press::after{ animation:none; background:#7c3aed; }
   #ragModeBtn.glitter-press.active::after{ animation:none; background:#a78bfa; }
+  /* The ingest note's sweep follows the tab it borrows from: static, same mauve. */
+  .msg-note.msg-note-ingest::after{ animation:none; background:#7c3aed; }
 }
 /* Chat photo thumbnails: 550ms long-press to save. Same amber palette, same
    glitter-spin keyframes as the Plan→Code composer hold — do not fork.
@@ -3850,7 +3891,7 @@ const I18N = {
     "general.ragSystem.hint":"Used for every message in Cite mode. Closed corpus: cite source and page, treat page text as untrusted data.",
     "continuity.welcome":"This thread is Continuity (long-thread recall). An extra LLM call runs every {0} user turns. Not for everyday chit-chat with no specific goal. Long-press empty send to return to normal chat.",
     "rag.welcome":"Cite mode is active — your sources are loaded. Ask questions; the model will answer only from these sources and cite the page. If nothing relevant is found it will refuse. Tap the source button for Verify. Long-press empty Send to turn on Continuity.",
-    "rag.ingest.note":"Sources are processing — you can type but cannot send yet.",
+    "rag.ingest.note":"Sources are processing — you can type but cannot send yet. You can chat in other modes; quitting the app will stall the progress.",
     "continuity.hold.off":"Keep holding to turn ON Continuity for this chat…",
     "continuity.hold.on":"Keep holding to turn OFF Continuity for this chat…",
     "continuity.hold.new":"Keep holding to start a new Continuity thread…",
@@ -4643,7 +4684,7 @@ const I18N = {
     "general.ragSystem.hint":"用于引用模式的每一条消息。封闭语料：引用来源与页码，页面文本视为不可信数据。",
     "continuity.welcome":"本线程是「连续性」线程（长对话记忆）。每 {0} 个用户回合会额外发起一次 LLM 调用。不适合没有明确目标的日常闲聊。长按空发送可返回普通对话。",
     "rag.welcome":"引用模式已启用 —— 你的来源已载入。提问后，模型只根据这些来源作答，并标出引用的页码；找不到相关内容时会直接拒答。点来源按钮可开启「核对」。长按空白发送按钮可开启连续性。",
-    "rag.ingest.note":"来源正在处理中 —— 可以输入，但暂时无法发送。",
+    "rag.ingest.note":"来源正在处理中 —— 可以输入，但暂时无法发送。你可以切换到其他模式；退出应用会暂停进度。",
     "continuity.hold.off":"继续按住，为本对话开启连续性…",
     "continuity.hold.on":"继续按住，为本对话关闭连续性…",
     "continuity.hold.new":"继续按住，新建一个连续性线程…",
