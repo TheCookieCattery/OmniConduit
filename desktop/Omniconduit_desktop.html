@@ -541,6 +541,15 @@ html[data-theme="dark"] .run-frame{background:#111}
 .msg-divider:hover .lbl .x{opacity:1}
 .msg-divider .lbl .x:hover{background:var(--danger);color:#fff}
 .msg-note{margin:14px auto;max-width:560px;padding:6px 14px;border:1px dashed var(--border);border-radius:14px;color:var(--fg-2);font-size:12px;text-align:center;background:var(--bg-2);line-height:1.5}
+/* Transient ingest note: same pill as .msg-note, but it is CHROME, not a message row.
+   Painted and removed by syncRagIngestNote() from live state only — never stored, never
+   in chat.messages, so it can never be replayed on the next launch.
+   It has two possible hosts (below the last bubble, or inside the landing hero), so it
+   must not inherit a layout assumption from either: flex:0 0 auto stops the hero's
+   column flex from stretching it, and the margin is top-only so it sits under the tip
+   line rather than floating in the middle of a transcript. */
+.msg-note.msg-note-ingest{margin:14px auto 0;border-style:solid;border-color:var(--accent);color:var(--fg-2);flex:0 0 auto}
+.empty-state .msg-note.msg-note-ingest{margin-top:18px;max-width:520px}
 @media (hover:none){
   .msg-divider .lbl .x{opacity:.7}
 }
@@ -2845,6 +2854,26 @@ function reseedRagWelcomeIfMissing(chat){
   if(has){ chat.ragWelcomeSeeded = true; return false; }
   return seedRagWelcomeNote(chat);
 }
+/* Remove the "Cite mode is active" note that seedRagWelcomeNote() added, and only that
+   note. Identified by the ragWelcome === true marker the row carries, so a user's own
+   system-note — or the Continuity welcome, which filters on a different marker — is
+   never touched.
+   Clears ragWelcomeSeeded so the landing page can return. That flag is safe to clear:
+   the re-seed on boot (reseedRagWelcomeIfMissing) is gated on ragVaultHasReady(chat),
+   so an EMPTY vault — the only case the caller uses this in — can never earn the note
+   back. A vault that still holds ready rows is left alone by the caller, which keeps
+   this from silently un-seeding a live bag.
+   Mirrors removeContinuityWelcomeNote() deliberately: same marker-filter shape, same
+   reassignment of chat.messages, same boolean "did anything change" result. */
+function removeRagWelcomeNote(chat){
+  try{
+    if(!chat || !Array.isArray(chat.messages)) return false;
+    const before = chat.messages.length;
+    chat.messages = chat.messages.filter(m => !(m && m.role === "system-note" && m.ragWelcome === true));
+    chat.ragWelcomeSeeded = false;
+    return chat.messages.length !== before;
+  }catch(_){ return false; }
+}
 
 /* ---------------- Continuity (patch 2: canon on the wire + merge/rebuild) ----------------
    Everything here is gated on continuityOn(chat), which requires BOTH
@@ -3821,6 +3850,7 @@ const I18N = {
     "general.ragSystem.hint":"Used for every message in Cite mode. Closed corpus: cite source and page, treat page text as untrusted data.",
     "continuity.welcome":"This thread is Continuity (long-thread recall). An extra LLM call runs every {0} user turns. Not for everyday chit-chat with no specific goal. Long-press empty send to return to normal chat.",
     "rag.welcome":"Cite mode is active — your sources are loaded. Ask questions; the model will answer only from these sources and cite the page. If nothing relevant is found it will refuse. Tap the source button for Verify. Long-press empty Send to turn on Continuity.",
+    "rag.ingest.note":"Sources are processing — you can type but cannot send yet.",
     "continuity.hold.off":"Keep holding to turn ON Continuity for this chat…",
     "continuity.hold.on":"Keep holding to turn OFF Continuity for this chat…",
     "continuity.hold.new":"Keep holding to start a new Continuity thread…",
@@ -4613,6 +4643,7 @@ const I18N = {
     "general.ragSystem.hint":"用于引用模式的每一条消息。封闭语料：引用来源与页码，页面文本视为不可信数据。",
     "continuity.welcome":"本线程是「连续性」线程（长对话记忆）。每 {0} 个用户回合会额外发起一次 LLM 调用。不适合没有明确目标的日常闲聊。长按空发送可返回普通对话。",
     "rag.welcome":"引用模式已启用 —— 你的来源已载入。提问后，模型只根据这些来源作答，并标出引用的页码；找不到相关内容时会直接拒答。点来源按钮可开启「核对」。长按空白发送按钮可开启连续性。",
+    "rag.ingest.note":"来源正在处理中 —— 可以输入，但暂时无法发送。",
     "continuity.hold.off":"继续按住，为本对话开启连续性…",
     "continuity.hold.on":"继续按住，为本对话关闭连续性…",
     "continuity.hold.new":"继续按住，新建一个连续性线程…",
@@ -5431,6 +5462,12 @@ function wakeIngestMark(key, live){
   else activeIngests.delete(k);
   syncWakeLock();
   try{ if(typeof ragTabGlitterSync === "function") ragTabGlitterSync(); }catch(_){}
+  /* The transient Cite ingest note reads this SAME set, and this is the one statement
+     that changes it — so flip the note here, in the same tick, start and end alike.
+     syncRagIngestNote() only touches its own node: no renderMessages(), no _msgSig, no
+     scroll jump, and nothing written to chat.messages. Guarded: this runs during ingest
+     entry, where a throw would abort the run. */
+  try{ if(typeof syncRagIngestNote === "function") syncRagIngestNote(); }catch(_){}
 }
 async function acquireWakeLock(){
   try{
@@ -9468,10 +9505,29 @@ async function ragSourceRemove(idx){
   if(!chat || !Array.isArray(chat.sources)) return;
   if(idx < 0 || idx >= chat.sources.length) return;
   chat.sources.splice(idx, 1);
+  /* DID THIS REMOVE EMPTY THE BAG? Read it once, before the persist, and only act on the
+     empty case: a vault that still holds rows keeps both its note and this chat in
+     transcript view, exactly as before. */
+  const nowEmpty = (typeof ragVaultIsEmpty === "function") ? ragVaultIsEmpty(chat) : (chat.sources.length === 0);
   await ragSourcesPersist(chat);
   ragVaultRender();
   /* Removing a row can empty the bag, which flips both faces to the locked stop pair. */
   ragRepaintLockFaces();
+  /* LAST SOURCE GONE: the "Cite mode is active — your sources are loaded" note is now a
+     lie. Drop that one row and repaint, so messages.length returns to 0 and the landing
+     page comes back exactly as it does for a brand-new empty Cite chat. The removal is
+     persisted by a SECOND save, because the first one above ran before the filter. */
+  if(nowEmpty){
+    try{
+      if(typeof removeRagWelcomeNote === "function" && removeRagWelcomeNote(chat)){
+        try{ await ragSourcesPersist(chat); }catch(_){}
+        /* renderMessages() re-reads messagesSignature() at its top, so the shrunken
+           length can never leave a stale _msgSig behind. Only the live transcript is
+           repainted — a background chat is left to switchChat()'s own paint. */
+        if(typeof renderMessages === "function" && state && state.activeChatId === chat.id) renderMessages();
+      }
+    }catch(e){ console.warn("[ragSourceRemove] ragWelcome note", e); }
+  }
 }
 /* Rename ONE row. The new name is stored ON THE ROW as `name`; src.id is never
    changed and the original file is never renamed — the bytes on disk keep the name
@@ -9826,6 +9882,10 @@ function ragRepaintLockFaces(){
      remove door, every ingest terminal, newChat and the boot repaint land here, so the
      composer can never stay locked (or stay unlocked) after the vault moved. */
   if(typeof updateComposerPlaceholder === "function") updateComposerPlaceholder();
+  /* The transient Cite ingest note rides the same funnel: every ingest terminal (ready,
+     failed, reread, hash-skip) ends here, so the note is removed the moment the run
+     stops, and a still-running bag keeps it. Display only — nothing is stored. */
+  if(typeof syncRagIngestNote === "function") syncRagIngestNote();
 }
 /* The empty / failed cases were invisible because the two faces are owned by two
    different functions and only ONE of them was being called on the paths that change
@@ -9855,6 +9915,76 @@ function ragSyncFaces(){
      the typing lock and its placeholder must be re-derived here too, not only on the
      ragRepaintLockFaces() funnel. */
   if(typeof updateComposerPlaceholder === "function") updateComposerPlaceholder();
+  if(typeof syncRagIngestNote === "function") syncRagIngestNote();
+}
+
+/* ---------------- Cite ingest note (transient CHROME, never a message) ----------------
+   Answers one question: "is the bag on screen being read right now, and does it have
+   anything to show yet?" True only when the active chat IS a Cite dashboard
+   (ragFacesInScope), its vault is NOT empty (the blank-vault case stays on the landing
+   page and is the typing lock's business, not this note's), and an ingest is live —
+   either a run registered in activeIngests OR a row still carrying
+   RAG_STATUS_INGESTING (a restored run can be marked before the set is warmed).
+
+   NOTHING IS STORED. This is a pure function of live state, re-read on every paint, so
+   the note cannot outlive the run, cannot be replayed on the next launch, and can never
+   enter chat.messages or any wire builder. */
+function ragIngestNoteVisible(chat){
+  try{
+    if(typeof ragFacesInScope !== "function" || !ragFacesInScope(chat)) return false;
+    const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+    if(!c) return false;
+    if(typeof ragVaultIsEmpty !== "function" || ragVaultIsEmpty(c)) return false;
+    if(typeof activeIngests !== "undefined" && activeIngests.size > 0) return true;
+    const rows = (typeof ragSourcesOf === "function") ? ragSourcesOf(c) : [];
+    return rows.some(s => s && s.status === RAG_STATUS_INGESTING);
+  }catch(_){ return false; }
+}
+/* Paint or remove the note WITHOUT rebuilding the transcript. This is the companion
+   renderMessages() can call, and the one wakeIngestMark()/the terminal edges call, so
+   the note flips on the same tick as the run — no renderMessages(), no scroll jump, no
+   _msgSig churn for a node that is not a message. Idempotent.
+
+   TWO HOSTS, because the interesting case lives on the landing page. A Cite chat whose
+   sources were just added has messages.length === 0 and an ingest already running, so
+   the transcript branch is never taken and .msg-wrap does not exist:
+     · transcript showing → append as a SIBLING of .msg-wrap (below the last bubble);
+     · landing page showing → append INSIDE .empty-state. Sibling-of-.empty-state was
+       wrong: that node is height:100% and flex-centred, so a node after it lands below
+       the fold and is never seen.
+   A landing-page render rewrites #messages via innerHTML, which destroys any note with
+   it — renderMessages() calls this again immediately afterwards, so the note is
+   re-created in the same paint rather than left missing. */
+function syncRagIngestNote(){
+  try{
+    const box = document.getElementById("messages");
+    if(!box) return;
+    const want = ragIngestNoteVisible();
+    const existing = box.querySelector(".msg-note-ingest");
+    if(!want){
+      if(existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      return;
+    }
+    /* Pick the host from what is actually rendered. Either one is valid; only the
+       landing page (no .msg-wrap) used to be skipped entirely. */
+    const host = box.querySelector(".msg-wrap") || box.querySelector(".empty-state");
+    if(!host) return;
+    const text = (typeof t === "function") ? t("rag.ingest.note") : "Sources are processing — you can type but cannot send yet.";
+    if(existing){
+      if(existing.textContent !== text) existing.textContent = text;
+      /* A full repaint can leave the note under the WRONG host (landing -> transcript or
+         back). Re-home it rather than leaving it stranded in a stale branch. */
+      if(existing.parentNode !== host) host.appendChild(existing);
+      return;
+    }
+    const n = document.createElement("div");
+    n.className = "msg-note msg-note-ingest";
+    n.setAttribute("role", "status");
+    n.textContent = text;
+    /* Appended last so it reads as the state of the bag rather than a reply. Transient
+       chrome never reorders real rows. */
+    host.appendChild(n);
+  }catch(_){}
 }
 
 /* ============================ RAG verify overlay ============================
@@ -15526,6 +15656,10 @@ function renderMessages(){
         <p>${escapeHtml(sub)}</p>
         ${tip && tip !== tipKey ? `<p class="empty-tip">${escapeHtml(tip)}</p>` : ""}
       </div>`;
+    /* A landing-page render just wiped #messages, so any transient ingest note that was
+       riding the transcript is gone with it. Re-derive: the predicate returns false on
+       an empty vault, so this only clears stale chrome. */
+    if(typeof syncRagIngestNote === "function") syncRagIngestNote();
     return;
   }
   const wrap = document.createElement("div"); wrap.className="msg-wrap";
@@ -15533,6 +15667,10 @@ function renderMessages(){
     wrap.appendChild(renderMessageEl(chat.messages[i], i));
   }
   box.appendChild(wrap);
+  /* Transient Cite ingest note: CHROME, not a row. Painted from live state after every
+     transcript render, and removed by the same call the moment the run ends or the
+     vault empties. It is never pushed into chat.messages, so it is never persisted. */
+  if(typeof syncRagIngestNote === "function") syncRagIngestNote();
   // Welcome chat: show suggestion chips below greeting until first user message
   /* Dummy welcome suggestion chips removed. */
   // 显式动作（新建/切换/发送/重发）→ 强制贴底
