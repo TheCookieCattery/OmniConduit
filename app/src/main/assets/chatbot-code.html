@@ -17806,6 +17806,9 @@ async function sendMessage(){
   if(!text && pendingAttachments.length===0) return;
   let chat = currentChat();
   if(!chat){ newChat(); chat = currentChat(); }
+  /* Stuck-Stop guard: a turn is already running in this chat (including a recovered one
+     that is still registered in activeStreams), so this press must not start a second. */
+  if(activeStreams.has(chat.id) || isStreaming(chat.id)) return;
 
   // Welcome chat without any configured LLM → reply with a canned onboarding tip
   const welcomeMode = chat.isWelcome && !hasConfiguredLLM();
@@ -17854,24 +17857,35 @@ async function sendMessage(){
   chat.messages.push(aiMsg);
   saveState(); renderChatList(); renderMessages(); updateTopBar();
 
-  if(welcomeMode){
-    await sendWelcomeReply(chat, aiMsg);
-    return;
-  }
-  /* RAG: build the ask ONCE for this question and stash it on the chat, so the wire
-     builder reuses the exact same pack instead of disagreeing with this check. The
-     router decides which pages matter; a router "none" means NO answer call at all —
-     the canned reply goes into the bubble and the turn ends here. */
-  if(typeof ragModeChat === "function" && ragModeChat(chat)){
-    let ask = null;
-    try{ ask = await ragBuildAsk(chat, text, sel); }catch(e){ console.warn("[rag ask]", e); }
-    chat._ragAsk = ask ? Object.assign({}, ask, { q: text }) : null;
-    if(!ask || !ask.hit){
-      await ragSendNoHits(chat, aiMsg);
+  /* Stuck-Stop guard: whatever throws between here and streamResponse's own streamEnd
+     (cancelled RAG ask, a throw after the retry loop), this finally clears this chat's
+     activeStreams entry. streamEnd is idempotent (delete on a missing key is a no-op),
+     so the normal end-of-stream call inside streamResponse is unchanged. */
+  try{
+    if(welcomeMode){
+      await sendWelcomeReply(chat, aiMsg);
       return;
     }
+    /* RAG: build the ask ONCE for this question and stash it on the chat, so the wire
+       builder reuses the exact same pack instead of disagreeing with this check. The
+       router decides which pages matter; a router "none" means NO answer call at all —
+       the canned reply goes into the bubble and the turn ends here. */
+    if(typeof ragModeChat === "function" && ragModeChat(chat)){
+      let ask = null;
+      try{ ask = await ragBuildAsk(chat, text, sel); }catch(e){ console.warn("[rag ask]", e); }
+      chat._ragAsk = ask ? Object.assign({}, ask, { q: text }) : null;
+      if(!ask || !ask.hit){
+        await ragSendNoHits(chat, aiMsg);
+        return;
+      }
+    }
+    await streamResponse(chat, aiMsg, sel);
+  }finally{
+    if(activeStreams.has(chat.id)){
+      console.warn("[sendMessage] stream entry left behind; clearing it", chat.id);
+      try{ streamEnd(chat.id); }catch(e){ console.warn("[sendMessage] streamEnd failed", e); }
+    }
   }
-  await streamResponse(chat, aiMsg, sel);
   /* Plan → Code handoff: the first coding turn ran with thinking forced off. Now that it
      is finished, put Code-mode effort at "low" for the next turn. One-shot via the flag,
      so later user turns never overwrite an effort the user picked themselves. A
