@@ -23944,6 +23944,16 @@ function applyPendingLastSession(){
 function applyTheme(){
   document.documentElement.dataset.theme = state.theme;
   applyTextColors();
+  /* Android shell only: repaint the status/navigation bars to this theme so they
+     match --bg (#1f1d1b dark / #faf8f3 light) instead of the platform default.
+     applyTheme() is the single choke point (boot init(), Settings save, import),
+     so this one call covers them all. Missing bridge / detached WebView: ignored. */
+  try {
+    const ui = window.OmniConduitUI;
+    if (ui && typeof ui.setSystemBars === "function") {
+      ui.setSystemBars(state.theme === "dark");
+    }
+  } catch (e) {}
 }
 
 /* ------------------- Message text colours (one hex per role) -------------------

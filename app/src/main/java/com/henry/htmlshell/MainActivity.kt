@@ -8,6 +8,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
@@ -16,6 +17,7 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
 import android.view.View
+import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -30,6 +32,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
@@ -363,6 +366,38 @@ class MainActivity : ComponentActivity() {
         webView.addJavascriptInterface(object {
             @android.webkit.JavascriptInterface
             fun readSplashAnimation(): Boolean = splashAnimationOn
+
+            /* JS API: window.OmniConduitUI.setSystemBars(isDark) -> void
+               Repaints the status and navigation bars to the page's OWN theme
+               (#1f1d1b dark / #faf8f3 light) and flips the icon polarity to match.
+               Called from the page's applyTheme(), which is the one choke point for
+               boot, Settings save and import — native never reads the theme itself,
+               because state.theme lives in the page's localStorage blob.
+               Stays non-edge-to-edge on purpose: bars are painted colours under the
+               title-bar flags, the content keeps its insets, and nothing calls
+               setDecorFitsSystemWindows(false). */
+            @android.webkit.JavascriptInterface
+            fun setSystemBars(isDark: Boolean) {
+                // Called on the JS bridge thread; Window is main-thread only.
+                runOnUiThread {
+                    val window = this@MainActivity.window
+                    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                    window.clearFlags(
+                        WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+                    )
+                    val barColor = if (isDark) 0xFF1F1D1B.toInt() else 0xFFFAF8F3.toInt()
+                    window.statusBarColor = barColor
+                    window.navigationBarColor = barColor
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !isDark
+                        // Bar-level appearance flag only exists from API 27 (O).
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            isAppearanceLightNavigationBars = !isDark
+                        }
+                    }
+                }
+            }
         }, "OmniConduitUI")
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.settings.javaScriptEnabled = true
