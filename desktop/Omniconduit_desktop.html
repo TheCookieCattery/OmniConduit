@@ -8556,10 +8556,21 @@ function deleteChat(id){
     state.activeChatId = nextSame ? nextSame.id : (state.chats[0]?.id || null);
     if(nextSame) setActiveIdForMode(dyingMode, nextSame.id);
   }
-  if(!state.activeChatId){
-    if(hasConfiguredLLM()) newChat();
-    else { createWelcomeChat(); renderChatList(); renderMessages(); updateTopBar(); }
-  } else { saveState(); renderChatList(); renderMessages(); updateTopBar(); }
+  /* A deleted chat must be replaced by a chat that still EXISTS, of ANY mode — never
+     by a fresh one. newChat() mints in currentModeKey() (appMode, usually "general"),
+     so the old "no active id -> newChat()" branch minted a blank general chat whenever
+     the dying chat happened to be the last one of its mode, even with chats of other
+     modes still in the list. The nextSame line above only re-points the dying mode's
+     own tab, so a cross-mode fallback (chats[0]) left that tab's slot null here.
+     Mint ONLY when the workspace is genuinely empty after the removal. */
+  if(state.activeChatId){
+    const ac = state.chats.find(c => c.id === state.activeChatId);
+    if(ac && !getActiveIdForMode(normalizeChatMode(ac.mode))) setActiveIdForMode(normalizeChatMode(ac.mode), ac.id);
+  }
+  if(state.chats.length){
+    saveState(); renderChatList(); renderMessages(); updateTopBar();
+  }else if(hasConfiguredLLM()){ newChat(); }
+  else { createWelcomeChat(); renderChatList(); renderMessages(); updateTopBar(); }
   // Drop the disk index row too, or the next launch resurrects this chat: the C5c
   // merge in chatHydrateEmptyFromDiskOnce() re-pushes any index id missing from
   // state.chats. Same helper runNukeADelete() uses — no second index writer. The
@@ -8600,10 +8611,18 @@ function deleteChatSilent(id, opts){
     state.activeChatId = nextSame ? nextSame.id : (state.chats[0]?.id || null);
     if(nextSame) setActiveIdForMode(dyingMode, nextSame.id);
   }
-  if(!state.activeChatId){
-    if(hasConfiguredLLM()) newChat();
-    else { createWelcomeChat(); renderChatList(); renderMessages(); updateTopBar(); }
-  } else { saveState(); renderChatList(); renderMessages(); updateTopBar(); }
+  /* Same rule as deleteChat above: fall back to an existing chat of any mode, and mint
+     only when the workspace is genuinely empty after the removal. Nuke A deletes a
+     BATCH, so "empty" is decided per removal here too; on the final removal of a
+     workspace-wide wipe exactly one replacement is created, by the last call. */
+  if(state.activeChatId){
+    const ac = state.chats.find(c => c.id === state.activeChatId);
+    if(ac && !getActiveIdForMode(normalizeChatMode(ac.mode))) setActiveIdForMode(normalizeChatMode(ac.mode), ac.id);
+  }
+  if(state.chats.length){
+    saveState(); renderChatList(); renderMessages(); updateTopBar();
+  }else if(hasConfiguredLLM()){ newChat(); }
+  else { createWelcomeChat(); renderChatList(); renderMessages(); updateTopBar(); }
   // Index drop. runNukeADelete() is the caller that already rebuilds the index once
   // for the whole batch right after its loop, so it passes batchIndex:true and no
   // per-chat write happens here — that keeps Nuke A at exactly one index write.
