@@ -9695,7 +9695,8 @@ function ragEmptyVaultClose(){
      "none"  — every row ready (or not RAG at all): plain send triangle
      "lock"  — the bag cannot answer right now, but that is NOT an error: empty, still
                ingesting, or a plain failure. The send press is inert and invisible:
-               the square and the Source ring are the BLOCKER's alone.
+               the square is never the blocker's, but the Source ring lights for the
+               EMPTY case only (see ragSourceNeedsGlitter).
      "stop"  — showIngestBlocker() accepted a row: auto-resume already tried and failed.
 
    Every face keeps the send inert exactly as before; only the PAINT is gated, so a
@@ -9712,12 +9713,26 @@ function ragLockFace(chat){
     return "none";
   }catch(_){ return "none"; }
 }
-/* Source glitter: the ring is the blocker's light and nothing else. A ready bag, an empty
-   bag, a bag that is ingesting and a bag that merely failed all stay unlit — the ring is
-   only ever a "this needs you, resume has given up" signal.
-   It rides ragLockFace() so the two can never disagree: "stop" is the one lit face. */
+/* Source glitter: TWO states light the ring, and nothing else does.
+     · "stop" — the blocker's light: a row auto-resume already gave up on.
+     · "lock" because the bag is EMPTY — there is no source to read and no progress to
+       wait for; the door that fixes it is this button, so it flashes. This is the
+       pre-6bb5904 empty-vault behaviour, restored: that commit moved emptiness out of
+       "stop" to keep the send face honest, which left an empty bag locked and silent.
+   A ready bag, a bag that is ingesting, and a bag that merely failed all stay unlit:
+   those are either working or the row's own business.
+   It still rides ragLockFace() so the predicate can never disagree with the face; the
+   send face itself is unchanged — it keeps painting "lock" for an empty bag. */
 function ragSourceNeedsGlitter(chat){
-  return ragLockFace(chat) === "stop";
+  const face = ragLockFace(chat);
+  if(face === "stop") return true;
+  if(face !== "lock") return false;
+  /* "lock" is shared by empty / failed / unready, so emptiness is re-read here rather
+     than widening ragLockFace() and turning the send square into a "stop". */
+  try{
+    const c = chat || ((typeof currentChat === "function") ? currentChat() : null);
+    return ragVaultIsEmpty(c);
+  }catch(_){ return false; }
 }
 /* The two locked faces. Kept next to ragLockFace so the icons and the branch can
    never drift apart.
@@ -9762,7 +9777,8 @@ function ragTabNeedsGlitter(){
 }
 /* RAG tab ring. The tab's own progress light, not a copy of the Source button's lock
    ring: it uses ragTabNeedsGlitter() (a live run only), while #webSearchBtn keeps
-   ragSourceNeedsGlitter() (the blocker face only). Same class, same keyframes, same palette.
+   ragSourceNeedsGlitter() (the blocker face, or an empty vault). Same class, same
+   keyframes, same palette.
 
    TWO entry points keep it in step with the set:
      · wakeIngestMark() calls it directly, on both add and remove, so the ring flips in the
