@@ -2749,6 +2749,89 @@ const RAG_PDF_VISION_SYS = [
 ].join("\n");
 const RAG_PDF_VISION_USR = "Transcribe this page and describe every picture on it.";
 
+/* ================= TEMPORARY DIAGNOSTICS — REMOVE AFTER TRIAGE =================
+   Every line in this block and every "[VISION-DEBUG]" log site exists only to expose what
+   the vision call actually sends and receives. Nothing here changes behaviour: the
+   helpers are pure, and each call site only logs. Delete this block and grep for
+   "[VISION-DEBUG]" to remove all of it.
+
+   WHY IT IS NEEDED. An image ingest is reporting "no text" while the PDF path works on
+   the same model. The three candidate causes are distinguishable only by values that are
+   not currently printed:
+     · a bad data-URL media type   -> urlHead shows "data:application/octet-stream;…";
+     · a provider/model that takes text only -> reqShape shows text-only, or the provider
+       returns 400/empty with err/raw showing why;
+     · an error still being swallowed -> err is non-empty while raw is empty.
+*/
+/* One line per vision attempt, tagged so the image and PDF calls can be diffed. Never
+   logs the base64 body, never logs the API key. `dataUrl` is either the caller's string
+   or the {url,detail} part ONE-shape. */
+function visionDebugLog(stage, info){
+  try{
+    const o = Object.assign({ stage }, info || {});
+    console.log("[VISION-DEBUG] " + JSON.stringify(o));
+  }catch(e){ console.log("[VISION-DEBUG] log failed", stage); }
+}
+/* The media type and the header of a data URL, plus its byte size — enough to tell a real
+   image from an octet-stream label without dumping megabytes. */
+function visionDebugUrl(url){
+  const s = String(url == null ? "" : url);
+  const comma = s.indexOf(",");
+  const head = comma >= 0 ? s.slice(0, comma) : s.slice(0, 80);
+  const b64 = comma >= 0 ? s.slice(comma + 1) : "";
+  /* The first bytes of the PAYLOAD prove what the header claims. */
+  let magic = "";
+  try{
+    const bin = typeof atob === "function" ? atob(b64.slice(0, 16)) : "";
+    const codes = [];
+    for(let i = 0; i < Math.min(8, bin.length); i++) codes.push(bin.charCodeAt(i).toString(16).padStart(2, "0"));
+    magic = codes.join(" ");
+  }catch(e){ magic = "undecodable"; }
+  return {
+    urlHead: s.slice(0, 80),
+    mediaType: head.replace(/^data:/, "").replace(/;base64$/, ""),
+    isImageType: /^image\//i.test(head.replace(/^data:/, "")),
+    chars: s.length,
+    magic,
+  };
+}
+/* What the provider config knows. Absence of a capability flag is itself the answer: this
+   build has no per-model vision gate (see the note at oneShotLLM), so a model that cannot
+   see still receives the image and simply replies without using it. */
+function visionDebugProvider(modelId){
+  try{
+    const [provider, model] = String(modelId || "").split("::");
+    const cfg = (typeof getProviderCfg === "function") ? getProviderCfg(provider) : null;
+    const known = (typeof getAllModels === "function") ? getAllModels() : [];
+    const row = known.find(m => m && m.id === modelId) || null;
+    return {
+      modelId, provider, model,
+      cfgFound: !!cfg,
+      baseHost: cfg ? String(cfg.base || "").replace(/^https?:\/\//, "").split("/")[0] : "",
+      hasKey: !!(cfg && cfg.key),
+      modelRow: row ? { label: row.label || "", provider: row.provider, model: row.model,
+                        fields: Object.keys(row) } : null,
+      visionFlag: row && typeof row.supportsVision !== "undefined" ? row.supportsVision : "no-such-field",
+    };
+  }catch(e){ return { modelId, error: (e && e.message) || String(e) }; }
+}
+
+/* The failure CAUSE as one readable clause, for the source's `error` field and the page's
+   situating note. `why` is the exact error message when the call threw, or one of the
+   three no-text answers. `dataUrl` is the string that was actually sent, so the media
+   type is on the record: "data:image/jpeg;base64,…" versus "data:application/octet-stream,…"
+   is the difference between a vision problem and a labelling problem.
+   Pure: it only reads its arguments, so the success path is untouched. */
+function ragVisionWhyText(why, dataUrl){
+  const w = String(why == null ? "" : why).trim() || "vision failed";
+  const u = String(dataUrl == null ? "" : dataUrl);
+  /* Long enough to show "data:image/jpeg;base64," and a few payload chars. */
+  const head = u.slice(0, 60);
+  return w + ". Data URL starts with: " + (head || "(empty)");
+}
+/* ================= END TEMPORARY DIAGNOSTICS ================= */
+
+
 /* ---------------- Continuity (patch 1: settings + flag only) ----------------
    Continuity is a FLAG on a general chat, never a 4th mode: chat.continuityEnabled
    plus chat.mode === "general". A mode string like "continuity" is forbidden —
@@ -12085,6 +12168,82 @@ async function ragHashOf(text){
   for(let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return "djb2_" + (h >>> 0).toString(16) + "_" + s.length;
 }
+/* ---- Is this stored file an IMAGE? (MIME is not enough) ------------------------------
+   The old test was the blob MIME alone (/^image\//i). A file added with an empty
+   `file.type` (an extension-less capture, an MVIMG_*.jpg whose type the picker did not
+   fill, a blob whose type the bridge dropped) failed that test, fell through to
+   blob.text() and was handed to ragSplitPages — which reads the COMPRESSED bytes as
+   UTF-8 and cuts them into ~1500-unit pages. That is the "27,000 pages of junk" row.
+
+   Three independent signals, any one of which is enough:
+     1. the row/file MIME (unchanged behaviour, image/* wins as before);
+     2. the name's extension, read off the ORIGINAL name when it has one — the saved
+        fileRef is "Photo.png.bin", so the .bin tail is stripped first, exactly as
+        verifyVaultNameFromFile does for filetype;
+     3. the first bytes of the blob — the same magic numbers browsers use. This is what
+        catches an MVIMG_-style name with no extension AND no MIME.
+   A document type is honoured from the ROW's filetype and from a .pdf/.docx name, so a
+   PDF renamed to .jpg still takes the page loop. The sniff is advisory in one direction
+   only — it never turns an image into something else. */
+const RAG_IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|jfif)$/i;
+/* The extension of a stored source, looked up on the original name first. "" when none.
+   "Report.pdf.bin" -> strip .bin -> "Report.pdf" -> "pdf". A leading dot is a hidden
+   file, not an extension. */
+function ragSourceExtOf(src, storedName){
+  const candidates = [];
+  if(src && src.originalName) candidates.push(String(src.originalName));
+  if(storedName) candidates.push(String(storedName));
+  if(src && src.fileRef && String(src.fileRef) !== String(storedName || "")) candidates.push(String(src.fileRef));
+  for(const raw of candidates){
+    const seg = raw.split(/[\\/]/).pop() || "";
+    const body = seg.replace(/\.bin$/i, "");
+    const m = body.match(/\.([A-Za-z0-9]{1,12})$/);
+    /* A dot at position 0 belongs to the name, not to an extension. */
+    if(m && m.index > 0) return m[1].toLowerCase();
+  }
+  return "";
+}
+/* The image MIME the FIRST BYTES prove, or "" when they prove nothing. Only the
+   uncompressed signatures are read: PNG 8-byte, JPEG SOI (FF D8 FF), WebP RIFF....WEBP,
+   GIF87a/GIF89a, BMP "BM". */
+async function ragSniffImageMime(blob){
+  try{
+    /* Only slice() is guarded: arrayBuffer() lives on the SLICE, and a guard that asked
+       the blob itself (typeof blob.arrayBuffer) rejected every real Blob. */
+    if(!blob || typeof blob.slice !== "function") return "";
+    const head = await blob.slice(0, 12).arrayBuffer();
+    const b = new Uint8Array(head);
+    if(b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47
+       && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png";
+    if(b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+    if(b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
+       && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
+    if(b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38
+       && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61) return "image/gif";
+    if(b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) return "image/bmp";
+  }catch(e){ console.warn("[ragSniffImageMime]", e); }
+  return "";
+}
+/* True when this source must take the ONE-image path. Decided in this order so real
+   documents keep their own branch:
+     · MIME image/*          -> image (unchanged, first as before);
+     · MIME pdf / docx       -> NOT an image, whatever the name says;
+     · extension is an image -> image;
+     · magic bytes say image -> image;
+     · otherwise             -> not an image (text path / pdf branch decide).
+   A document type is honoured from the ROW's filetype and from a .pdf/.docx name, so a
+   PDF renamed to .jpg still takes the page loop and a real .png never reaches mammoth.
+   The magic bytes are read only when the cheap tests did not already answer. */
+async function ragSourceIsImage(src, blob, name){
+  const mime = String((blob && blob.type) || (src && src.mime) || "").toLowerCase();
+  if(/^image\//i.test(mime)) return true;
+  const declared = String((src && src.filetype) || "").toLowerCase();
+  if(declared === "pdf" || declared === "docx") return false;
+  if(/\.(pdf|docx)(\.bin)?$/i.test(String(name || ""))) return false;
+  if(RAG_IMAGE_EXT_RE.test("." + ragSourceExtOf(src, name))) return true;
+  /* No usable name: the bytes decide. This is the MVIMG / extension-less case. */
+  return !!(await ragSniffImageMime(blob));
+}
 /* Read a stored file source back as text (or as an image for the vision pass).
    `modelId` and `signal` are threaded in only for the PDF path, which needs a vision
    call per page. `ctx` is the incremental-persistence context, also PDF-only:
@@ -12158,10 +12317,41 @@ async function ragReadSourceFile(src, modelId, signal, ctx){
     out.mime = mime || "application/octet-stream";
     /* An image source is always whole-read: it becomes ONE data URL, so the chunked door
        has nothing to give it. A very large image is out of scope here — it is not a PDF,
-       and the row will say so rather than silently taking a half-built path. */
-    if(/^image\//i.test(out.mime)){
+       and the row will say so rather than silently taking a half-built path.
+       WHICH source is an image is decided by ragSourceIsImage: MIME, then extension, then
+       magic bytes. The MIME test used to stand alone here, which sent an extension-less
+       PNG/JPG with no type into blob.text() and then into ragSplitPages. */
+    const isImageSrc = await ragSourceIsImage(src, blob, name);
+    /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+    console.log("[RESUME-DEBUG] image test:", {
+      mime: out.mime, isImageSrc, ext: ragSourceExtOf(src, name), name
+    });
+    if(isImageSrc){
       if(!blob){ out.error = "image too large to load whole (" + Number(probe.size || 0) + " bytes)"; return out; }
-      out.image = await blobToDataUrlLocal(blob);
+      /* THE DATA URL MUST CARRY AN IMAGE MEDIA TYPE. A provider refuses or ignores
+         "data:application/octet-stream;base64,…" — the bytes are right but the label
+         says "not a picture". The PDF path never has this problem: its canvas always
+         produces data:image/jpeg. Here the type is whatever blob.type / src.mime carried,
+         which for an extension-less or bridge-restored file can be "" or a generic type.
+         So the real image MIME is decided the same way the classification was: the
+         declared type if it is already image/*, else the magic bytes, else jpeg (the
+         provider's most universally accepted type). The base64 body is never re-encoded;
+         only the label is corrected. */
+      const declaredImg = String((blob && blob.type) || (src && src.mime) || "");
+      let imgMime = /^image\//i.test(declaredImg) ? declaredImg.toLowerCase() : "";
+      if(!imgMime) imgMime = (await ragSniffImageMime(blob)) || "image/jpeg";
+      out.imageMime = imgMime;
+      /* READ THE BYTES FIRST, THEN BUILD THE URL. This used to call blobToDataUrlLocal(blob,
+         imgMime), which relied on a second optional-argument overload of that name. The file
+         ALSO declares a one-argument blobToDataUrlLocal further down, and in a classic
+         <script> the LATER function declaration wins the hoisted binding — so the one-arg
+         version ran, ignored imgMime, and returned whatever FileReader reported:
+         "data:application/octet-stream;base64,/9j/…". DeepSeek rejected it with 400
+         "unsupported image" even though the bytes were a valid JPEG. Building the URL here
+         removes the dependency on which overload wins: the media type is decided by this
+         code and nothing else can overwrite it. */
+      const buf = await blob.arrayBuffer();
+      out.image = "data:" + imgMime + ";base64," + bytesToBase64Local(new Uint8Array(buf));
       out.ok = true;
       return out;
     }
@@ -12366,6 +12556,14 @@ async function ragReadSourceFile(src, modelId, signal, ctx){
         /* Render worked. A vision throw still keeps the JPEG on the failed page. */
         let transcript = "";
         let ok = false;
+        /* [VISION-DEBUG] TEMPORARY — the PDF page call, for comparison with image.request. */
+        visionDebugLog("pdf.request", Object.assign(
+          { modelId, page: n, prompt: "RAG_PDF_VISION_SYS", imagesLen: 1 },
+          visionDebugUrl(jpeg),
+          visionDebugProvider(modelId)
+        ));
+        const _vdpT0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+        let _vdpErr = "";
         try{
           transcript = await oneShotLLM(modelId, RAG_PDF_VISION_SYS, RAG_PDF_VISION_USR, signal, {
             think:"off", effort:"low", noStream:true, images:[jpeg],
@@ -12373,8 +12571,19 @@ async function ragReadSourceFile(src, modelId, signal, ctx){
           });
           ok = true;
         }catch(e){
+          _vdpErr = (e && (e.message || e.name)) || String(e);
           pages.push(ragPdfFailedPage(n, "vision failed", jpeg));
         }
+        /* [VISION-DEBUG] TEMPORARY — the PDF page reply. */
+        visionDebugLog("pdf.response", {
+          page: n,
+          threw: !!_vdpErr,
+          err: _vdpErr,
+          ms: Math.round(((typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()) - _vdpT0),
+          rawLen: String(transcript == null ? "" : transcript).length,
+          rawHead: String(transcript == null ? "" : transcript).slice(0, 200),
+          refusal: ragPdfReplyIsNoImage(transcript),
+        });
         transcript = String(transcript || "").trim();
         if(ok){
           /* The JPEG did not reach the model: it refused for want of an image. That is a
@@ -12866,10 +13075,37 @@ function ragPdfReplyIsNoImage(text){
   if(/[0-9"“”]/.test(s)) return false;
   return true;
 }
-function blobToDataUrlLocal(blob){
+/* Bytes -> base64, chunked so a large image cannot blow the argument limit of
+   String.fromCharCode.apply. Its OWN name on purpose: the two blobToDataUrlLocal
+   declarations in this file shadow each other, and a helper that decides a media type must
+   not depend on which of them wins. */
+function bytesToBase64Local(bytes){
+  const u8 = (bytes instanceof Uint8Array) ? bytes : new Uint8Array(bytes || []);
+  const CHUNK = 0x8000;
+  let bin = "";
+  for(let i = 0; i < u8.length; i += CHUNK){
+    bin += String.fromCharCode.apply(null, u8.subarray(i, i + CHUNK));
+  }
+  return btoa(bin);
+}
+/* Blob -> data URL. `mime` is OPTIONAL and only changes the LABEL: when given, it is
+   forced into the "data:<mime>;base64," prefix, because a FileReader reports the blob's
+   own type and a blob stored with no type yields "data:application/octet-stream;…" —
+   which a vision provider will not treat as a picture. Callers that omit it (the chat
+   attachment path) keep the exact previous behaviour.
+   NOTE: this file declares blobToDataUrlLocal twice; in practice the one-argument
+   declaration later in the script is the live binding, so do not rely on the `mime`
+   argument here — the image path builds its own URL (see ragReadSourceFile). */
+function blobToDataUrlLocal(blob, mime){
   return new Promise((res, rej)=>{
     const r = new FileReader();
-    r.onload = ()=>res(String(r.result || ""));
+    r.onload = ()=>{
+      const url = String(r.result || "");
+      if(!mime) { res(url); return; }
+      /* Replace only the media-type segment of the data URL header. */
+      const m = url.match(/^data:[^,]*,(.*)$/s);
+      res(m ? ("data:" + mime + ";base64," + m[1]) : url);
+    };
     r.onerror = rej;
     r.readAsDataURL(blob);
   });
@@ -13142,14 +13378,28 @@ async function ragIngestSource(chat, src, opts){
       ? ("pdf:" + prebuiltPages.length + ":" + String(src.fileRef || src.name))
       : (imageDataUrl ? ("img:" + imageDataUrl.length + ":" + (src.fileRef || src.name)) : original);
     const hash = await ragHashOf(hashInput);
+    /* THE HASH SKIP MUST NOT RE-AFFIRM A FAILED IMAGE. The image hash is
+       "img:<dataUrl length>:<fileRef>", which is identical on every attempt, so after a
+       failed vision call the plain match below would return "ready" forever and vision
+       would never run again. An IMAGE row therefore only skips when its single page was
+       actually read (no notRead, and text on it). PDF rows keep the exact previous test —
+       their notRead pages are already handled by the resume/reread machinery. */
+    const isImageRow = !!imageDataUrl;
+    const imagePageRead = (()=>{
+      if(!isImageRow) return true;
+      const p0 = Array.isArray(src.pages) ? src.pages[0] : null;
+      if(!p0 || p0.notRead) return false;
+      return ragCountUnits(p0.text) > 0;
+    })();
     /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
     console.log("[RESUME-DEBUG] hash skip check:", {
       srcHash: src.hash, computedHash: hash, hashEqual: src.hash === hash,
       statusHashReady: src.statusHashReady,
       pagesLen: Array.isArray(src.pages) ? src.pages.length : 0,
-      willSkip: src.hash === hash && src.statusHashReady === true && Array.isArray(src.pages) && src.pages.length
+      isImageRow, imagePageRead,
+      willSkip: src.hash === hash && src.statusHashReady === true && Array.isArray(src.pages) && src.pages.length && imagePageRead
     });
-    if(src.hash === hash && src.statusHashReady === true && Array.isArray(src.pages) && src.pages.length){
+    if(src.hash === hash && src.statusHashReady === true && Array.isArray(src.pages) && src.pages.length && imagePageRead){
       /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
       console.log("[RESUME-DEBUG] EARLY RETURN: whole-document hash skip — the PDF loop will NOT run. " +
         "EXIT: hash skip (already whole) -> true");
@@ -13189,28 +13439,107 @@ async function ragIngestSource(chat, src, opts){
       src.image = imageDataUrl;
       // One image is one page: the counter is 1/1 from the start of the vision pass.
       ragIngestProgress(src, { page: 1, total: 1 });
-      // ONE vision pass writes a verbatim transcript. No summary in that pass.
+      /* ONE vision pass, and it is the SAME job a PDF page gets: RAG_PDF_VISION_SYS is
+         "transcribe the page, then describe every picture under its own [image] marker".
+         The old inline prompt only transcribed, so a chart or a photograph in a PNG came
+         back as a caption-less blob or as FIGURE. A standalone image is a page without a
+         text layer, which is exactly the case that prompt was written for.
+
+         FAILURE IS RECORDED, NOT SWALLOWED. This used to be `catch(e){ transcript = "" }`
+         followed by an unconditional `figure:true`, so a provider error, an empty reply and
+         a genuine picture were the same page — and the row was still marked ready with
+         statusHashReady = true, which made the hash skip above return early on every later
+         attempt and never call vision again. Now a call that threw, a reply with no words,
+         and a "no image was provided" refusal all produce the SAME notRead page the PDF
+         loop produces, and the ready/hash flags below are withheld unless real text
+         landed. The PDF branch itself is untouched. */
       let transcript = "";
+      let visionWhy = "";               // "" = not attempted or OK; else the failure reason
+      /* [VISION-DEBUG] TEMPORARY — the request half of the image vision call. */
+      visionDebugLog("image.request", Object.assign(
+        { modelId, prompt: "RAG_PDF_VISION_SYS", imagesLen: 1 },
+        visionDebugUrl(imageDataUrl),
+        visionDebugProvider(modelId)
+      ));
+      const _vdT0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+      let _vdErr = "";
       try{
-        const vsys = [
-          "Transcribe the text on this page EXACTLY as it appears.",
-          "Do not summarise, do not explain, do not add commentary.",
-          "The transcript is the only output. If the page has no words at all, output exactly: FIGURE"
-        ].join("\n");
-        const vusr = "Transcribe this page verbatim.";
-        transcript = await oneShotLLM(modelId, vsys, vusr, signal, {
+        transcript = await oneShotLLM(modelId, RAG_PDF_VISION_SYS, RAG_PDF_VISION_USR, signal, {
           think:"off", effort:"low", noStream:true, images:[imageDataUrl],
           onUsage: (u)=>ragAccumulateUsage(src, u, modelId)
         });
-      }catch(e){ transcript = ""; }
+      }catch(e){
+        /* A throw is a vision failure — no model, bad key, provider error, network. It is
+           kept as its own case so the row can say WHY, and so it is never mistaken for a
+           picture page. The EXACT message is what the row now reports, rather than the
+           generic "vision failed". */
+        transcript = "";
+        _vdErr = (e && (e.message || e.name)) || String(e);
+        visionWhy = _vdErr || "vision failed";
+        console.warn("[ragIngestSource] image vision call", e);
+      }
+      /* [VISION-DEBUG] TEMPORARY — the response half. `raw` is the untrimmed reply. */
+      visionDebugLog("image.response", {
+        threw: !!_vdErr,
+        err: _vdErr,
+        ms: Math.round(((typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()) - _vdT0),
+        rawLen: String(transcript == null ? "" : transcript).length,
+        rawHead: String(transcript == null ? "" : transcript).slice(0, 200),
+        refusal: ragPdfReplyIsNoImage(transcript),
+        figureOnly: /^FIGURE$/i.test(String(transcript || "").trim()),
+        words: ragCountUnits(String(transcript || "").trim()),
+      });
+      /* Keep the RAW reply before the normalisation below overwrites it: an empty return
+         and a refusal are different causes and the row must name the right one. */
+      const _vdRaw = String(transcript == null ? "" : transcript).trim();
       transcript = String(transcript || "").trim();
-      const words = ragCountUnits(transcript) > 0 && !/^FIGURE$/i.test(transcript);
-      src.pages[0].transcript = transcript;
-      src.pages[0].figure = !words;
-      src.pages[0].text = words ? transcript : "";
-      // A page with no words is figure true and transcript FIGURE.
-      if(!words) src.pages[0].transcript = "FIGURE";
-      original = words ? transcript : "";
+      /* Reuse the PDF loop's refusal test so "the model never saw an image" is detected
+         identically on both paths. Checked only when the call returned, because a throw is
+         already a failure. */
+      if(!visionWhy && ragPdfReplyIsNoImage(transcript)){
+        visionWhy = "no-image refusal: the model replied that no page image was provided (" +
+          transcript.slice(0, 120) + ")";
+        transcript = "";
+      }
+      /* "FIGURE" alone is not a transcript: with the graph+text prompt it means the model
+         saw the picture and described nothing, which is exactly the page state a used-up
+         retry belongs to. Treated as a read picture, never as text. */
+      if(/^FIGURE$/i.test(transcript)) transcript = "";
+      const words = ragCountUnits(transcript) > 0;
+      if(!words && !visionWhy){
+        /* The call returned, but nothing usable came back. Not an exception, still not a
+           page that can answer: recorded as not-read for the same reason. WHICH kind of
+           nothing is named here — an empty return, a bare FIGURE, or text that survived
+           trimming but carries no units. */
+        visionWhy = /^FIGURE$/i.test(_vdRaw) ? "FIGURE reply"
+          : (_vdRaw ? "returned no words (reply length " + _vdRaw.length + ")" : "empty return");
+      }
+      const imgPage = src.pages[0];
+      if(visionWhy){
+        /* THE NOT-READ PAGE. Same shape as ragPdfFailedPage: text empty, figure true, the
+           reason stated, and notRead set — which is what the pack, the index, the vault
+           row and Reread failed all key on. */
+        imgPage.text = "";
+        imgPage.transcript = "FIGURE";
+        imgPage.figure = true;
+        imgPage.imageFailedText = ragVisionWhyText(visionWhy, imageDataUrl);
+        imgPage.notRead = true;
+        imgPage.notReadWhy = visionWhy;
+        /* The situating note is what Chat Debug Mode prints per page, so the cause and the
+           data-URL head are visible there. Set here, before the gloss pass: a not-read page
+           has no text, so the gloss pass has nothing to say about it and never overwrites
+           this line. */
+        imgPage.situating = imgPage.imageFailedText;
+        src.imageFailed = true;
+      }else{
+        imgPage.text = transcript;
+        imgPage.transcript = transcript;
+        imgPage.figure = false;
+        delete imgPage.notRead;
+        delete imgPage.notReadWhy;
+        delete src.imageFailed;
+        original = transcript;
+      }
     }else{
       src.pages = ragSplitPages(original, { kind: src.kind });
       /* Plain text / docx / markdown: the splitter runs on the whole text at once and
@@ -13230,7 +13559,14 @@ async function ragIngestSource(chat, src, opts){
     }
 
     // --- one gloss pass, then the code-built index ---
-    if(modelId && src.pages.length){
+    /* An image whose vision pass produced nothing has no text, so the gloss call has
+       nothing to describe and would only overwrite the CAUSE this branch just wrote into
+       the page's situating note with a generic model line. The gloss pass is therefore
+       skipped for that one row. Every other source — including a healthy image — still
+       runs it exactly as before. */
+    const _imageNotReadForGloss = !!imageDataUrl && Array.isArray(src.pages) &&
+      src.pages.some(p => p && p.notRead);
+    if(modelId && src.pages.length && !_imageNotReadForGloss){
       try{ await ragGlossPass(src, modelId, signal, { onUsage: (u)=>ragAccumulateUsage(src, u, modelId) }); }
       catch(e){ console.warn("[ragIngestSource] gloss pass", e); }
     }
@@ -13259,7 +13595,55 @@ async function ragIngestSource(chat, src, opts){
     }
     ragRebuildIndex(src);
 
+    /* ---- AN IMAGE WHOSE VISION CALL FAILED IS NOT READY --------------------------
+       A text source is ready when it has pages, and a PDF is ready when ANY page was
+       read. An image is one page, so "no text on that page" means the ingest produced
+       nothing the corpus can answer from. Marking it ready would (a) hide the failure
+       behind a normal row and (b) set statusHashReady = true, which the hash skip above
+       reads on the next attempt. So it is stored as FAILED with a message that names the
+       door — the row's own Reread, which re-runs exactly this branch. Nothing is invented
+       and no text is written.
+       Only rows that went through the image branch are affected; the PDF and text paths
+       reach this line with the same value they always had. */
+    const imageNotRead = !!imageDataUrl && Array.isArray(src.pages) && src.pages.length > 0 &&
+      src.pages.some(p => p && p.notRead);
+    if(imageNotRead){
+      /* The failure keeps its page (so the cite number and the picture survive) but the row
+         states what happened, and the hash flags stay false so the next ingest retries. */
+      src.status = RAG_STATUS_FAILED;
+      /* The row states the cause AND the data URL that was sent, in the same wording as
+         the page's situating line, so Chat Debug Mode's error row and the per-page note
+         agree. notRead / failed status and the Reread suggestion are unchanged. */
+      const whyText = (src.pages[0] && src.pages[0].imageFailedText) ||
+        ragVisionWhyText((src.pages[0] && src.pages[0].notReadWhy), imageDataUrl);
+      src.error = "Image could not be read: " + whyText +
+        " Use Reread in the source vault to try again.";
+      src.statusHashReady = false;
+      src.ingestedAt = Date.now();
+      delete src.resumable;
+      ragPdfDropProgressPages(src);
+      ragKeepProgressAsIngestTotals(src);
+      ragClearProgress(src);
+      await ragSourcesPersist(chat);
+      if(!opts || opts.render !== false) ragVaultRender();
+      /* [RESUME-DEBUG] temporary — remove with the rest of the RESUME-DEBUG lines. */
+      console.log("[RESUME-DEBUG] ragIngestSource EXIT: IMAGE NOT READ", {
+        id: src.id, notReadWhy: src.pages[0] && src.pages[0].notReadWhy, status: src.status
+      });
+      ragRepaintLockFaces();
+      return false;
+    }
+    /* READY, TEXT PATH AND PDF. ragPdfSyncProgressPages is what promotes statusHashReady
+       from the done list. It agrees with the flag for a PDF (one progressPages entry per
+       page) but NOT for a single-page source: an empty done list is not "covers". It is
+       therefore not called for an image, whose hash-skip guard reads the page itself
+       (imagePageRead) instead of a counts-based done list. The PDF/text call is unchanged. */
+    if(!imageDataUrl) ragPdfSyncProgressPages(src);
+    delete src.imageFailed;
+
     src.status = RAG_STATUS_READY;
+    /* A row that got here has real text on every page it claims, so the image guard and
+       the PDF machinery can both trust the flag. */
     src.statusHashReady = true;
     src.ingestedAt = Date.now();
     src.error = "";
@@ -13267,8 +13651,10 @@ async function ragIngestSource(chat, src, opts){
     /* THE DONE LIST SURVIVES ONLY A SUCCESSFUL RUN. On a ready row it is the set of pages
        that are read, so the hash skip above can answer "fully done?" with a page count
        instead of a stale flag. A pages edit that removes rows shrinks it (and drops the
-       ready flag) so the next ingest re-reads what is missing. */
-    ragPdfSyncProgressPages(src);
+       ready flag) so the next ingest re-reads what is missing.
+       For an image this call was made BEFORE the status flip, because it reads the status
+       and overrides the flag — see the image/PDF split above. */
+    if(!imageDataUrl) ragPdfSyncProgressPages(src);
     /* Persist the cost of this run, then clear the transient counters — both before
        the save, so progressPage/progressTotal are never written. */
     ragKeepProgressAsIngestTotals(src);
@@ -13340,6 +13726,30 @@ async function ragRereadFailedPages(chat, src, opts){
   const signal = (opts && opts.signal) || undefined;
   const modelId = (chat.model || "").trim() ||
     ((typeof lastModelForMode === "function") ? lastModelForMode("rag") : "");
+  /* AN IMAGE ROW RE-ENTERS INGEST, NOT THE PDF REREAD. An image page that failed vision is
+     stored notRead, so the vault offers Reread and this is the door it reaches. The PDF
+     machinery below cannot serve it: it opens the stored bytes with pdf.js and renders a
+     page that does not exist as a PDF page. The image branch of ragIngestSource already
+     does exactly what a retry needs — re-read the bytes, rebuild the data URL with a real
+     media type, call vision again, and decide ready/not-read from the result — so the
+     retry simply goes back through that branch. The hash skip cannot swallow it: the
+     failed row never had statusHashReady = true. */
+  /* An image row is a one-page source whose kind is not a document: no pdf/docx filetype,
+     no .pdf in the stored name. Its failed page is notRead, which is what routed us here. */
+  const ft = String((src && src.filetype) || "").toLowerCase();
+  const imageRow = !!(src && Array.isArray(src.pages) && src.pages.length === 1 &&
+    src.pages[0] && src.pages[0].notRead === true &&
+    ft !== "pdf" && ft !== "docx" && !/\.pdf(\.bin)?$/i.test(String(src.fileRef || "")));
+  if(imageRow){
+    if(!modelId){
+      if(typeof flashStatus === "function") flashStatus("Reread needs a Cite model for the vision pass", 2600);
+      return false;
+    }
+    /* Force the whole-document pass: the hash is unchanged, so clear the ready flag so the
+       skip above cannot answer for it. */
+    src.statusHashReady = false;
+    return await ragIngestSource(chat, src, { signal, render: (opts && opts.render) });
+  }
   const want = ragPdfUnreadNumbers(src);
   if(!want.length) return false;
   if(!modelId){
@@ -14631,6 +15041,22 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
     }
   }
   const imgDetail = opts.detail || "low";
+  /* [VISION-DEBUG] TEMPORARY — what the transport actually extracted from `opts`. If
+     imagesLen is 1 at the call site but imgUrlsLen is 0 here, the images array was dropped
+     on the way in; if both are 1, the image IS going on the wire. */
+  visionDebugLog("oneshot.enter", {
+    modelId,
+    provider: String(provider || ""),
+    model: String(model || ""),
+    optsImagesLen: Array.isArray(opts.images) ? opts.images.length : -1,
+    imgUrlsLen: imgUrls.length,
+    imgDetail,
+    noStream: !!opts.noStream,
+    urlHead: imgUrls.length ? String(imgUrls[0]).slice(0, 80) : "",
+    urlMediaType: imgUrls.length ? String(imgUrls[0]).slice(0, String(imgUrls[0]).indexOf(",")) : "",
+    path: (opts.noStream && provider !== "ollama" && provider !== "claude" && provider !== "gemini")
+      ? "openai-compat-nostream" : "tmpChat-attachments",
+  });
   /* The user turn as OpenAI content parts when images are present, else the plain string.
      Same shape buildOpenAIMessages uses for a real attachment. */
   const userContentWithImages = ()=>{
@@ -14647,14 +15073,49 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
     const body = { model, messages, stream:false, temperature:0.4 };
     if(typeof applyKimiThinkParams === "function") applyKimiThinkParams(body, model, "off");
     if(typeof isDeepSeekEndpoint === "function" && isDeepSeekEndpoint(cfg.base)) body.thinking = { type:"disabled" };
+    /* [VISION-DEBUG] TEMPORARY — the request as it will be sent, without the base64 body.
+       contentType tells the whole story: "array" means image_url parts were built,
+       "string" means a TEXT-ONLY request is leaving despite an images array. */
+    try{
+      const uc = messages[messages.length - 1].content;
+      visionDebugLog("oneshot.request", {
+        endpoint: url.replace(/^https?:\/\//, "").split("/")[0] + "/…/chat/completions",
+        bodyKeys: Object.keys(body),
+        thinkingParam: body.thinking ? JSON.stringify(body.thinking) : "",
+        kimiParams: body.thinking_params ? JSON.stringify(body.thinking_params) : "",
+        roles: messages.map(m => m.role),
+        contentType: Array.isArray(uc) ? "array" : typeof uc,
+        contentParts: Array.isArray(uc) ? uc.map(p => p.type + (p.image_url ? (":" + String(p.image_url.url).slice(0, 30)) : "")) : [],
+        hasAuthHeader: !!cfg.key,
+      });
+    }catch(e){ console.warn("[VISION-DEBUG] request log", e); }
     const r = await fetch(url, {
       method:"POST",
       headers:{ "Content-Type":"application/json", ...(cfg.key ? { Authorization:"Bearer "+cfg.key } : {}) },
       body: JSON.stringify(body),
       signal
     });
-    if(!r.ok) throw await httpError(r);
+    /* [VISION-DEBUG] TEMPORARY — the HTTP status, which a thrown httpError would otherwise
+       reduce to one line. Printed before the throw so a rejected request is visible. */
+    if(!r.ok){
+      let errBody = "";
+      try{ errBody = (await r.clone().text()).slice(0, 400); }catch(e){ errBody = "(unreadable)"; }
+      visionDebugLog("oneshot.httpError", { status: r.status, statusText: r.statusText || "", bodyHead: errBody });
+      throw await httpError(r);
+    }
     const j = await r.json();
+    /* [VISION-DEBUG] TEMPORARY — the reply envelope: finish_reason and empty content are
+       the signature of a model that ignored the image. */
+    try{
+      const ch = (j && j.choices && j.choices[0]) || {};
+      visionDebugLog("oneshot.reply", {
+        finishReason: ch.finish_reason || "",
+        contentLen: String((ch.message && ch.message.content) || "").length,
+        contentHead: String((ch.message && ch.message.content) || "").slice(0, 200),
+        hasRefusal: !!(ch.message && (ch.message.refusal || (ch.message.content === null))),
+        usage: j && j.usage ? JSON.stringify(j.usage).slice(0, 160) : "",
+      });
+    }catch(e){ console.warn("[VISION-DEBUG] reply log", e); }
     /* Report usage to an interested caller (ingest progress). Same extractUsage()
        shape the chat cost path consumes — never a second parser. */
     if(typeof opts.onUsage === "function"){
