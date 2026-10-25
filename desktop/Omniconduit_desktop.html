@@ -3679,6 +3679,7 @@ const I18N = {
     "composer.input.placeholder.general":"Chat mode — ask anything. 🔍 for Tavily search. Long-press empty send on a fresh session to enter Continuity mode.",
     "composer.input.placeholder.general.used":"Chat mode — ask anything. 🔍 for Tavily search.",
     "composer.input.placeholder.rag":"Cite mode — answers only from your sources. Long-press 📚 to open the vault.",
+    "composer.input.placeholder.rag.empty":"Cite mode — Long-press 📚 to open the vault. Chat is not possible until sources are loaded.",
     "effort.off":"off",
     "effort.group":"Thinking mode",
     "effort.low":"low",
@@ -4470,6 +4471,7 @@ const I18N = {
     "composer.input.placeholder.general":"对话模式 —— 随便问。🔍 使用 Tavily 搜索。全新会话长按空发送可进入续接模式。",
     "composer.input.placeholder.general.used":"对话模式 —— 随便问。🔍 使用 Tavily 搜索。",
     "composer.input.placeholder.rag":"引用模式 —— 只根据你的来源作答。长按 📚 打开来源库。",
+    "composer.input.placeholder.rag.empty":"引用模式 —— 长按 📚 打开来源库。来源加载完成前无法聊天。",
     "effort.off":"关",
     "effort.group":"思考模式",
     "effort.low":"低",
@@ -9820,6 +9822,10 @@ function ragRepaintLockFaces(){
       ragVaultRender();
     }
   }catch(e){ console.warn("[ragRepaintLockFaces] vault", e); }
+  /* The Cite typing lock and its placeholder ride the same funnel: every add door, the
+     remove door, every ingest terminal, newChat and the boot repaint land here, so the
+     composer can never stay locked (or stay unlocked) after the vault moved. */
+  if(typeof updateComposerPlaceholder === "function") updateComposerPlaceholder();
 }
 /* The empty / failed cases were invisible because the two faces are owned by two
    different functions and only ONE of them was being called on the paths that change
@@ -9845,6 +9851,10 @@ function ragFacesInScope(chat){
 function ragSyncFaces(){
   if(typeof syncComposerUI === "function") syncComposerUI();
   if(typeof updateSearchToggle === "function") updateSearchToggle();
+  /* newChat() lands on a brand-new Cite chat with an EMPTY vault through this door, so
+     the typing lock and its placeholder must be re-derived here too, not only on the
+     ragRepaintLockFaces() funnel. */
+  if(typeof updateComposerPlaceholder === "function") updateComposerPlaceholder();
 }
 
 /* ============================ RAG verify overlay ============================
@@ -10671,6 +10681,10 @@ function verifyClear(){
     if(typeof autoresize === "function") autoresize(ta);
   }
   applyVerifyUI();
+  /* Verify left the composer writable (ta.readOnly = false above), so an EMPTY Cite
+     vault must re-take its typing lock here. Re-derives both the placeholder and the
+     lock from live state; a no-op in every other mode. */
+  if(typeof updateComposerPlaceholder === "function") updateComposerPlaceholder();
   if(!wasOn) return;          /* already clear: no repaint, no churn */
   /* Repaint the ordinary transcript only when we were actually in verify. */
   if(typeof renderMessages === "function") renderMessages();
@@ -17380,11 +17394,16 @@ function updateComposerPlaceholder(){
   const ta = document.getElementById("input");
   if(!ta) return;
   const mode = currentModeKey();
+  /* The Cite typing lock is DERIVED on every call and never stored. It also REPLACES
+     the placeholder line when the bag is empty, so the copy cannot promise typing the
+     lock refuses. */
+  const vaultLock = composerVaultLocked();
   let key;
   if(mode === "code"){
     key = "composer.input.placeholder.code";
   }else if(mode === "rag"){
-    key = "composer.input.placeholder.rag";
+    key = vaultLock ? "composer.input.placeholder.rag.empty"
+                    : "composer.input.placeholder.rag";
   }else if(mode === "general"){
     key = composerChatIsFresh() ? "composer.input.placeholder.general"
                                : "composer.input.placeholder.general.used";
@@ -17394,6 +17413,35 @@ function updateComposerPlaceholder(){
   const text = t(key) || t("composer.input.placeholder") || "";
   ta.placeholder = text;
   ta.setAttribute("data-i18n-placeholder", key);
+  /* Same shape as applyVerifyUI(): the flag and its ARIA mirror are set and cleared
+     together, so a screen reader can never disagree with the real lock. The VALUE is
+     never touched here, and no draft is cleared — this is a typing lock, not a reset.
+     Verify owns the same property; when it is on we stay unlocked here and leave the
+     attribute to applyVerifyUI()/verifyClear(), which re-runs this function. */
+  if(typeof verifyOn !== "undefined" && verifyOn) return;
+  try{
+    ta.readOnly = !!vaultLock;
+    if(vaultLock) ta.setAttribute("aria-readonly", "true");
+    else ta.removeAttribute("aria-readonly");
+  }catch(_){}
+}
+/* THE EMPTY-CITE LOCK PREDICATE — one definition, read by the placeholder and the
+   typing lock above. True only when the chat on screen IS a Cite dashboard
+   (ragFacesInScope, not a bare appMode test: a sidebar switch into a RAG chat never
+   moves appMode), its vault has no rows at all (ragVaultIsEmpty), and no ingest is
+   executing right now (activeIngests, the same liveness set ragTabNeedsGlitter uses —
+   a leftover "ingesting" row on disk with no live run must not hold the lock shut).
+   Every other state — loading, ready, failed-but-present, non-Cite, chatless boot —
+   answers false and leaves the composer fully unlocked. Derived, never stored. */
+function composerVaultLocked(){
+  try{
+    if(typeof ragFacesInScope !== "function" || !ragFacesInScope()) return false;
+    const c = (typeof currentChat === "function") ? currentChat() : null;
+    if(!c) return false;
+    if(typeof ragVaultIsEmpty !== "function" || !ragVaultIsEmpty(c)) return false;
+    if(typeof activeIngests !== "undefined" && activeIngests.size > 0) return false;
+    return true;
+  }catch(_){ return false; }
 }
 /* True when the CURRENT chat is a fresh Chat session — the same conditions the
    empty-send Continuity hold checks. Deliberately reuses continuityChatIsBlank so
