@@ -7386,20 +7386,27 @@ function showSaveStatus(text, ms){
 })();
 
 /* ------------------------- Marked setup ------------------------- */
-marked.setOptions({
-  gfm:true, breaks:true,
-  highlight:(code,lang)=>{
-    try{
-      // highlightAuto on a 30–80KB HTML dump freezes mobile WebViews for seconds.
-      // Skip heavy work for large fences; enhanceCodeBlocks can still add copy buttons.
-      if(!code || code.length > 12000) return code;
-      if(lang && hljs.getLanguage(lang)) return hljs.highlight(code,{language:lang}).value;
-      // Avoid highlightAuto on medium-large unknown blocks (still expensive)
-      if(code.length > 4000) return code;
-      return hljs.highlightAuto(code).value;
-    }catch{ return code; }
-  }
-});
+/* Boot-brick guard: marked is a blocking CDN tag with no onerror, so an unreachable
+   CDN leaves `marked` undefined. An uncaught ReferenceError here would abort script
+   evaluation before the DOMContentLoaded → init() listener at the end of this script
+   is registered, and the page would never boot. Log and keep going instead: the
+   renderMarkdown guard below covers the missing library at render time. */
+try{
+  marked.setOptions({
+    gfm:true, breaks:true,
+    highlight:(code,lang)=>{
+      try{
+        // highlightAuto on a 30–80KB HTML dump freezes mobile WebViews for seconds.
+        // Skip heavy work for large fences; enhanceCodeBlocks can still add copy buttons.
+        if(!code || code.length > 12000) return code;
+        if(lang && hljs.getLanguage(lang)) return hljs.highlight(code,{language:lang}).value;
+        // Avoid highlightAuto on medium-large unknown blocks (still expensive)
+        if(code.length > 4000) return code;
+        return hljs.highlightAuto(code).value;
+      }catch{ return code; }
+    }
+  });
+}catch(e){ console.warn("[marked] setOptions skipped (library missing or failed to load):", e); }
 
 /* Rendered-markdown cache. renderMarkdown is a PURE function of its text argument, so
    the content string itself is the key: two identical bodies always produce identical
@@ -7418,6 +7425,11 @@ function renderMarkdown(text){
   const hit = _mdCache.get(key);
   // perf: cached markdown
   if(hit !== undefined) return hit;
+  /* Boot-brick guard (render side): both libraries are CDN tags with no fallback, so
+   render plain escaped text rather than throwing when either is absent. */
+  if(typeof marked === "undefined" || typeof DOMPurify === "undefined"){
+    return renderStreamingPlain(key).replace('<span class="cursor-blink"></span>','');
+  }
   // Protect math before markdown
   const placeholders = [];
   let safe = key
@@ -28797,7 +28809,11 @@ async function handoffPlanToCode(){
   try{ setTimeout(() => autoResumeUnfinished(), 3000); }catch(_){}
 }
 
-document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });
+/* Boot-brick guard: registered inside its own try/catch so this listener still goes on.
+   init() keeps its own try/catch. */
+try{
+  document.addEventListener("DOMContentLoaded", ()=>{ try{ init(); }catch(e){ console.error("[init]", e); try{ syncComposerUI(); }catch{} } });
+}catch(e){ console.warn("[boot] DOMContentLoaded listener not registered:", e); }
 </script>
 </body>
 </html>
