@@ -904,7 +904,7 @@ class MainActivity : ComponentActivity() {
            These two are the whole schedule — there is no media callback and no
            hard timeout any more. */
         private const val SPLASH_ASSET = "loading.png"
-        private const val SPLASH_FADE_MS = 500L
-        private const val SPLASH_HOLD_MS = 300L
+        private const val SPLASH_FADE_MS = 800L
+        private const val SPLASH_HOLD_MS = 400L
     }
 }
