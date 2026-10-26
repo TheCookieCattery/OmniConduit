@@ -6845,50 +6845,121 @@ function chatBootInstallShellsFromIndex(){
       known.add(row.id);
       added++;
     }
+    /* Empty-LS mint: after the merge has run, guarantee ONE real blank general chat.
+       This is the ONLY creation on this path, and it exists because the welcome filter
+       above can legitimately leave nothing behind — the init() seed is untagged now, but
+       a build that tagged it, or a boot where it was otherwise dropped, would end with
+       zero blanks while the contract needs exactly one. Placed here, before the settle
+       below, so the settle's prune sees the minted chat and can never create a second.
+       The predicate is written out AGAIN here on purpose instead of sharing a helper:
+       the caller probe needs the indexed set, which this pre-filter position does not
+       have, and duplication of a strict predicate is safer than one with a lax default.
+       Indexed ids are excluded from the live check for a second, stronger reason than the
+       shell one: a blank chat that this path minted on an earlier boot IS indexed once an
+       ordinary save has run, and on that boot the live copy is a shell — empty messages
+       are exactly what a shell looks like. If discovery ignored the index it would see
+       "no blank" on every subsequent launch and mint a new one each time, which is the
+       extra-blank-per-boot regression this mint has to avoid. So the check is: no live
+       real blank general AND no index row that is itself a real blank general. */
+    let _mintedBlankId = null;
+    try{
+      if(typeof _lsHadWritableChats !== "undefined" && _lsHadWritableChats === false){
+        /* Row-side mirror of the live predicate: same mode/flag rules, and "writable" is
+           an index fact (msgCount/bytes), not an in-memory one. Not isPrivateChat(): that
+           takes a chat object and reads .private, while rows carry the flag as `private`. */
+        const _rowIsRealBlankGeneral = (r)=> !!r
+          && normalizeChatMode(r.mode) === "general"
+          && !r.isWelcome
+          && !r.continuityEnabled
+          && r.private !== true
+          && !(Number(r.msgCount) > 0)
+          && !(Number(r.bytes) > 0);
+        const _hasIndexedBlank = (rows || []).some(_rowIsRealBlankGeneral);
+        const _liveBlank = (c)=> c
+          && normalizeChatMode(c.mode) === "general"
+          && !c.isWelcome
+          && !c.continuityEnabled
+          && !isPrivateChat(c)
+          && !chatHasWritableContent(c)
+          && !(Array.isArray(c.messages) && c.messages.length > 0);
+        if(!_hasIndexedBlank && !(state.chats || []).some(_liveBlank) && typeof newChat === "function"){
+          /* newChat() mints in currentModeKey(), which may not be general on this path
+             (appMode is driven by whichever chat became active). Force the minted chat,
+             not the mode: it is the seed's own shape — untagged, general, empty messages.
+             newChat() also calls saveState()/renderChatList() while the loader is still
+             up and no disk write is possible for an empty chat, so nothing is persisted
+             from here beyond the ordinary repaint this function does anyway. */
+          newChat();
+          const _fresh = state.chats.find(c => c && c.id === state.activeChatId);
+          if(_fresh && _fresh.id){
+            _fresh.isWelcome = false;
+            _fresh.mode = "general";
+            _fresh.messages = [];
+            _fresh.continuityEnabled = false;
+            state.activeGeneralChatId = _fresh.id;
+            _mintedBlankId = _fresh.id;
+          }
+        }
+      }
+    }catch(e){ console.warn("[chatSettle] general blank mint", e); }
     /* General-blank settle (BOOT PATH ONLY). init() seeds one blank general chat before
        this runs, and every launch that finds LS empty makes a fresh one; the shells merged
        just above bring the real workspace alongside it, so the list otherwise grows by one
        blank "New chat" per restart. Now that the merge has run, collapse any duplicate
        blank general chats down to ONE: keep the newest createdAt (else the one already in
        front) and drop the rest.
-       This settle NEVER CREATES A CHAT. It used to mint one when it saw none, but its
-       candidate predicate is strict on purpose (see below: a blank that any delete,
-       rename or flush has indexed is not a candidate), so "no candidates" is NOT the same
-       statement as "the workspace has no blank general chat" — minting on it added a
-       second blank on the next empty-LS boot whenever the surviving one was indexed. The
-       only chat creation on boot is the seed in init(), which runs before this call.
+       This settle NEVER CREATES A CHAT. The mint just above owns creation; this only
+       drops duplicates, and it runs after that mint on purpose so the minted blank is a
+       candidate here and can never be joined by a second one. It used to also mint when
+       it saw none, which added a second blank on the next empty-LS boot whenever the
+       surviving one was indexed — that is why "no candidates" is NOT the same statement
+       as "the workspace has no blank general chat", and why discovery lives in the mint.
        Only genuinely typeless chats are candidates: no messages at all AND no writable
-       content. Two exclusions, both deliberate. continuityEnabled: a Continuity thread
+       content. Exclusions, all deliberate. continuityEnabled: a Continuity thread
        legitimately holds a role:"system-note" welcome row and would otherwise read as
        blank. isWelcome: the filter above owns the init() placeholder — if one survived it
        has real content, so it is a used chat, not a blank to prune. Favourited chats are
-       never removed here. This is the only place any of these chats is dropped; newChat(),
-       the evict flag, setAppMode and every explicit user-created chat are left alone.
+       never removed here. private: the private wipe owns those at boot. indexed: those
+       are real chats whose bodies are still on disk. This is the only place any of these
+       chats is dropped; newChat(), the evict flag, setAppMode and every explicit
+       user-created chat are left alone. Other modes are never pruned.
        Runs BEFORE the !added return below on purpose: the empty-LS boot can merge nothing
        new and still need the prune, and the old early return would silently skip it. */
     let _settledGeneralId = null;
+    let _settleDropped = false;
     try{
       /* A chat with a row in the on-disk index is a REAL chat whose body has simply not
          been hydrated yet — chatShellFromIndexRow() leaves messages empty on purpose. If
          the settle treated those as blank it would delete the user's whole restored
          workspace. So only chats with NO index row are candidates for the prune. */
       const _indexedIds = new Set((rows || []).map(r => r && r.id != null ? String(r.id) : "").filter(Boolean));
+      /* Same shape as the mint's _liveBlank above. Kept identical on purpose: a chat this
+         predicate calls blank but the mint would not is a duplicate that survives, and a
+         chat the mint calls blank but this would keep is a second blank on screen. */
       const _isBlankGeneral = (c)=> c
         && normalizeChatMode(c.mode) === "general"
         && !c.isWelcome
         && !_indexedIds.has(String(c.id))
+        && !isPrivateChat(c)
         && !chatHasWritableContent(c)
         && !(Array.isArray(c.messages) && c.messages.length > 0)
         && !c.continuityEnabled;
       const _blankGeneral = (state.chats || []).filter(_isBlankGeneral);
       let _settledKeep = null;
       if(_blankGeneral.length){
-        _settledKeep = _blankGeneral[0];
+        /* Keep the chat this boot just minted when there is one: it is deliberately the
+           launch's general slot (its id is in activeGeneralChatId and the composer is
+           already pointed at it), so preferring it keeps "the one minted" and "the one
+           kept" the same object rather than relying on createdAt ties. Otherwise keep the
+           newest createdAt, falling back to the one already in front. */
+        _settledKeep = (_mintedBlankId && _blankGeneral.find(c => String(c.id) === String(_mintedBlankId)))
+          || _blankGeneral[0];
         for(const c of _blankGeneral){
+          if(_settledKeep && String(c.id) === String(_settledKeep.id)) continue;
           if((Number(c.createdAt) || 0) > (Number(_settledKeep.createdAt) || 0)) _settledKeep = c;
         }
         if(_blankGeneral.length > 1){
-          const _dropIds = new Set(_blankGeneral.filter(c => c !== _settledKeep).map(c => String(c.id)));
+          const _dropIds = new Set(_blankGeneral.filter(c => c.id !== _settledKeep.id).map(c => String(c.id)));
           state.chats = state.chats.filter(c => !(c && _dropIds.has(String(c.id))));
           // Pointers may name a chat that is gone now; the per-mode re-seed further down
           // only fills nulls, so anything dangling must be fixed here or a mode tab would
@@ -6899,6 +6970,7 @@ function chatBootInstallShellsFromIndex(){
              writable content, so a dropped blank has no body file to remove; this only
              keeps a stale row from carrying the duplicate forward. */
           try{ if(typeof chatsIndexAfterRemoval === "function") chatsIndexAfterRemoval(Array.from(_dropIds)); }catch(e){ console.warn("[chatSettle] index", e); }
+          _settleDropped = true;
         }
         /* The kept blank is this launch's general slot — never a dangling id. */
         if(_settledKeep.id) state.activeGeneralChatId = _settledKeep.id;
@@ -6908,12 +6980,31 @@ function chatBootInstallShellsFromIndex(){
     if(!added){
       /* Nothing new to merge. The prune may still have dropped chats, so repaint/label
          only when it actually moved the picture, then keep the old "nothing new to
-         paint" contract. */
+         paint" contract. `_settleDropped` qualifies that contract: a prune that removed a
+         duplicate rewrote the list the loader is about to reveal, so the rest of this
+         function (view re-point, active-slot re-seed) must still run — returning 0 here
+         left the sidebar on the model's newest chat while the freshly minted blank was
+         already in state.chats but never made active. Nothing changed at all = still the
+         cheap early return it always was. */
       if(_settledGeneralId){
+        /* The kept blank is this launch's general slot, so the view has to land on it:
+           with no chat added, the active id still points at whatever init() seeded and
+           appMode still follows it. Without this the loader can drop on a plan/rag
+           sidebar while the general blank exists but is not the painted mode. A chat
+           restored by applyPendingLastSession is an explicit Back intent and wins. */
+        try{
+          const _backRestored = (typeof applyPendingLastSession === "function") ? applyPendingLastSession() : false;
+          if(!_backRestored){
+            state.activeChatId = _settledGeneralId;
+            setActiveIdForMode("general", _settledGeneralId);
+            appMode = "general";
+            applyModeUI();
+          }
+        }catch(e){ console.warn("[chatSettle] general slot", e); }
         try{ renderChatList(); renderMessages(); updateTopBar(); }catch(e){}
         try{ if(typeof updateNewChatBtnLabel === "function") updateNewChatBtnLabel(); }catch(e){}
       }
-      return 0;
+      if(!_settleDropped) return 0;
     }
     /* Back-finish view restore, the same deferred half the old recovery path ran:
        tried FIRST and independently, so an explicit Back lands on the session the
@@ -28619,7 +28710,30 @@ function init(){
           " active=" + state.activeChatId);
   });
   if(state.chats.length===0){
-    if(hasConfiguredLLM()) newChat();
+    if(hasConfiguredLLM()){
+      newChat();
+      /* Empty-chats seed is a REAL blank general chat, not a boot placeholder. Two fixes
+         that both live here, because this is the only newChat() call that runs with
+         _chatDiskReady still false:
+           1) newChat() sets isWelcome:!_chatDiskReady, so this seed would be tagged and
+              deleted by chatBootInstallShellsFromIndex()'s welcome filter the moment the
+              shells path runs. The tag exists for a placeholder that must go away; this
+              seed must survive as the workspace's one blank, so the tag is cleared here.
+           2) newChat() mints in currentModeKey(), which reads appMode — still in its
+              temporal dead zone at this point — so the seed can land in "plan".
+              Force "general" so the blank is the general one the empty-LS contract needs.
+         createWelcomeChat() (the no-LLM branch) is deliberately NOT touched: it stays a
+         plan-mode welcome chat. Nothing is persisted here: this chat has no text, so
+         chatPersistNow() refuses it and it gets no index row on this boot — it is indexed
+         once it is saved later, which is why the shells mint below must also consult the
+         index for an existing blank instead of trusting the live (shell) copy. */
+      const _seed = state.chats.find(c => c && c.id === state.activeChatId);
+      if(_seed){
+        _seed.isWelcome = false;
+        _seed.mode = "general";
+        state.activeGeneralChatId = _seed.id;
+      }
+    }
     else createWelcomeChat();
   }
   /* Back-finish view restore, BEFORE the per-mode seeding below and before the
