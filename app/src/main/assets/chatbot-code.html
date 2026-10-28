@@ -8359,6 +8359,50 @@ try{
    can redo; it never serves a wrong value. */
 const _mdCache = new Map();
 const MD_CACHE_MAX = 300;
+/* ------------------------- Marked: currency-vs-emphasis guard ------------------------- */
+/* marked 14.1.3's emStrong() runs ONE closer scan from a "*"/"**" opener and takes the
+   first closer its grammar allows, looking only at the two neighbouring characters. That
+   scan cannot tell emphasis from a price: "$" is punctuation to it (\p{P}\p{S}), so a
+   star run sitting before an amount ("$850", "$2,000", "*$1,000 Xiaomi") is read as an
+   emphasis delimiter, and a later "*" far down the paragraph can be taken as its closer.
+   Everything between the two is then re-lexed as a new em/strong, and that re-lex of
+   content which was plain text is where spaces and "$" go missing, leaving one glued
+   token ("850andgetarecall...") that overflows the bubble.
+   This is a tokenizer EXTENSION, not a rewrite of the markdown text: marked asks the
+   tokenizer first, and this one only claims a star run that is immediately followed by a
+   currency amount - precisely the case marked would misread as a delimiter - and returns
+   it as literal text. Every other input (normal bold/italic, dollar amounts elsewhere,
+   code spans, fenced code) is handed straight back to marked's own tokenizer. */
+function currencyGuardEmStrong(base){
+  const STAR = 42, DOLLAR = 36, ZERO = 48, NINE = 57, SPACE = 32, TAB = 9;
+  return function(src, maskedSrc, prevChar = ""){
+    let i = 0;
+    while(i < src.length && src.charCodeAt(i) === STAR) i++;        // the star run
+    let j = i, gap = false;
+    while(j < src.length && (src.charCodeAt(j) === SPACE || src.charCodeAt(j) === TAB)) j++, gap = true;
+    const d = (k)=> src.charCodeAt(k) >= ZERO && src.charCodeAt(k) <= NINE;
+    let k = j;
+    if(src.charCodeAt(k) === DOLLAR && d(k+1)) k += 2;              // $850
+    else if(d(k) && d(k+1) && d(k+2)) k += 3;                       // 1,000
+    if(k === j || (gap && !prevChar)) return base.call(this, src, maskedSrc, prevChar);
+    while(k < src.length){                                          // the rest of the amount
+      const c = src.charCodeAt(k);
+      if(!(d(k) || src[k] === "," || src[k] === "." || src[k] === "/")) break;
+      k++;
+    }
+    const raw = src.slice(0, k);                                   // run + amount, as text
+    return { type: "text", raw, text: raw };
+  };
+}
+/* marked keeps its default tokenizer on the instance and only fills it in when a Lexer is
+   built, so create it (and point it at a placeholder lexer) up front: every parse call
+   then re-points both at its own Lexer, which is what makes the wrapper below take effect. */
+function currencyGuardTokenizer(){
+  if(!marked.defaults.tokenizer) marked.defaults.tokenizer = new marked.Tokenizer();
+  const tok = marked.defaults.tokenizer;
+  return { tok, base: tok.emStrong, guard: currencyGuardEmStrong(tok.emStrong) };
+}
+
 function renderMarkdown(text){
   const key = String(text == null ? "" : text);
   // perf: cached markdown
@@ -8375,7 +8419,16 @@ function renderMarkdown(text){
   let safe = key
     .replace(/\\\[([\s\S]+?)\\\]/g,(_,m)=>{placeholders.push(`$$${m}$$`);return `@@MATH${placeholders.length-1}@@`;})
     .replace(/\\\(([\s\S]+?)\\\)/g,(_,m)=>{placeholders.push(`$${m}$`);return `@@MATH${placeholders.length-1}@@`;});
-  let html = marked.parse(safe);
+  /* Parse with the currency guard in front of marked's emStrong, then put the stock
+     tokenizer back: only this call sees the guard, the global defaults stay untouched. */
+  const guard = currencyGuardTokenizer();
+  guard.tok.emStrong = guard.guard;
+  let html;
+  try{
+    html = marked.parse(safe);
+  }finally{
+    guard.tok.emStrong = guard.base;
+  }
   html = html.replace(/@@MATH(\d+)@@/g,(_,i)=>placeholders[+i]);
   // Wrap markdown tables in a horizontal scroll container so wide tables don't
   // push the whole chat layout sideways on mobile.
@@ -9354,9 +9407,14 @@ async function reRenderAllMermaid(){
 function renderMathIn(el){
   try{
     renderMathInElement(el,{
+      /* No single-"$" delimiter on purpose. KaTeX's auto-render scans for any opener and
+         then takes everything up to the next closer, so a lone "$" in chat prose ("$850",
+         "$2,000") would be treated as opening math: KaTeX swallows the following text,
+         whitespace and the "$" collapse inside its fraction/literal spans, and the bubble
+         shows one glued token ("850andgetarecall..."). Math is only recognised with the
+         unambiguous delimiters below; a price therefore stays plain text. */
       delimiters:[
         {left:"$$",right:"$$",display:true},
-        {left:"$",right:"$",display:false},
         {left:"\\(",right:"\\)",display:false},
         {left:"\\[",right:"\\]",display:true}
       ],
