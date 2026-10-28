@@ -7608,6 +7608,108 @@ function settleColdStartGeneralChat(){
   }
 }
 
+/* ------------------- ONE-SHOT phantom-blank cleanup (post boot settle) -------------------
+   Removes the blank chats an index shell left behind: an index row whose body could not be
+   hydrated was installed by chatShellFromIndexRow() with messages: [] and no model /
+   systemPrompt, and if it never received either it is a phantom — a sidebar row that
+   opens to nothing and that no writer will ever replace (chatPersistNow refuses a
+   body-less chat, so it has no file and no real content).
+
+   THE EXACT SIGNATURE (all five must hold):
+     mode === "general"            — via normalizeChatMode
+     fromIndexShell === true       — _isShellChat(), set only by chatShellFromIndexRow()
+     !("model" in chat)            — model undefined; every real mint (newChat,
+                                     settleColdStartGeneralChat, setAppMode) sets it
+     !messages || messages.length === 0
+     !chatHasWritableContent(chat)
+
+   NEVER REMOVED, even when the signature matches:
+     - the chat the user is looking at: id === state.activeChatId or
+       state.activeGeneralChatId;
+     - anything with a model key, any messages, isWelcome, continuityEnabled, private,
+       fav, or writable content (all above).
+   Those guards are deliberately redundant with the signature: a future edit to one
+   field must not be enough to delete a chat someone meant to keep.
+
+   Removal uses the SAME storage paths deleteChat() uses (chatsIndexAfterRemoval +
+   chatBodyRemove) and NOT deleteChat/deleteChatSilent, which mint a replacement when the
+   list empties. A replacement here comes only from settleColdStartGeneralChat(), called
+   once after the removals and only when no general chat is left.
+
+   Runs AFTER the boot disk settle, one-shot per launch via _phantomBlankCleanupRan. It
+   does not touch chatBootInstallShellsFromIndex, chatHydrateEmptyFromDiskOnce or the
+   prune inside settleColdStartGeneralChat: it only reads what they left behind. */
+let _phantomBlankCleanupRan = false;
+
+function cleanupPhantomBlankChats(){
+  const out = { removed: [], reminted: false };
+  if(_phantomBlankCleanupRan) return out;                   // one-shot per launch
+  if(typeof _chatDiskReady !== "undefined" && !_chatDiskReady) return out; // settle not done
+  _phantomBlankCleanupRan = true;
+  try{
+    const chats = (state && Array.isArray(state.chats)) ? state.chats : [];
+    if(!chats.length) return out;
+    const activeId = state.activeChatId != null ? String(state.activeChatId) : "";
+    const activeGeneralId = state.activeGeneralChatId != null ? String(state.activeGeneralChatId) : "";
+    const isPhantom = (c)=>{
+      if(!c || !c.id) return false;
+      if(normalizeChatMode(c.mode) !== "general") return false;
+      if(!_isShellChat(c)) return false;
+      if("model" in c) return false;                        // real mints always set model
+      if(Array.isArray(c.messages) && c.messages.length > 0) return false;
+      if(chatHasWritableContent(c)) return false;
+      if(c.isWelcome) return false;
+      if(c.continuityEnabled === true) return false;
+      if(isPrivateChat(c)) return false;
+      if(c.fav === true) return false;
+      return true;
+    };
+    const doomed = chats.filter(c => isPhantom(c)
+      && String(c.id) !== activeId
+      && String(c.id) !== activeGeneralId);
+    if(!doomed.length) return out;
+    const doomedIds = new Set(doomed.map(c => String(c.id)));
+    state.chats = chats.filter(c => !(c && c.id && doomedIds.has(String(c.id))));
+    for(const c of doomed){
+      out.removed.push({ id: String(c.id), title: String(c.title || "") });
+      console.info("[phantomBlank] removing id=" + c.id + " title=" + JSON.stringify(String(c.title || "")));
+    }
+    /* Any pointer naming a removed chat is dangling now. Only the two ACTIVE pointers were
+       guarded above, so the per-mode slots can still name one; null them, never re-mint. */
+    for(const k of ["activePlanChatId","activeCodeChatId","activeGeneralChatId","activeRagChatId"]){
+      if(state[k] != null && doomedIds.has(String(state[k]))) state[k] = null;
+    }
+    /* Proper storage removal, exactly as deleteChat() does it, minus the replacement mint.
+       Never awaited: the boot chain runs to completion behind these, same as deleteChat. */
+    try{
+      if(typeof chatsIndexAfterRemoval === "function") chatsIndexAfterRemoval(Array.from(doomedIds));
+    }catch(e){ console.warn("[phantomBlank] index", e); }
+    for(const c of doomed){
+      try{
+        if(typeof chatBodyRemove === "function") chatBodyRemove(c);
+      }catch(e){ console.warn("[phantomBlank] body " + c.id, e); }
+    }
+    /* Exactly one replacement, and only if the workspace has no general chat left. The
+       settle is reset FIRST so its one-shot flag lets it decide again on this launch; it
+       reuses an existing blank when it finds one, so this can never produce a second. */
+    const generalLeft = state.chats.some(c => c && normalizeChatMode(c.mode) === "general");
+    if(!generalLeft && typeof settleColdStartGeneralChat === "function"){
+      _blankGeneralSettled = false;
+      try{
+        const r = settleColdStartGeneralChat();
+        out.reminted = !!(r && r.created);
+      }catch(e){ console.warn("[phantomBlank] settle", e); }
+    }
+    saveState(); renderChatList(); renderMessages();
+    console.info("[phantomBlank] removed " + out.removed.length + " phantom blank chat(s)"
+      + (out.reminted ? ", re-minted one empty general chat" : "")
+      + (generalLeft ? ", general chats still present" : ""));
+  }catch(e){
+    console.warn("[phantomBlank] aborted", e);
+  }
+  return out;
+}
+
 /* Called from switchChat AFTER the live chat is selected and painted.
    - live chat has text  -> do nothing to state (log the comparison only);
    - live chat is empty AND disk has a writable body -> swap that slot in.
@@ -30415,6 +30517,16 @@ async function handoffPlanToCode(){
       }
     }catch(e){ console.warn("[chatEvict] arm", e); }
   }
+  /* Phantom-blank cleanup: the LAST chat step of boot, after every path above has run its
+     settle (settleColdStartGeneralChat) and with _chatDiskReady true. One-shot per launch
+     inside the function. It only removes shells that never became real chats; see
+     cleanupPhantomBlankChats(). Deferred one tick so it lands after this boot body's own
+     paints, exactly like the settle on the normal path. */
+  try{
+    setTimeout(() => {
+      try{ if(typeof cleanupPhantomBlankChats === "function") cleanupPhantomBlankChats(); }catch(e){ console.warn("[phantomBlank]", e); }
+    }, 0);
+  }catch(e){ console.warn("[phantomBlank] schedule", e); }
   /* Boot is done and the loader is gone. One session-only notice if any card is a
      failed stub — it tells the user where to go, and it does NOT kick the auto
      queue (failed rows are manual-only by design). */
