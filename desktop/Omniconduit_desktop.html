@@ -3790,6 +3790,7 @@ const I18N = {
     "composer.input.placeholder.general.used":"Chat mode — ask anything. 🔍 for Tavily search.",
     "composer.input.placeholder.rag":"Cite mode — answers only from your sources. Long-press 📚 to open the vault.",
     "composer.input.placeholder.rag.empty":"Cite mode — Long-press 📚 to open the vault. Chat is not possible until sources are loaded.",
+    "composer.input.placeholder.rag.fresh":"Cite mode — answers only from your sources. Long-press 📚 to open the vault. Long-press empty to enter Continuity mode.",
     "effort.off":"off",
     "effort.group":"Thinking mode",
     "effort.low":"low",
@@ -4584,6 +4585,7 @@ const I18N = {
     "composer.input.placeholder.general.used":"对话模式 —— 随便问。🔍 使用 Tavily 搜索。",
     "composer.input.placeholder.rag":"引用模式 —— 只根据你的来源作答。长按 📚 打开来源库。",
     "composer.input.placeholder.rag.empty":"引用模式 —— 长按 📚 打开来源库。来源加载完成前无法聊天。",
+    "composer.input.placeholder.rag.fresh":"引用模式 —— 只根据你的来源作答。长按 📚 打开来源库。长按空发送可进入续接模式。",
     "effort.off":"关",
     "effort.group":"思考模式",
     "effort.low":"低",
@@ -18215,8 +18217,15 @@ function updateComposerPlaceholder(){
   if(mode === "code"){
     key = "composer.input.placeholder.code";
   }else if(mode === "rag"){
+    /* Loaded vault now has a fresh/used split of its own: the Continuity hint
+       shows only while the thread is blank, using the SAME blank definition the
+       long-press uses (continuityChatIsBlank — no user/assistant rows, so the
+       seeded system-note welcome does not count). Hint-only: the gesture and its
+       gate are untouched. The empty-vault line stays exactly as it was. */
     key = vaultLock ? "composer.input.placeholder.rag.empty"
-                    : "composer.input.placeholder.rag";
+                    : (composerRagChatIsFresh()
+                        ? "composer.input.placeholder.rag.fresh"
+                        : "composer.input.placeholder.rag");
   }else if(mode === "general"){
     key = composerChatIsFresh() ? "composer.input.placeholder.general"
                                : "composer.input.placeholder.general.used";
@@ -18267,6 +18276,19 @@ function composerChatIsFresh(){
     if(!c) return false;
     const cm = normalizeChatMode(c.mode);
     if(cm !== "general" && cm !== "rag") return false;
+    return (typeof continuityChatIsBlank === "function") ? continuityChatIsBlank(c) : false;
+  }catch(_){ return false; }
+}
+/* The Cite half of the same split, narrowed to the placeholder only: true when the
+   current chat is a Cite chat whose thread is still blank. Blank is continuityChatIsBlank
+   itself, not a second definition, so the hint and the long-press can never disagree.
+   It deliberately has NO gate of its own — updateComposerPlaceholder() already knows
+   mode === "rag" and that the vault is not locked; this only adds the blank test. */
+function composerRagChatIsFresh(){
+  try{
+    const c = (typeof currentChat === "function") ? currentChat() : null;
+    if(!c) return false;
+    if(normalizeChatMode(c.mode) !== "rag") return false;
     return (typeof continuityChatIsBlank === "function") ? continuityChatIsBlank(c) : false;
   }catch(_){ return false; }
 }
