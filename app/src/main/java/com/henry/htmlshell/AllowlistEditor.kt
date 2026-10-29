@@ -137,6 +137,11 @@ object AllowlistEditor {
         /* Splash toggle. Written immediately on toggle, NOT on OK: the loader it
            controls runs before this dialog is ever built, and it sits on the same
            row as OK so the footer keeps one line on a narrow phone. */
+        rebuild()
+        root.addView(addRow)
+        root.addView(resetButton)
+        root.addView(scroll)
+
         val dialog = AlertDialog.Builder(context)
             .setTitle("Allowed HTTPS hosts")
             .setView(root)
@@ -173,11 +178,6 @@ object AllowlistEditor {
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             )
         }
-
-        rebuild()
-        root.addView(addRow)
-        root.addView(resetButton)
-        root.addView(scroll)
     }
 
     private fun splashLabelFor(on: Boolean) =
