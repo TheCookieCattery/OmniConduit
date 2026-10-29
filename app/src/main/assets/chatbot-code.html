@@ -7641,10 +7641,98 @@ function settleColdStartGeneralChat(){
    prune inside settleColdStartGeneralChat: it only reads what they left behind. */
 let _phantomBlankCleanupRan = false;
 
+/* ------------------- Readiness gate for the cleanup -------------------
+   The cleanup must not run inside a bare setTimeout(0). Three facts have to be true first:
+
+     1) _chatDiskReady              — boot finished; disk writers are live at all.
+     2) _chatHydrateRan             — the body sweep actually ran, so every shell that
+                                      had a body on disk has already been filled in.
+     3) _phantomBootSettleResolved  — the boot disk chain (_bootDiskSettle) settled.
+
+   (3) needs this module-level mirror because _bootDiskSettle is a `let` INSIDE init():
+   it is not visible here, and no boot function may be edited for this. The call site
+   sets the mirror when the chain it handed us resolves.
+
+   Polling, not a promise: the three facts become true on different ticks from three
+   different chains (and on the NORMAL path there is no _bootDiskSettle at all, so
+   `null` has to read as already-resolved). A short interval re-checks them and is the
+   only thing that keeps this correct when the order of those chains changes. The
+   interval is cleared the moment all three hold, before the bandaid delay starts. */
+const PHANTOM_POLL_MS = 100;
+/* The requested bandaid delay: after the gates pass, still wait this long. Bounds how
+   far a late hydrate/settle write can land past the gate. */
+const PHANTOM_BANDAID_MS = 1500;
+let _phantomBootSettleResolved = false;   // set by the call site when _bootDiskSettle is done
+let _phantomGateTimer = null;
+
+function _phantomGatesOpen(){
+  try{
+    if(typeof _chatDiskReady === "undefined" || !_chatDiskReady) return false;
+    if(typeof _chatHydrateRan === "undefined" || !_chatHydrateRan) return false;
+    if(!_phantomBootSettleResolved) return false;
+    return true;
+  }catch(_){ return false; }
+}
+
+/* Schedule the cleanup: poll the gate, then one bandaid timer, then run. Idempotent by
+   design — the one-shot flag inside cleanupPhantomBlankChats() is still the only thing
+   that decides whether work happens, so a double schedule is harmless. */
+function schedulePhantomBlankCleanup(){
+  if(_phantomBlankCleanupRan) return false;
+  if(_phantomGateTimer != null) return false;               // already scheduled
+  try{
+    _phantomGateTimer = setInterval(() => {
+      if(!_phantomGatesOpen()) return;
+      clearInterval(_phantomGateTimer);
+      _phantomGateTimer = null;
+      console.info("[phantomBlank] gates open (_chatDiskReady, _chatHydrateRan, boot settle)"
+        + " — waiting " + PHANTOM_BANDAID_MS + "ms");
+      setTimeout(() => {
+        try{ cleanupPhantomBlankChats(); }catch(e){ console.warn("[phantomBlank]", e); }
+      }, PHANTOM_BANDAID_MS);
+    }, PHANTOM_POLL_MS);
+  }catch(e){ console.warn("[phantomBlank] schedule", e); return false; }
+  return true;
+}
+
+/* True only when the chat has no body anywhere it could hide one:
+     - the index row (when there is one) affirmatively says msgCount === 0 && bytes === 0, OR
+     - chatReadFile() finds no readable body.
+   An index row with a positive count/size is proof a body was written, and an ABSENT row
+   proves nothing — so it falls through to the real read rather than counting as empty.
+   Returns { empty, why } for the log. */
+function _phantomProvenEmpty(c){
+  try{
+    const id = String((c && c.id) || "");
+    if(!id) return { empty: false, why: "no-id" };
+    let facts = null;
+    try{
+      if(typeof chatReadIndexBodyFacts === "function"){
+        const m = chatReadIndexBodyFacts();
+        facts = (m && typeof m.get === "function") ? m.get(id) : null;
+      }
+    }catch(e){ facts = null; }
+    const rowEmpty = !!(facts && facts.msgCount === 0 && facts.bytes === 0);
+    let disk = null;
+    try{
+      if(typeof chatReadFile === "function") disk = chatReadFile(c);
+    }catch(e){ disk = null; }
+    const diskEmpty = !disk || !chatHasWritableContent(disk);
+    if(!diskEmpty) return { empty: false, why: "body-on-disk" };
+    if(rowEmpty) return { empty: true, why: "index-0/0" };
+    return { empty: true, why: disk ? "empty-body" : "no-body" };
+  }catch(e){
+    console.warn("[phantomBlank] prove", e);
+    return { empty: false, why: "prove-failed" };
+  }
+}
+
 function cleanupPhantomBlankChats(){
   const out = { removed: [], reminted: false };
   if(_phantomBlankCleanupRan) return out;                   // one-shot per launch
-  if(typeof _chatDiskReady !== "undefined" && !_chatDiskReady) return out; // settle not done
+  /* Re-check the same gate here, not only in the scheduler: a direct caller must not be
+     able to run this early, and a gate that is still closed must not burn the one-shot. */
+  if(!_phantomGatesOpen()) return out;
   _phantomBlankCleanupRan = true;
   try{
     const chats = (state && Array.isArray(state.chats)) ? state.chats : [];
@@ -7664,15 +7752,29 @@ function cleanupPhantomBlankChats(){
       if(c.fav === true) return false;
       return true;
     };
-    const doomed = chats.filter(c => isPhantom(c)
+    const candidates = chats.filter(c => isPhantom(c)
       && String(c.id) !== activeId
       && String(c.id) !== activeGeneralId);
+    /* Proven-empty guard: a chat that still has a real body on disk is NOT a phantom, even
+       when it matches the signature — it is a shell whose hydrate has not landed yet.
+       Checked per candidate, after every signature test, so it can only narrow. */
+    const doomed = [];
+    for(const c of candidates){
+      const proof = _phantomProvenEmpty(c);
+      if(!proof.empty){
+        console.info("[phantomBlank] keeping id=" + c.id + " — not proven empty (" + proof.why + ")");
+        continue;
+      }
+      c._phantomEmptyWhy = proof.why;
+      doomed.push(c);
+    }
     if(!doomed.length) return out;
     const doomedIds = new Set(doomed.map(c => String(c.id)));
     state.chats = chats.filter(c => !(c && c.id && doomedIds.has(String(c.id))));
     for(const c of doomed){
-      out.removed.push({ id: String(c.id), title: String(c.title || "") });
-      console.info("[phantomBlank] removing id=" + c.id + " title=" + JSON.stringify(String(c.title || "")));
+      out.removed.push({ id: String(c.id), title: String(c.title || ""), why: c._phantomEmptyWhy || "" });
+      console.info("[phantomBlank] removing id=" + c.id + " title=" + JSON.stringify(String(c.title || ""))
+        + " (proven empty: " + (c._phantomEmptyWhy || "?") + ")");
     }
     /* Any pointer naming a removed chat is dangling now. Only the two ACTIVE pointers were
        guarded above, so the per-mode slots can still name one; null them, never re-mint. */
@@ -7697,7 +7799,14 @@ function cleanupPhantomBlankChats(){
       _blankGeneralSettled = false;
       try{
         const r = settleColdStartGeneralChat();
-        out.reminted = !!(r && r.created);
+        /* The settle is synchronous in this shell, but tolerate a thenable so a future
+           async settle does not silently skip the repaint below. */
+        if(r && typeof r.then === "function"){
+          r.then((res) => { out.reminted = !!(res && res.created); saveState(); renderChatList(); renderMessages(); })
+            .catch(e => console.warn("[phantomBlank] settle", e));
+        }else{
+          out.reminted = !!(r && r.created);
+        }
       }catch(e){ console.warn("[phantomBlank] settle", e); }
     }
     saveState(); renderChatList(); renderMessages();
@@ -30517,15 +30626,29 @@ async function handoffPlanToCode(){
       }
     }catch(e){ console.warn("[chatEvict] arm", e); }
   }
-  /* Phantom-blank cleanup: the LAST chat step of boot, after every path above has run its
-     settle (settleColdStartGeneralChat) and with _chatDiskReady true. One-shot per launch
-     inside the function. It only removes shells that never became real chats; see
-     cleanupPhantomBlankChats(). Deferred one tick so it lands after this boot body's own
-     paints, exactly like the settle on the normal path. */
+  /* Phantom-blank cleanup: NOT a bare setTimeout(0) any more. The call site only feeds the
+     readiness gate — it records whether the boot disk chain resolved — and the scheduler
+     polls for _chatDiskReady + _chatHydrateRan + that flag, then waits a further
+     PHANTOM_BANDAID_MS before running. See schedulePhantomBlankCleanup().
+     `_bootDiskSettle` is null on the normal path: that is "nothing to await", so the mirror
+     starts true there. On the empty-LS path it resolves after the shells install, which is
+     exactly when body hydration begins. */
   try{
-    setTimeout(() => {
-      try{ if(typeof cleanupPhantomBlankChats === "function") cleanupPhantomBlankChats(); }catch(e){ console.warn("[phantomBlank]", e); }
-    }, 0);
+    if(_bootDiskSettle){
+      _phantomBootSettleResolved = false;
+      _bootDiskSettle.then(() => {
+        _phantomBootSettleResolved = true;
+        try{ schedulePhantomBlankCleanup(); }catch(e){ console.warn("[phantomBlank] schedule", e); }
+      }).catch(() => {
+        /* The chain failed. Do not gate the cleanup forever on a broken boot: the other
+           two gates plus the proven-empty disk check still protect it. */
+        _phantomBootSettleResolved = true;
+        try{ schedulePhantomBlankCleanup(); }catch(e){ console.warn("[phantomBlank] schedule", e); }
+      });
+    }else{
+      _phantomBootSettleResolved = true;
+      try{ schedulePhantomBlankCleanup(); }catch(e){ console.warn("[phantomBlank] schedule", e); }
+    }
   }catch(e){ console.warn("[phantomBlank] schedule", e); }
   /* Boot is done and the loader is gone. One session-only notice if any card is a
      failed stub — it tells the user where to go, and it does NOT kick the auto
