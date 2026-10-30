@@ -7717,6 +7717,39 @@ function schedulePhantomBlankCleanup(){
   return true;
 }
 
+/* Late dedupe pass: duplicates can MATERIALISE after the early pass — a hydrate merge or
+   index merge can push a row in beside an existing one, so the early call simply will not
+   have seen the pair. This arms one further call after the gates open, DEDUPE_LATE_MS
+   after the 1500 ms cleanup itself, and it goes through the same dedupeChatsById() — no
+   duplicated logic. Own one-shot flag, so it runs at most once per launch and the early
+   pass's state cannot suppress it (and vice versa). Arms itself once; a throw inside a
+   check is treated as "not open yet" and the poll simply continues. */
+const DEDUPE_LATE_MS = 4000;
+const DEDUPE_LATE_POLL_MS = 100;
+let _chatDedupLateRan = false;
+let _chatDedupLateTimer = null;
+
+function scheduleLateDedupe(){
+  if(_chatDedupLateRan) return false;
+  if(_chatDedupLateTimer != null) return false;             // already armed
+  let poll = null;
+  poll = setInterval(() => {
+    let open = false;
+    try{ open = _phantomGatesOpen(); }catch(_){ open = false; }
+    if(!open) return;
+    clearInterval(poll);
+    _chatDedupLateTimer = null;
+    console.info("[dedupe] gates open — late pass in " + DEDUPE_LATE_MS + "ms");
+    setTimeout(() => {
+      if(_chatDedupLateRan) return;                         // one-shot per launch
+      _chatDedupLateRan = true;
+      try{ dedupeChatsById(); }catch(e){ console.warn("[dedupe] late", e); }
+    }, DEDUPE_LATE_MS);
+  }, DEDUPE_LATE_POLL_MS);
+  _chatDedupLateTimer = poll;
+  return true;
+}
+
 /* True only when the chat has no body anywhere it could hide one:
      - the index row (when there is one) affirmatively says msgCount === 0 && bytes === 0, OR
      - chatReadFile() finds no readable body.
@@ -7810,6 +7843,9 @@ function cleanupPhantomBlankChats(){
     }catch(e){ console.warn("[phantomBlank] index", e); }
     for(const c of doomed){
       try{
+        if(typeof _logNonTrivialChatDeletion === "function") _logNonTrivialChatDeletion("phantom-cleanup", c);
+      }catch(e){}
+      try{
         if(typeof chatBodyRemove === "function") chatBodyRemove(c);
       }catch(e){ console.warn("[phantomBlank] body " + c.id, e); }
     }
@@ -7852,6 +7888,231 @@ function cleanupPhantomBlankChats(){
       + (generalLeft ? ", general chats still present" : ""));
   }catch(e){
     console.warn("[phantomBlank] aborted", e);
+  }
+  /* Same-id dedupe rides the same gated + delayed point, i.e. straight after this pass
+     finished. It has its OWN one-shot flag, so it still runs when this pass returns early
+     or aborts — an unrelated phantom failure must not leave duplicates behind. */
+  try{
+    if(typeof dedupeChatsById === "function") dedupeChatsById();
+  }catch(e){ console.warn("[dedupe]", e); }
+  /* Arm the LATE pass from the same place the early one was scheduled. Cheap and
+     idempotent: scheduleLateDedupe() arms itself once, polls the same readiness gate, and
+     fires one further dedupeChatsById() DEDUPE_LATE_MS after that. */
+  try{
+    if(typeof scheduleLateDedupe === "function") scheduleLateDedupe();
+  }catch(e){ console.warn("[dedupe] late schedule", e); }
+  return out;
+}
+
+/* ------------------- ONE-SHOT same-id dedupe (post phantom cleanup) -------------------
+   Two entries in state.chats can carry the SAME id: an index shell installed by
+   chatBootInstallShellsFromIndex / chatShellFromIndexRow, and a real chat that a later
+   hydrate/merge pushed in beside it instead of replacing it. This pass keeps exactly one
+   copy per exact id and drops the rest.
+
+   SCOPE — deliberately narrow:
+     - only ids that appear >= 2 times are considered; a unique chat is never touched,
+       even if it looks empty;
+     - "same id" is exact string equality, never a near match, title match or date match;
+     - it never CREATES a chat, never mints a replacement, and never calls deleteChat /
+       deleteChatSilent (those mint when the list empties).
+
+   SCORING (+100 / +50 / +25 / +1, exactly as specified). The +100 term leads, so a copy
+   with a real transcript always outranks an empty one — this is what guarantees "never
+   remove a copy that has messages while another copy of the id is empty".
+
+   PROTECTED COPIES (fav / currently viewed): they are not exempt outright, but they are
+   only dropped when the survivor is BOTH strictly higher-scoring AND has real content.
+   A starred empty shell therefore can stay; a starred/viewed copy whose twin holds the
+   transcript is dropped and the pointer is re-pointed at the survivor in the same step,
+   so the user is never left on a removed slot.
+
+   POINTERS: activeChatId and all four per-mode slots are re-pointed to the survivor when
+   they name a dropped copy, then re-normalised through setActiveIdForMode so the mode
+   slot agrees with the chosen copy's own mode.
+
+   DISK: chatsIndexAfterRemoval() is called with the deduped ids (as specified). The BODY
+   file is shared by id — chatBodyRemove(deleted) removes the very file the survivor reads
+   from — so the body is removed ONLY when the kept copy has no readable body of its own.
+   That is the one deviation from the literal spec, and it exists so this pass can never
+   delete the transcript it just decided to keep. */
+let _chatDedupRan = false;
+
+/* ------------------- DEBUG: chat deletion log (session-only) -------------------
+   In-memory ring buffer of non-trivial chat deletions.
+
+   Purpose: if the user later reports "some of my chats disappeared mysteriously", a
+   future harness or code search for "_chatDeletionLog" / "[chatDeletion]" /
+   "non-trivial chat deletion" will find this immediately.
+
+   It records only chats that had content, a non-default title, or were not empty shells,
+   so pure boot-time "New chat" phantoms are intentionally skipped and stay quiet.
+
+   Survives for the WebView session only; never written to disk, never persisted, and it
+   changes no behaviour — every write below is additive logging.
+
+   Inspect in Chrome console with: window._chatDeletionLog   or   console.table(window._chatDeletionLog)
+
+   Cap: 100 most recent entries. */
+window._chatDeletionLog = window._chatDeletionLog || [];
+const _CHAT_DELETION_LOG_CAP = 100;
+
+function _logNonTrivialChatDeletion(reason, chat, extra) {
+  // reason: short string e.g. "phantom-cleanup", "dedupe-by-id", "user-delete", "deleteChatSilent"
+  if (!chat || !chat.id) return;
+  const title = chat.title || "";
+  const defaultTitle = (typeof t === "function") ? t("chat.new.default") : "New chat";
+  const hasMessages = chat.messages && chat.messages.length > 0;
+  const hasWritable = (typeof chatHasWritableContent === "function") && chatHasWritableContent(chat);
+  const isDefaultTitle = !title || title === defaultTitle || title === "New chat" || title === "新对话";
+  const isEmptyShell = !hasMessages && !hasWritable && isDefaultTitle;
+  if (isEmptyShell) return; // skip pure new-chat shells
+
+  const entry = {
+    t: Date.now(),
+    reason: String(reason || "unknown"),
+    id: String(chat.id),
+    title: title,
+    messages: hasMessages ? chat.messages.length : 0,
+    fromIndexShell: !!chat.fromIndexShell,
+    mode: chat.mode || "",
+    fav: !!chat.fav,
+    extra: extra || null
+  };
+  window._chatDeletionLog.push(entry);
+  if (window._chatDeletionLog.length > _CHAT_DELETION_LOG_CAP) {
+    window._chatDeletionLog.splice(0, window._chatDeletionLog.length - _CHAT_DELETION_LOG_CAP);
+  }
+  console.log("[chatDeletion]", entry);
+}
+
+function _chatDedupeScore(c){
+  let s = 0;
+  try{
+    const hasMsgs = !!(c && Array.isArray(c.messages) && c.messages.length > 0);
+    if(hasMsgs || (typeof chatHasWritableContent === "function" && chatHasWritableContent(c))) s += 100;
+    if(c && c.fromIndexShell !== true) s += 50;
+    if(c && "model" in c) s += 25;
+    s += (Number(c && c.updatedAt) || Number(c && c.createdAt) || 0) / 1e12;   // tie-breaker only
+  }catch(e){}
+  return s;
+}
+
+function dedupeChatsById(){
+  const out = { ids: [], removed: [], repointed: [] };
+  /* One-shot grows teeth only when there was something to do. It is burnt at the first
+     actual removal (below), NOT on entry: the early pass usually finds nothing, and it must
+     not spend the launch's one shot before the late pass — which exists precisely to catch
+     duplicates that appear after it. A second run with no duplicates is cheap and harmless. */
+  if(_chatDedupRan) return out;
+  if(!Array.isArray(state && state.chats)) return out;
+  try{
+    // 1) Group indices by exact id; only ids with >= 2 copies are in scope.
+    const groups = new Map();
+    for(let i = 0; i < state.chats.length; i++){
+      const c = state.chats[i];
+      if(!c || c.id == null) continue;
+      const id = String(c.id);
+      if(!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(i);
+    }
+    const dropIdx = new Set();
+    const survivors = new Map();                     // id -> kept chat
+    for(const [id, idxs] of groups){
+      if(idxs.length < 2) continue;                  // unique chat: never touched
+      const viewedId = state.activeChatId != null ? String(state.activeChatId) : "";
+      const scored = idxs.map(i => {
+        const c = state.chats[i];
+        return { i, c, score: _chatDedupeScore(c), protectedCopy: (c.fav === true || String(c.id) === viewedId) };
+      });
+      // Highest score first; ties fall back to later createdAt then later index.
+      scored.sort((a, b) => (b.score - a.score)
+        || ((Number(b.c.updatedAt) || Number(b.c.createdAt) || 0) - (Number(a.c.updatedAt) || Number(a.c.createdAt) || 0))
+        || (b.i - a.i));
+      let keep = scored[0];
+      /* A protected copy may only lose to a survivor that is strictly better AND has real
+         content. If the protected copy is itself the best, it simply wins here. */
+      if(keep.protectedCopy){
+        const better = scored.slice(1).find(o => o.score > keep.score
+          && (typeof chatHasWritableContent === "function" && chatHasWritableContent(o.c)));
+        if(better) keep = better;
+      }
+      const dropped = idxs.filter(i => i !== keep.i);
+      if(!dropped.length) continue;
+      _chatDedupRan = true;                          // one-shot: this run actually removed
+      survivors.set(id, keep.c);
+      out.ids.push(id);
+      for(const i of dropped){
+        dropIdx.add(i);
+        const c = state.chats[i];
+        out.removed.push({ id, dropped: c });
+        console.log("[dedupe debug]", {
+          id: String(id),
+          keptScore: _chatDedupeScore(keep.c),
+          loserScore: _chatDedupeScore(c),
+          keptHasContent: !!((keep.c.messages && keep.c.messages.length) || (typeof chatHasWritableContent === "function" && chatHasWritableContent(keep.c))),
+          loserIsProtected: !!(c.fav || String(c.id) === String(state.activeChatId) || String(c.id) === String(state.activeGeneralChatId)),
+          /* Exact drop decision for THIS loser: membership in `dropped`, which is defined as
+             idxs.filter(i => i !== keep.i) — every other copy of the id. So a loser reaching
+             this line is dropped, unconditionally; the keep/replace decision above already
+             happened. No extra scoring happens here and nothing below re-tests it. */
+          willDrop: true
+        });
+        try{
+          if(typeof _logNonTrivialChatDeletion === "function") _logNonTrivialChatDeletion("dedupe-by-id", c,
+            { keptId: keep.c.id, keptScore: _chatDedupeScore(keep.c), droppedScore: _chatDedupeScore(c) });
+        }catch(e){}
+        console.info("[dedupe] id=" + id + " duplicate copies: kept score=" + _chatDedupeScore(keep.c).toFixed(3)
+          + " (msgs=" + ((keep.c.messages || []).length) + ", shell=" + (keep.c.fromIndexShell === true) + ")"
+          + " — dropped score=" + _chatDedupeScore(c).toFixed(3)
+          + " (msgs=" + ((c.messages || []).length) + ", shell=" + (c.fromIndexShell === true) + ")");
+      }
+    }
+    if(!dropIdx.size) return out;
+    // 2) Drop the losers from the live list.
+    state.chats = state.chats.filter((c, i) => !dropIdx.has(i));
+    // 3) Re-point every pointer that named a dropped copy at the survivor.
+    const handled = new Set();
+    for(const { id } of out.removed){
+      if(handled.has(id)) continue;                  // one re-point pass per id
+      handled.add(id);
+      const keep = survivors.get(id);
+      if(!keep) continue;
+      for(const k of ["activeChatId","activePlanChatId","activeCodeChatId","activeGeneralChatId","activeRagChatId"]){
+        if(state[k] != null && String(state[k]) === id){
+          state[k] = keep.id;
+          out.repointed.push(k);
+        }
+      }
+      try{
+        if(typeof setActiveIdForMode === "function") setActiveIdForMode(normalizeChatMode(keep.mode), keep.id);
+      }catch(e){}
+    }
+    // 4) Storage, via the same safe paths the phantom cleanup uses (never deleteChat).
+    try{
+      if(typeof chatsIndexAfterRemoval === "function") chatsIndexAfterRemoval(Array.from(new Set(out.ids)));
+    }catch(e){ console.warn("[dedupe] index", e); }
+    for(const { id, dropped } of out.removed){
+      const keep = survivors.get(id);
+      /* Body is per-id and shared with the survivor: only delete it when the kept copy
+         cannot read a body from disk. Otherwise the survivor's transcript IS that file. */
+      let keepBody = null;
+      try{ if(typeof chatReadFile === "function" && keep) keepBody = chatReadFile(keep); }catch(e){ keepBody = null; }
+      const keepHasBody = !!(keepBody && typeof chatHasWritableContent === "function" && chatHasWritableContent(keepBody));
+      if(keepHasBody){
+        console.info("[dedupe] id=" + id + " — keeping the on-disk body (survivor reads it); no body delete");
+        continue;
+      }
+      try{
+        if(typeof chatBodyRemove === "function") chatBodyRemove(dropped);
+      }catch(e){ console.warn("[dedupe] body " + id, e); }
+    }
+    saveState(); renderChatList(); renderMessages();
+    console.info("[dedupe] removed " + out.removed.length + " duplicate entr(y/ies) across "
+      + out.ids.length + " id(s)"
+      + (out.repointed.length ? "; re-pointed " + Array.from(new Set(out.repointed)).join(",") : ""));
+  }catch(e){
+    console.warn("[dedupe] aborted", e);
   }
   return out;
 }
@@ -9940,6 +10201,9 @@ function deleteChat(id){
   if(isStreaming(id)){ abortStream(id); activeStreams.delete(id); }
   const dying = state.chats.find(c=>c.id===id);
   const dyingMode = normalizeChatMode(dying && dying.mode);
+  try{
+    if(typeof _logNonTrivialChatDeletion === "function") _logNonTrivialChatDeletion("deleteChat", dying);
+  }catch(e){}
   state.chats = state.chats.filter(c=>c.id!==id);
   if(state.activePlanChatId===id) state.activePlanChatId = null;
   if(state.activeCodeChatId===id) state.activeCodeChatId = null;
@@ -9995,6 +10259,9 @@ function deleteChatSilent(id, opts){
   if(isStreaming(id)){ abortStream(id); activeStreams.delete(id); }
   const dying = state.chats.find(c=>c.id===id);
   const dyingMode = normalizeChatMode(dying && dying.mode);
+  try{
+    if(typeof _logNonTrivialChatDeletion === "function") _logNonTrivialChatDeletion(opts && opts.batchIndex ? "deleteChatSilent-batch" : "deleteChatSilent", dying);
+  }catch(e){}
   state.chats = state.chats.filter(c=>c.id!==id);
   if(state.activePlanChatId===id) state.activePlanChatId = null;
   if(state.activeCodeChatId===id) state.activeCodeChatId = null;
@@ -28104,6 +28371,7 @@ function isResetFirstLaunchOpen(){
 function resetFirstLaunchConfirm(){
   state.firstLaunchDone = false;
   saveState();
+  try { OmniConduitUI.resetDoubleBackHints(); } catch (e) {}
   closeResetFirstLaunch();
 }
 

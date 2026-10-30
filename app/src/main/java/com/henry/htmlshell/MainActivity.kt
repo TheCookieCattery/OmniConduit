@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
@@ -69,6 +70,15 @@ class MainActivity : ComponentActivity() {
 
     /** Settings → Splash animation, read once per launch. Off skips the fade and reveals at once. */
     private var splashAnimationOn = true
+
+    /* ---------------- double-back-to-exit ----------------
+       Back on the main screen (no page-owned layer consumed the press) arms an exit
+       instead of leaving: a second press within DOUBLE_BACK_WINDOW_MS runs the real
+       exit path. lastBackArmedAt == 0 means "not armed". */
+    private var lastBackArmedAt = 0L
+
+    /** Hint toasts already shown, persisted in htmlshell_ui. Past the cap Back is silent. */
+    private var doubleBackHints = 0
 
     /** Hosts already warned about this process, so the toast fires once per host. */
     private val blockedHostsReported = mutableSetOf<String>()
@@ -155,6 +165,7 @@ class MainActivity : ComponentActivity() {
            loader is already hidden when the WebView becomes visible — the window never
            flashes black before the page's first paint. */
         splashAnimationOn = readSplashAnimation(this)
+        doubleBackHints = readDoubleBackHints(this)
         // Loader first: the black backdrop (and the cat at alpha 0) is up before the
         // WebView is ever shown. The image is never decoded behind the WebView.
         showLoader()
@@ -262,31 +273,60 @@ class MainActivity : ComponentActivity() {
                                                                                 if (binding.webView.canGoBack()) {
                                                                                     binding.webView.goBack()
                                                                                 } else {
-                                                                                    /* Explicit Back is the ONLY termination
-                                                                                       allowed to bring the composer draft AND
-                                                                                       the last mode/session back.
-                                                                                       evaluateJavascript is asynchronous, so
-                                                                                       finish() happens in its callback: that
-                                                                                       ordering is what makes the localStorage
-                                                                                       writes complete before the WebView dies.
-                                                                                       A Recents swipe or process kill never
-                                                                                       runs this, leaving both keys unset so the
-                                                                                       page discards the draft and opens a new
-                                                                                       general chat instead.
-                                                                                       Both keys are written in ONE evaluate, so
-                                                                                       they can never disagree about whether this
-                                                                                       was a Back finish. The page re-validates
-                                                                                       the id against its own chat list. */
-                                                                                    binding.webView.evaluateJavascript(
-                                                                                        "(function(){try{" +
-                                                                                            "localStorage.setItem('chatbox_lite_composer_draft_from_back','1');" +
-                                                                                            "var m=(typeof appMode==='undefined')?'':appMode;" +
-                                                                                            "var c=(typeof state!=='undefined'&&state)?state.activeChatId:null;" +
-                                                                                            "var p=JSON.stringify({mode:m,activeChatId:(c==null?'':String(c))});" +
-                                                                                            "localStorage.setItem('chatbox_lite_last_session_from_back',p);" +
-                                                                                        "}catch(e){}return 'ok';})()"
-                                                                                    ) { _ ->
-                                                                                        finish()
+                                                                                    /* Double-back-to-exit. The FIRST press on
+                                                                                       this screen arms the exit and stops
+                                                                                       here: it writes NO localStorage key,
+                                                                                       so a swipe from Recents after it
+                                                                                       still leaves both keys unset (the
+                                                                                       page then discards the draft). Only
+                                                                                       the second press within the window
+                                                                                       reaches the write-then-finish block
+                                                                                       below. */
+                                                                                    val now = SystemClock.elapsedRealtime()
+                                                                                    val armed = lastBackArmedAt
+                                                                                    if (armed != 0L &&
+                                                                                        now - armed < DOUBLE_BACK_WINDOW_MS
+                                                                                    ) {
+                                                                                        lastBackArmedAt = 0L
+                                                                                        /* Explicit Back is the ONLY termination
+                                                                                           allowed to bring the composer draft AND
+                                                                                           the last mode/session back.
+                                                                                           evaluateJavascript is asynchronous, so
+                                                                                           finish() happens in its callback: that
+                                                                                           ordering is what makes the localStorage
+                                                                                           writes complete before the WebView dies.
+                                                                                           A Recents swipe or process kill never
+                                                                                           runs this, leaving both keys unset so the
+                                                                                           page discards the draft and opens a new
+                                                                                           general chat instead.
+                                                                                           Both keys are written in ONE evaluate, so
+                                                                                           they can never disagree about whether this
+                                                                                           was a Back finish. The page re-validates
+                                                                                           the id against its own chat list. */
+                                                                                        binding.webView.evaluateJavascript(
+                                                                                            "(function(){try{" +
+                                                                                                "localStorage.setItem('chatbox_lite_composer_draft_from_back','1');" +
+                                                                                                "var m=(typeof appMode==='undefined')?'':appMode;" +
+                                                                                                "var c=(typeof state!=='undefined'&&state)?state.activeChatId:null;" +
+                                                                                                "var p=JSON.stringify({mode:m,activeChatId:(c==null?'':String(c))});" +
+                                                                                                "localStorage.setItem('chatbox_lite_last_session_from_back',p);" +
+                                                                                            "}catch(e){}return 'ok';})()"
+                                                                                        ) { _ ->
+                                                                                            finish()
+                                                                                        }
+                                                                                    } else {
+                                                                                        /* Armed. The page is never told, so
+                                                                                           Back is silent here after the first
+                                                                                           few in-app attempts. */
+                                                                                        lastBackArmedAt = now
+                                                                                        if (doubleBackHints < DOUBLE_BACK_HINT_LIMIT) {
+                                                                                            doubleBackHints++
+                                                                                            writeDoubleBackHints(
+                                                                                                this@MainActivity,
+                                                                                                doubleBackHints
+                                                                                            )
+                                                                                            toast("Press back again to exit")
+                                                                                        }
                                                                                     }
                                                                                 }
                                                                             }
@@ -397,6 +437,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+
+            /* JS API: window.OmniConduitUI.resetDoubleBackHints() -> void
+               Called by the page's "Reset first launch" confirm so the
+               "Press back again to exit" onboarding starts over with a fresh
+               launch. Clears the field as well as the prefs, so the running
+               process re-shows the hint without waiting for a restart. */
+            @android.webkit.JavascriptInterface
+            fun resetDoubleBackHints() {
+                writeDoubleBackHints(this@MainActivity, 0)
+                doubleBackHints = 0
             }
         }, "OmniConduitUI")
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -605,7 +656,17 @@ class MainActivity : ComponentActivity() {
         loaderReveal = null
     }
 
+    /**
+     * Leaving the foreground disarms any pending double-back. The user may sit in
+     * another app for hours; a half-armed exit must never complete on return.
+     */
+    override fun onStop() {
+        lastBackArmedAt = 0L
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        lastBackArmedAt = 0L
         cancelSplashTimeline()
         if (::binding.isInitialized) binding.loaderImage.animate().cancel()
         super.onDestroy()
@@ -906,5 +967,9 @@ class MainActivity : ComponentActivity() {
         private const val SPLASH_ASSET = "loading.png"
         private const val SPLASH_FADE_MS = 800L
         private const val SPLASH_HOLD_MS = 400L
+        /* Double-back-to-exit: a second Back inside this window exits. */
+        private const val DOUBLE_BACK_WINDOW_MS = 1500L
+        /* "Press back again to exit" is shown for this many attempts only, ever. */
+        private const val DOUBLE_BACK_HINT_LIMIT = 10
     }
 }

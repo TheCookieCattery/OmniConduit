@@ -142,6 +142,10 @@ fun mergedAllowedHttpsHosts(context: Context): Set<String> =
  */
 private const val UI_PREFS = "htmlshell_ui"
 private const val SPLASH_ANIMATION_KEY = "splash_animation"
+/* Double-back-to-exit onboarding. Counts how many "Press back again to exit"
+   toasts have already been shown, so only the first few presses ever explain
+   themselves. Absent (fresh install) reads as 0. */
+private const val DOUBLE_BACK_HINTS_KEY = "double_back_hints"
 
 /** Startup splash (assets/loading.png, 500 ms fade + 300 ms hold). ON for every install, new or existing. */
 fun readSplashAnimation(context: Context): Boolean =
@@ -152,6 +156,18 @@ fun writeSplashAnimation(context: Context, on: Boolean) {
     context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
         .edit()
         .putBoolean(SPLASH_ANIMATION_KEY, on)
+        .apply()
+}
+
+/** How many double-back hint toasts have been shown so far. */
+fun readDoubleBackHints(context: Context): Int =
+    context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+        .getInt(DOUBLE_BACK_HINTS_KEY, 0)
+
+fun writeDoubleBackHints(context: Context, value: Int) {
+    context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putInt(DOUBLE_BACK_HINTS_KEY, value)
         .apply()
 }
 
