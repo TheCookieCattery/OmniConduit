@@ -7521,6 +7521,16 @@ function _resolveChatEmptiness(chat){
 /* The one cold-start decision. Idempotent per launch via _blankGeneralSettled.
    Returns { reused, created, pruned, targetId } for logging/tests. */
 function settleColdStartGeneralChat(){
+  /* User-control guard, before any other logic: once the user has navigated (switchChat /
+     setAppMode / newChat set _userHasTakenControl), NO caller may force a return to the
+     cold-start blank — including the boot paths in init(), which call this unguarded.
+     Returns before _blankGeneralSettled is read or burned, so the one-shot state and the
+     _pendingLastSession / _chatDiskReady checks below are untouched. */
+  if(typeof _userHasTakenControl !== "undefined" && _userHasTakenControl){
+    console.log("[blankSettle] skipped — user has taken control");
+    return { reused: false, created: false, skipped: true };
+  }
+  console.log("[settle debug] called", { userHasTakenControl: typeof _userHasTakenControl !== "undefined" ? _userHasTakenControl : "n/a", stack: new Error().stack.split("\n").slice(1, 4).join(" | "), t: Date.now() });
   const out = { reused:false, created:false, pruned:0, targetId:null };
   if(_blankGeneralSettled) return out;
   /* Burn the one-shot flag only once this call is actually going to decide. Setting it
@@ -7642,6 +7652,16 @@ function settleColdStartGeneralChat(){
    does not touch chatBootInstallShellsFromIndex, chatHydrateEmptyFromDiskOnce or the
    prune inside settleColdStartGeneralChat: it only reads what they left behind. */
 let _phantomBlankCleanupRan = false;
+
+/* ------------------- "User has taken control" guard -------------------
+   Set true by any explicit user navigation (switchChat, setAppMode, newChat). The
+   cleanup below runs on a timer — gate poll, then a further PHANTOM_BANDAID_MS — so the
+   user can navigate during that window. Once they have chosen a chat or mode themselves,
+   the cleanup must still remove proven phantoms, but it must NOT run the settle/land
+   step: that would snap activeChatId / activeGeneralChatId / appMode back to the
+   cold-start blank and discard the choice they just made. Session-only; never persisted,
+   and nothing ever sets it back to false. */
+let _userHasTakenControl = false;
 
 /* ------------------- Readiness gate for the cleanup -------------------
    The cleanup must not run inside a bare setTimeout(0). Three facts have to be true first:
@@ -7793,11 +7813,25 @@ function cleanupPhantomBlankChats(){
         if(typeof chatBodyRemove === "function") chatBodyRemove(c);
       }catch(e){ console.warn("[phantomBlank] body " + c.id, e); }
     }
-    /* Exactly one replacement, and only if the workspace has no general chat left. The
-       settle is reset FIRST so its one-shot flag lets it decide again on this launch; it
-       reuses an existing blank when it finds one, so this can never produce a second. */
+    /* Exactly one replacement, and only if the workspace has no general chat left AND the
+       user has not taken control. The settle is reset FIRST so its one-shot flag lets it
+       decide again on this launch; it reuses an existing blank when it finds one, so this
+       can never produce a second.
+       The user-control check is the first half of the condition, so when the flag is set
+       the settle is never reached: _blankGeneralSettled is left alone, settleColdStart-
+       GeneralChat() is not called, and none of activeChatId / activeGeneralChatId /
+       appMode is written from here. Removals and the saveState/renders below still run. */
     const generalLeft = state.chats.some(c => c && normalizeChatMode(c.mode) === "general");
-    if(!generalLeft && typeof settleColdStartGeneralChat === "function"){
+    console.log("[phantomBlank debug]", {
+      userHasTakenControl: _userHasTakenControl,
+      generalLeft,
+      activeChatId: state.activeChatId,
+      activeGeneralChatId: state.activeGeneralChatId,
+      appMode,
+      t: Date.now()
+    });
+    const _landedOnUserChoice = _userHasTakenControl;
+    if(!_landedOnUserChoice && !generalLeft && typeof settleColdStartGeneralChat === "function"){
       _blankGeneralSettled = false;
       try{
         const r = settleColdStartGeneralChat();
@@ -7814,6 +7848,7 @@ function cleanupPhantomBlankChats(){
     saveState(); renderChatList(); renderMessages();
     console.info("[phantomBlank] removed " + out.removed.length + " phantom blank chat(s)"
       + (out.reminted ? ", re-minted one empty general chat" : "")
+      + (_landedOnUserChoice ? ", settle skipped (user has taken control)" : "")
       + (generalLeft ? ", general chats still present" : ""));
   }catch(e){
     console.warn("[phantomBlank] aborted", e);
@@ -9680,6 +9715,7 @@ function systemPromptForMode(mode){
   return defaultPlanSystemPrompt();
 }
 function newChat(){
+  _userHasTakenControl = true;   // explicit user navigation — block the deferred cold-start settling
   const id = uid();
   const mode = currentModeKey();
   const chat = {
@@ -10044,6 +10080,7 @@ function toggleChatFav(id){
   queueDiagnosticSave("toggleChatFav");
 }
 function switchChat(id){
+  _userHasTakenControl = true;   // explicit user navigation — block the deferred cold-start settling
   const _prevActiveId = state.activeChatId;
   state.activeChatId = id;
   const c = state.chats.find(x=>x.id===id);
@@ -19590,6 +19627,7 @@ function extractLatestHtml(chat){
 }
 
 function setAppMode(mode){
+  _userHasTakenControl = true;   // explicit user navigation — block the deferred cold-start settling
   const _prevAppMode = appMode;
   const next = (mode === "code" || mode === "general" || mode === "rag" || mode === "plan") ? mode
     : (mode === "chat" ? "plan" : "plan");
