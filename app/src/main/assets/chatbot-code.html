@@ -7351,15 +7351,28 @@ function chatContentLength(chat){
    already has text in memory is NEVER touched; a missing/unparseable/shell file is a
    no-op; and a chat with no file stays empty rather than being invented. */
 let _chatHydrateRan = false;
+/* Re-entrancy latch, separate from _chatHydrateRan. The one-shot used to be burned on
+   entry, which also made it the "already running / already done" latch; now that it is
+   burned at the END of the sweep, a second caller arriving mid-sweep would otherwise run
+   the whole body a second time. In-flight returns 0 without touching any state. */
+let _chatHydrateInFlight = false;
 
 async function chatHydrateEmptyFromDiskOnce(){
   if(_chatHydrateRan) return 0;
-  _chatHydrateRan = true;
+  /* Not set here any more: _chatHydrateRan is burned at the BOTTOM of this function, after
+     the C5b fill loop and the C5c merge loop have both finished. It doubles as the gate
+     that _phantomGatesOpen() polls, and setting it on entry let cleanup/dedupe read
+     state.chats while this sweep was still half-done (it yields across awaits). Setting it
+     on entry also used to be the re-entrancy guard, so the flag below keeps that: the
+     concurrency latch is the separate _chatHydrateInFlight. */
+  if(_chatHydrateInFlight) return 0;                 // a sweep is already running
   if(!_chatDiskReady) return 0;
   if(!chatDiskBridge()) return 0;
   if(typeof chatReadFile !== "function" || typeof chatHasWritableContent !== "function") return 0;
   const chats = (state && Array.isArray(state.chats)) ? state.chats : null;
   if(!chats || !chats.length) return 0;
+  /* Past every cheap bail-out: this call really will do the sweep, so take the latch. */
+  _chatHydrateInFlight = true;
   let changed = 0;
   // Body facts from the index, read ONCE per sweep. A row with msgCount 0 is proof the
   // file holds no transcript, so the read+parse below would return null anyway.
@@ -7436,6 +7449,12 @@ async function chatHydrateEmptyFromDiskOnce(){
   }catch(e){
     console.warn("[chatHydrate] aborted", e);
   }
+  /* Burn the one-shot LAST: both the C5b fill loop and the C5c merge loop (and every yield
+     and state update they perform) are finished by now, which is what _phantomGatesOpen()
+     has to wait for. Also released on the aborted path above, so a throw cannot leave the
+     latch stuck and the readiness gate closed forever. */
+  _chatHydrateInFlight = false;
+  _chatHydrateRan = true;
   return changed;
 }
 
