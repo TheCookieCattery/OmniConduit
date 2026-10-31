@@ -500,10 +500,14 @@ html[data-theme="dark"] .run-frame{background:#111}
 .mermaid-lightbox-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
 .mermaid-lightbox-content{overflow:auto;flex:1;display:flex;align-items:center;justify-content:center;background:var(--bg-2);border-radius:10px;padding:12px;min-height:200px}
 .mermaid-lightbox-content svg{max-width:100%;height:auto;display:block}
-/* Lightbox for a chat photo thumbnail — tap anywhere to close */
+/* Lightbox for a chat photo thumbnail — tap anywhere to close.
+   DESKTOP SIZING: the image is a flex item with height:auto, so a PERCENTAGE
+   max-width/max-height resolves to `none` in Blink and the photo rendered at its
+   natural size (roughly thumbnail-sized). Viewport units need no definite containing
+   block, so the photo now scales to the window: 32px = the mask's 16px padding x2. */
 .image-lightbox-mask{position:fixed;inset:0;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;z-index:210;padding:16px;padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
 .image-lightbox-mask.hide{display:none}
-.image-lightbox-mask img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;display:block;border-radius:8px}
+.image-lightbox-mask img{max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);width:auto;height:auto;object-fit:contain;display:block;border-radius:8px}
 .image-lightbox-close{position:absolute;top:max(10px,env(safe-area-inset-top));right:12px;z-index:1;width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,255,255,.28);background:rgba(0,0,0,.5);color:#fff;font-size:17px;line-height:1;cursor:pointer}
 .msg .content .md-table-wrap{overflow-x:auto;max-width:100%;margin:8px 0;-webkit-overflow-scrolling:touch}
 .msg .content .md-table-wrap table{margin:0}
@@ -1365,6 +1369,14 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
   /* Drag overlay hidden on touch (no drag) */
   .drag-overlay{font-size:15px;padding:24px}
+
+  /* Chat photo lightbox at narrow width. Chrome on Windows will not make this window
+     narrower than ~500px, so this query CAN fire on desktop; without an override the
+     photo would cap at 140px (same as the thumbnail) instead of filling the viewport.
+     Sized from the 100vw/100vh units because those need no definite containing block:
+     a percentage max-height on this auto-height flex item resolves to `none` in Blink,
+     which is exactly why the image stayed thumbnail-sized. */
+  .image-lightbox-mask img{max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);width:auto;height:auto}
 }
 
 /* Small phones */
@@ -8424,8 +8436,12 @@ function openImageLightbox(att){
   img.alt = att.name || "image";
   lb.classList.remove("hide");
   // Upgrade to full resolution off the critical path; keep the thumb on any failure.
+  // Prefer the on-disk original: after a send, att.thumbUrl is the ONLY inline copy
+  // and it is the downscaled one, so chatImageBlob alone would "succeed" at
+  // thumbnail resolution and the overlay would look unfull-size.
   Promise.resolve()
-    .then(()=> (typeof chatImageBlob === "function") ? chatImageBlob(att) : null)
+    .then(()=> (typeof resolveFullImageBlob === "function") ? resolveFullImageBlob(att) : null)
+    .then((blob)=> blob || ((typeof chatImageBlob === "function") ? chatImageBlob(att) : null))
     .then((blob)=>{
       if(!blob || !isImageLightboxOpen()) return;
       const url = URL.createObjectURL(blob);
@@ -8438,6 +8454,34 @@ function openImageLightbox(att){
       img.src = url;
     })
     .catch((e)=>{ console.warn("[openImageLightbox] full-size read failed, keeping thumb", e); });
+}
+/* Full bytes for a chat photo whose inline dataUrl is GONE.
+   Desktop only. sendMessage moves dataUrl into thumbUrl and deletes it once a
+   fileRef exists (see the strip block after the vendor call), so for every sent
+   photo thumbUrl holds the 1024px copy while the 1383px original sits on disk.
+   Try the known folders by basename; chatImageBlob can't find it because it reads
+   the OPFS path from att.folder, which is dropped on the way through storage. */
+async function resolveFullImageBlob(att){
+  if(!att) return null;
+  if(typeof opfsSupported !== "function" || !opfsSupported()) return null;
+  /* Prefer the recorded name, but fall back to the photo's own filename: a
+     persisted row can keep `name` while fileRef is empty (the bridge write never
+     ran on desktop), and today's compressed copy is still the same basename on
+     disk — only its thumbnail-sized inline version survived in memory. */
+  const ref = String(att.fileRef || att.name || "").replace(/\\/g,"/").split("/").pop();
+  if(!ref) return null;
+  const base = ref;
+  const folders = [...new Set([att.folder, att.savedFolder, HS_FOLDER_MEDIA, HS_FOLDER_DRAFTS].filter(Boolean))];
+  for(const folder of folders){
+    try{
+      const names = await opfsList(String(folder));
+      const hit = names.find(n => n === base || n.toLowerCase() === base.toLowerCase());
+      if(!hit) continue;
+      const file = await opfsReadBlob(String(folder) + "/" + hit);
+      if(file && file.size) return file;
+    }catch(e){ /* folder missing: try the next one */ }
+  }
+  return null;
 }
 function closeImageLightbox(){
   const lb = document.getElementById("imageLightbox");
@@ -8560,7 +8604,12 @@ function downloadMermaid(svgHTML, format, opts){
 }
 function sanitizeFilename(name, ext){
   const base = String(name||"file").replace(/[^\w\-\u4e00-\u9fff.]+/g,"_").replace(/_+/g,"_").replace(/^_|_$/g,"") || "file";
-  if(ext && !base.toLowerCase().endsWith("."+ext.toLowerCase())) return base + "." + ext;
+  /* The caller derives `ext` from the MIME type (image/jpeg -> "jpeg"), which never
+     matches a name ending in ".jpg", so Media_cookie.jpg became Media_cookie.jpg.jpeg.
+     Treat the equivalent JPEG spellings as the same extension. */
+  const eq = {"jpeg":"jpg", "jpe":"jpg", "jfif":"jpg"};
+  const norm = (e)=> eq[String(e||"").toLowerCase()] || String(e||"").toLowerCase();
+  if(ext && norm(base.split(".").pop()) !== norm(ext)) return base + "." + ext;
   return base;
 }
 /* microapps/<slug> for new saves; "" when the name is a placeholder (-> Drafts). */
@@ -8714,24 +8763,35 @@ async function chatImageBlob(att){
     const blob = dataUrlToBlobLocal(att.dataUrl);
     if(blob) return blob;
   }
-  if(att.fileRef && typeof microAppReadFile === "function"){
-    const r = await Promise.resolve(microAppReadFile(att.fileRef));
-    if(r && r.ok && r.blob) return r.blob;
+  /* Bridge read: keep it, but only when a bridge is actually present AND never let it
+     throw out of here. microAppReadFile() throws "host bridge missing or outdated"
+     when there is no HtmlShell/Android, and desktop never installs one, so the bare
+     `typeof microAppReadFile === "function"` test passed while the CALL failed and
+     aborted the whole save before the OPFS/inline fallbacks could run. */
+  if(att.fileRef && !!(window.HtmlShell || window.Android)
+      && typeof microAppReadFile === "function" && typeof microAppBridgeFor === "function"
+      && microAppBridgeFor("readFile")){
+    try{
+      const r = await Promise.resolve(microAppReadFile(att.fileRef));
+      if(r && r.ok && r.blob) return r.blob;
+    }catch(e){ console.warn("[chatImageBlob] bridge read failed, using local sources", e && e.message); }
   }
   if(att.fileRef && window.HtmlShell && typeof HtmlShell.readFile === "function"){
-    const raw = HtmlShell.readFile(att.fileRef);
-    const j = typeof raw === "string" ? JSON.parse(raw) : raw;
-    if(j && j.ok && j.base64){
-      const blob = dataUrlToBlobLocal("data:"+(j.mime||"image/jpeg")+";base64,"+j.base64);
-      if(blob) return blob;
-    }
-  }
-  if(att.fileRef && typeof opfsSupported === "function" && opfsSupported()){
     try{
-      const folder = String(att.folder || att.savedFolder || "media");
-      const file = await opfsReadBlob(folder + "/" + att.fileRef);
-      if(file && file.size) return file;
-    }catch(e){}
+      const raw = HtmlShell.readFile(att.fileRef);
+      const j = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if(j && j.ok && j.base64){
+        const blob = dataUrlToBlobLocal("data:"+(j.mime||"image/jpeg")+";base64,"+j.base64);
+        if(blob) return blob;
+      }
+    }catch(e){ console.warn("[chatImageBlob] HtmlShell.readFile failed", e && e.message); }
+  }
+  /* Desktop: no bridge, so the original (if any) lives in OPFS. Resolve it by
+     basename before falling back to the inline thumbnail copy. Deliberately AFTER the
+     bridge reads so host behaviour is unchanged. */
+  if(typeof resolveFullImageBlob === "function"){
+    const full = await resolveFullImageBlob(att);
+    if(full && full.size) return full;
   }
   if(att.thumbUrl){
     const blob = dataUrlToBlobLocal(att.thumbUrl);
@@ -8757,7 +8817,15 @@ async function saveChatImageToDownloads(att){
     const name = sane ? sanitizeFilename(raw, ext) : sanitizeFilename("omniconduit-" + Date.now() + "." + ext, ext);
     const blob = await chatImageBlob(att);
     if(!blob){ flashStatus(t("image.save.failed"), 2400); return; }
-    await triggerDownload(blob, name, HS_FOLDER_DOWNLOADS);
+    /* triggerDownload reports failure by RETURN VALUE ({ok:false, via:"none"}): on a
+       desktop host there is no bridge and no Web Share, so the only real step left is
+       <a download>. If that is refused the hold used to end in silence — the press
+       ring animated and nothing was written. Tell the user instead. */
+    const r = await triggerDownload(blob, name, HS_FOLDER_DOWNLOADS);
+    if(!r || r.ok === false){
+      console.warn("[saveChatImageToDownloads] download step failed", r);
+      if(typeof flashStatus === "function") flashStatus(t("image.save.failed"), 2400);
+    }
   }catch(e){
     console.warn("[saveChatImageToDownloads]", e);
     if(typeof flashStatus === "function") flashStatus(t("image.save.failed"), 2400);
@@ -8875,20 +8943,29 @@ async function triggerDownload(blob, filename, folder){
     if(r && r.ok) return { ok:true, via:"bridge", path: r.path, folder: toSystemDownloads ? "" : dest, publicPath: r.publicPath };
   }catch(e){ console.warn("[download] bridge failed", e); }
 
-  // 2) Web Share with file (some Android Chrome / WebViews)
-  try{
-    if(navigator.canShare && navigator.share){
-      const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
-      if(navigator.canShare({ files:[file] })){
-        await navigator.share({ files:[file], title: name });
-        return { ok:true, via:"share" };
+  // 2) Web Share with file (some Android Chrome / WebViews).
+  //    DESKTOP: never. Chrome on Windows implements navigator.share (canShare with
+  //    files is true), so this opened the OS share sheet instead of downloading —
+  //    a long-press must write the file to Downloads silently, like the phone.
+  if(!isDesktopUi()){
+    try{
+      if(navigator.canShare && navigator.share){
+        const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
+        if(navigator.canShare({ files:[file] })){
+          await navigator.share({ files:[file], title: name });
+          return { ok:true, via:"share" };
+        }
       }
+    }catch(e){
+      if(e && e.name === "AbortError") return { ok:false, via:"share-abort" };
     }
-  }catch(e){
-    if(e && e.name === "AbortError") return { ok:false, via:"share-abort" };
   }
 
-  // 3) <a download> — must be attached to DOM; delay revoke (WebView often needs this)
+  // 3) <a download> — must be attached to DOM; delay revoke (WebView often needs this).
+  //    DESKTOP: this is the ONLY download step. Fire it and return. Adding the data:
+  //    step on top wrote the SAME file twice (Chrome then keeps "name (1).jpg"), and
+  //    a.click() cannot report acceptance anyway, so one attempt is the honest one.
+  let anchorFired = false;
   try{
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -8898,11 +8975,12 @@ async function triggerDownload(blob, filename, folder){
     a.style.display = "none";
     document.body.appendChild(a);
     a.click();
+    anchorFired = true;
     setTimeout(()=>{ try{ a.remove(); URL.revokeObjectURL(url); }catch{} }, 60000);
-    return { ok:true, via:"anchor" };
   }catch(e){ console.warn("[download] anchor failed", e); }
+  if(anchorFired && isDesktopUi()) return { ok:true, via:"anchor" };
 
-  // 4) data: URL for smaller payloads
+  // 4) data: URL for smaller payloads — non-desktop only now (desktop returned above)
   try{
     if(blob.size < 1500000){
       const dataUrl = await blobToDataUrl(blob);
@@ -8913,9 +8991,12 @@ async function triggerDownload(blob, filename, folder){
       document.body.appendChild(a);
       a.click();
       setTimeout(()=>a.remove(), 2000);
-      return { ok:true, via:"data-url" };
+      return { ok:true, via: anchorFired ? "anchor+data-url" : "data-url" };
     }
   }catch(e){ console.warn("[download] data-url failed", e); }
+
+  // 5) Last resort for big payloads: the anchor was already fired (step 3).
+  if(anchorFired) return { ok:true, via:"anchor" };
 
   return { ok:false, via:"none" };
 }
