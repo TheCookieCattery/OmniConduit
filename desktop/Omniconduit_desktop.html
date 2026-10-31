@@ -5880,7 +5880,11 @@ function loadState(){
     if(Array.isArray(merged.chats)){
       for(const c of merged.chats){
         if(c.mode === "chat") c.mode = "plan";
-        if(c.mode !== "plan" && c.mode !== "code" && c.mode !== "general") c.mode = "plan";
+        /* "rag" MUST be in this allowlist, same as loadState() on mobile. Without it a
+           restored RAG chat is rewritten to "plan" at parse time, before init()'s own
+           migration ever runs, and the next save persists the wrong mode. Keep the two
+           allowlists in step: a mode init() accepts must survive loadState(). */
+        if(c.mode !== "plan" && c.mode !== "code" && c.mode !== "general" && c.mode !== "rag") c.mode = "plan";
       }
       // Project desk migration: every Code chat gets a desk. Legacy chats without
       // one are seeded from the newest full HTML in their transcript (no re-run needed
@@ -6937,6 +6941,14 @@ function chatContentLength(chat){
    A chat whose body could not be read is UNKNOWN, not blank. It is never pruned, so a
    failed storage read can never delete a transcript. */
 let _blankGeneralSettled = false;
+/* Mirror of Android's _userHasTakenControl (chatbot-code.html:7695). Set true by any
+   explicit user navigation — newChat() is the one entry this port needs, because
+   switchChat()/setAppMode() only ever move between chats that already exist and the
+   cold-start settle is finished by the time a user can reach them. Once set, the
+   deferred blank cleanup must remove proven blanks but must NOT re-run the settle,
+   which would snap activeChatId / appMode back to the cold-start blank and discard
+   the choice the user just made. Session-only, never persisted, never reset. */
+let _userHasTakenControl = false;
 
 /* Resolve one live chat's authoritative emptiness: { blank, proven, needsOpfs }.
    needsOpfs means the synchronous store had no body; the caller checks OPFS before
@@ -6945,9 +6957,18 @@ function _resolveChatEmptiness(chat){
   try{
     if(!chat || !chat.id) return { blank:false, proven:false };
     if(normalizeChatMode(chat.mode) !== "general") return { blank:false, proven:true };
-    if(chat.isWelcome) return { blank:false, proven:true };            // placeholder
+    /* NOTE: a chat arriving here IS a general chat, so the old blanket
+       `if(chat.isWelcome) return not-blank` guard was wrong twice over: the welcome
+       greeting is plan-mode (already returned above), while the isWelcome tag also
+       marks the newChat() boot seed (Android's isWelcome:!_chatDiskReady). Treating
+       that seed as "not blank" made the settle mint a SECOND general blank beside it
+       on every launch — the duplication this pass removes. */
     if(chat.continuityEnabled) return { blank:false, proven:true };   // has a canon
-    if(isPrivateChat(chat)) return { blank:false, proven:true };      // not ours
+    /* Desktop has no isPrivateChat(): the phone-only private-chat layer was never
+       ported, and the bare call used to throw here, which made EVERY general chat
+       resolve as unproven (proven:false) so the settle could never prune a blank.
+       The field test is inlined instead of importing the Android symbol. */
+    if(chat.private === true) return { blank:false, proven:true };    // not ours
     if(Array.isArray(chat.messages) && chat.messages.length > 0) return { blank:false, proven:true };
     if(chatHasWritableContent(chat)) return { blank:false, proven:true };
     let disk = null;
@@ -6995,38 +7016,63 @@ async function settleColdStartGeneralChat(){
       blanks.push(c);
       if(r.proven) reusable.push(c);
     }
-    // 2) Reuse an existing empty General chat when there is one.
+    /* 2) Reuse an existing empty General chat when there is one — Android's TWO-RULE
+          INTENT: prefer a real, usable blank and create only when none exists.
+          "Usable" excludes a boot placeholder (isWelcome true), which is the tag
+          newChat() puts on the init() seed minted before disk was readable. Such a
+          chat may be a stand-in for a transcript OPFS has not shown us yet, so it is
+          never adopted as the cold-start landing spot; it is only pruned later. */
+    const usable = reusable.filter(c => c.isWelcome !== true);
     let target = null;
-    if(reusable.length){
+    if(usable.length){
       const slotId = state.activeGeneralChatId;
-      target = reusable.find(c => slotId != null && String(c.id) === String(slotId)) || null;
+      target = usable.find(c => slotId != null && String(c.id) === String(slotId)) || null;
       if(!target){
-        target = reusable.reduce((best, c) => ((Number(c.createdAt) || 0) > (Number(best.createdAt) || 0)) ? c : best, reusable[0]);
+        target = usable.reduce((best, c) => ((Number(c.createdAt) || 0) > (Number(best.createdAt) || 0)) ? c : best, usable[0]);
       }
       out.reused = true;
     } else {
       // 3) None: create EXACTLY one General blank, built explicitly so it never depends
-      //    on what appMode happened to be.
-      const id = uid();
-      target = {
-        id,
-        title: t("chat.new.default"),
-        model: lastModelForMode("general") || "",
-        systemPrompt: systemPromptForMode("general"),
-        mode: "general",
-        fav: false,
-        messages: [],
-        createdAt: Date.now()
-      };
-      state.chats.unshift(target);
-      out.created = true;
+      //    on what appMode happened to be. Land on a boot placeholder in place when one
+      //    exists, rather than adding a second row beside it: same "exactly one" rule,
+      //    without minting a duplicate every launch.
+      const placeholder = reusable.length ? reusable[0] : null;
+      if(placeholder){
+        target = placeholder;
+        target.title = t("chat.new.default");
+        target.model = lastModelForMode("general") || "";
+        target.systemPrompt = systemPromptForMode("general");
+        target.mode = "general";
+        target.isWelcome = false;                     // promoted: no longer a boot stand-in
+        out.reused = true;
+      }else{
+        const id = uid();
+        target = {
+          id,
+          title: t("chat.new.default"),
+          model: lastModelForMode("general") || "",
+          systemPrompt: systemPromptForMode("general"),
+          mode: "general",
+          fav: false,
+          isWelcome: false,
+          messages: [],
+          createdAt: Date.now()
+        };
+        state.chats.unshift(target);
+        out.created = true;
+      }
     }
     // 4) Prune PROVEN duplicate blanks down to the one we keep. Never a favourite, never
     //    a chat classified UNKNOWN, never one another mode's slot still points at.
+    //    Desktop addition: a boot placeholder (isWelcome) is only ever pruned when the
+    //    adopted target is a REAL blank, so the launch still ends on exactly one.
     if(blanks.length > 1){
       const keepId = String(target.id);
       const dropIds = new Set(
-        blanks.filter(c => String(c.id) !== keepId && !c.fav).map(c => String(c.id))
+        blanks.filter(c => String(c.id) !== keepId
+          && !c.fav
+          && !(c.isWelcome === true && target.isWelcome === true))
+          .map(c => String(c.id))
       );
       for(const k of ["activePlanChatId","activeCodeChatId","activeRagChatId"]){
         const v = state[k];
@@ -7193,6 +7239,253 @@ async function chatHydrateEmptyFromDiskOnce(){
     if(typeof hydrateDesksFromOpfs === "function") await hydrateDesksFromOpfs();
   }catch(e){ console.warn("[hydrateDesksFromOpfs]", e); }
   return changed;
+}
+
+/* ------------------- ONE-SHOT blank-general cleanup (post hydrate + settle) -------------
+   MIRROR of Android's cleanupPhantomBlankChats() (chatbot-code.html:7816), rewritten
+   against this port's storage and WITHOUT the Android-only symbols: there is no
+   chatBootInstallShellsFromIndex / chatShellFromIndexRow / fromIndexShell layer here, so
+   this port has no "shell with its body still on disk" to disambiguate. The signature is
+   therefore built from what desktop actually has:
+
+     mode === "general"                     via normalizeChatMode
+     title is the default new-chat title    t("chat.new.default") / "New chat" / "新对话"
+     messages empty AND no writable content
+     not a favourite
+     not welcome, not continuity, not private, not another mode's slot
+     not the active chat, not activeGeneralChatId
+     PROVEN empty: nothing on disk (sync bridge OR OPFS) and no positive index row
+
+   The boot tag participates the way Android's does: a chat tagged isWelcome:true (the
+   newChat() seed minted before _chatDiskReady) is a placeholder and is removable once it
+   is proven empty and nothing points at it; a real chat is never a candidate.
+
+   NEVER touched: anything with messages, the active chat, a favourite, or anything whose
+   body could not be read (UNKNOWN is not blank — same hard rule as the settle).
+
+   Removal uses the SAME storage paths deleteChat() uses (chatsIndexAfterRemoval +
+   chatBodyRemove) and NOT deleteChat/deleteChatSilent, which mint a replacement when the
+   list empties. Exactly one replacement comes from settleColdStartGeneralChat() afterwards,
+   and only when no general chat is left. */
+const BLANK_CLEANUP_POLL_MS = 100;
+const BLANK_CLEANUP_BANDAID_MS = 1500;
+/* Late pass: the early pass can legitimately find nothing to remove (it can run before
+   a hydrate merge or the settle has pushed the extra rows in), so one further pass runs
+   this long AFTER the gates open. Scheduled independently of _blankCleanupScheduled so an
+   early empty pass can never cancel it. */
+const BLANK_CLEANUP_LATE_MS = 2500;
+/* One-shot, and it is set ONLY when a pass actually removes at least one chat. An empty
+   pass (including the cold-start pass that runs before the extra rows exist) leaves it
+   false so a later pass can still do the work. */
+let _blankCleanupRan = false;
+let _blankCleanupScheduled = false;
+let _blankCleanupLateScheduled = false;
+
+/* Readiness gate, desktop flavour of _phantomGatesOpen(). The three facts:
+     1) _chatDiskReady   — boot finished, disk writers live at all;
+     2) _chatHydrateRan  — the body sweep actually ran, so a slot that HAS a body on
+                           disk has already been filled in;
+     3) the boot disk chain settled (mirrored below, since _bootDiskSettle is a let
+        inside init() and not visible here). A null chain means "nothing to await",
+        i.e. already resolved. */
+let _blankBootSettleResolved = false;
+let _blankGateTimer = null;
+
+function _blankCleanupGatesOpen(){
+  try{
+    if(typeof _chatDiskReady === "undefined" || !_chatDiskReady) return false;
+    if(typeof _chatHydrateRan === "undefined" || !_chatHydrateRan) return false;
+    if(!_blankBootSettleResolved) return false;
+    return true;
+  }catch(_){ return false; }
+}
+
+/* Prove a chat is empty in EVERY store it could hide a body in. An absent index row
+   proves nothing, so it falls through to the real read. Returns { empty, why }. */
+function _blankProvenEmpty(c){
+  try{
+    const id = String((c && c.id) || "");
+    if(!id) return { empty:false, why:"no-id" };
+    let facts = null;
+    try{
+      if(typeof chatReadIndexBodyFacts === "function"){
+        const m = chatReadIndexBodyFacts();
+        facts = (m && typeof m.get === "function") ? m.get(id) : null;
+      }
+    }catch(e){ facts = null; }
+    // A row that reports content is proof a body was written: not empty, whatever the
+    // synchronous read below thinks (the bridge may be absent on a pure-OPFS host).
+    if(facts && (Number(facts.msgCount) > 0 || Number(facts.bytes) > 0)){
+      return { empty:false, why:"index-has-body" };
+    }
+    let disk = null;
+    try{ if(typeof chatReadFile === "function") disk = chatReadFile(c); }catch(e){ disk = null; }
+    if(disk && chatHasWritableContent(disk)) return { empty:false, why:"body-on-disk" };
+    return { empty:true, why: disk ? "empty-body" : "no-body" };
+  }catch(e){
+    console.warn("[blankCleanup] prove", e);
+    return { empty:false, why:"prove-failed" };
+  }
+}
+
+/* The cleanup itself. The one-shot is set ONLY when this pass removes something: an
+   early pass on an empty/not-yet-populated list must not consume the launch's chance,
+   or the extra rows that appear moments later are never cleaned. Re-checks the gate so a
+   direct caller cannot run it before boot is done. */
+async function cleanupBlankGeneralChats(){
+  const out = { removed:[], reminted:false };
+  if(_blankCleanupRan) return out;
+  if(!_blankCleanupGatesOpen()) return out;
+  try{
+    const chats = (state && Array.isArray(state.chats)) ? state.chats : [];
+    if(!chats.length) return out;
+    const activeId = state.activeChatId != null ? String(state.activeChatId) : "";
+    const activeGeneralId = state.activeGeneralChatId != null ? String(state.activeGeneralChatId) : "";
+    const defaultTitles = [t("chat.new.default"), "New chat", "新对话"];
+    const isCandidate = (c)=>{
+      if(!c || !c.id) return false;
+      if(normalizeChatMode(c.mode) !== "general") return false;
+      if(!defaultTitles.includes(String(c.title || ""))) return false;
+      if(Array.isArray(c.messages) && c.messages.length > 0) return false;
+      if(chatHasWritableContent(c)) return false;
+      if(c.continuityEnabled === true) return false;
+      if(c.private === true) return false;
+      if(c.fav === true) return false;
+      return true;
+    };
+    const candidates = chats.filter(c => isCandidate(c)
+      && String(c.id) !== activeId
+      && String(c.id) !== activeGeneralId);
+    if(!candidates.length) return out;
+    /* Proven-empty pass, AFTER every signature test, so it can only narrow: a chat that
+       still has a body on disk is NOT a blank, it is a slot whose hydrate has not landed. */
+    const doomed = [];
+    for(const c of candidates){
+      // A Boot-tagged placeholder that is still not on screen may be a stand-in for a
+      // transcript OPFS has not shown us yet; it is already off the sidebar and will be
+      // replaced by the settle, so it is kept rather than deleted blind.
+      if(c.isWelcome === true && _blankGeneralSettled){
+        console.info("[blankCleanup] keeping boot placeholder id=" + c.id + " — settle already ran");
+        continue;
+      }
+      const proof = _blankProvenEmpty(c);
+      if(!proof.empty){
+        console.info("[blankCleanup] keeping id=" + c.id + " — not proven empty (" + proof.why + ")");
+        continue;
+      }
+      c._blankEmptyWhy = proof.why;
+      doomed.push(c);
+    }
+    if(!doomed.length) return out;
+    /* Work actually happened: burn the one-shot here, not on entry. From this point no
+       further pass runs this launch. */
+    _blankCleanupRan = true;
+    const doomedIds = new Set(doomed.map(c => String(c.id)));
+    state.chats = chats.filter(c => !(c && c.id && doomedIds.has(String(c.id))));
+    for(const c of doomed){
+      out.removed.push({ id:String(c.id), title:String(c.title || ""), why:c._blankEmptyWhy || "" });
+      console.log("[desktop-phantom] removed", c.id);
+      console.info("[blankCleanup] removing id=" + c.id + " title=" + JSON.stringify(String(c.title || ""))
+        + " (proven empty: " + (c._blankEmptyWhy || "?") + ")");
+    }
+    /* Any pointer naming a removed chat is dangling now. Only the two ACTIVE pointers
+       were guarded above, so the per-mode slots can still name one; null them, never
+       re-mint from here. */
+    for(const k of ["activePlanChatId","activeCodeChatId","activeGeneralChatId","activeRagChatId"]){
+      if(state[k] != null && doomedIds.has(String(state[k]))) state[k] = null;
+    }
+    // Same storage removal deleteChat() performs, minus the replacement mint. Not
+    // awaited: the boot chain runs on behind this, exactly as it does for deleteChat.
+    try{
+      if(typeof chatsIndexAfterRemoval === "function") chatsIndexAfterRemoval(Array.from(doomedIds));
+    }catch(e){ console.warn("[blankCleanup] index", e); }
+    for(const c of doomed){
+      try{
+        if(typeof chatBodyRemove === "function") chatBodyRemove(c);
+      }catch(e){ console.warn("[blankCleanup] body " + c.id, e); }
+    }
+    /* Exactly one replacement, only if no general chat is left AND the user has not taken
+       control. The settle's one-shot flag is reset FIRST so it can decide again; it reuses
+       an existing blank when it finds one, so this can never produce a second. */
+    const generalLeft = state.chats.some(c => c && normalizeChatMode(c.mode) === "general");
+    if(!_userHasTakenControl && !generalLeft && typeof settleColdStartGeneralChat === "function"){
+      _blankGeneralSettled = false;
+      try{
+        const r = settleColdStartGeneralChat();
+        if(r && typeof r.then === "function"){
+          await r.then((res) => { out.reminted = !!(res && res.created); })
+            .catch(e => console.warn("[blankCleanup] settle", e));
+        }else{
+          out.reminted = !!(r && r.created);
+        }
+      }catch(e){ console.warn("[blankCleanup] settle", e); }
+    }
+    saveState(); renderChatList(); renderMessages();
+    console.info("[blankCleanup] removed " + out.removed.length + " empty general blank(s)"
+      + (out.reminted ? ", re-minted one empty general chat" : "")
+      + (_userHasTakenControl ? ", settle skipped (user has taken control)" : "")
+      + (generalLeft ? ", general chats still present" : ""));
+  }catch(e){
+    console.warn("[blankCleanup] aborted", e);
+  }
+  return out;
+}
+
+/* Schedule: poll the gate, then one bandaid delay, then run the early pass. Arms the
+   LATE pass at the same moment, independently: the early pass may find nothing (it can
+   run before the hydrate merge / settle pushes the extra rows into state.chats), so a
+   second pass runs BLANK_CLEANUP_LATE_MS after the gates open. The late pass is its own
+   timer and its own flag, so an early empty run cannot suppress it. */
+function scheduleBlankCleanup(){
+  if(_blankCleanupRan) return false;
+  if(_blankCleanupScheduled) return false;
+  _blankCleanupScheduled = true;
+  try{
+    _blankGateTimer = setInterval(() => {
+      if(!_blankCleanupGatesOpen()) return;
+      clearInterval(_blankGateTimer);
+      _blankGateTimer = null;
+      console.info("[blankCleanup] gates open (_chatDiskReady, _chatHydrateRan, boot settle)"
+        + " — waiting " + BLANK_CLEANUP_BANDAID_MS + "ms");
+      setTimeout(() => {
+        try{ Promise.resolve(cleanupBlankGeneralChats()).catch(e => console.warn("[blankCleanup]", e)); }
+        catch(e){ console.warn("[blankCleanup]", e); }
+      }, BLANK_CLEANUP_BANDAID_MS);
+      // Late pass: same gate, later deadline. Never blocks on the early pass's outcome.
+      if(!_blankCleanupLateScheduled){
+        _blankCleanupLateScheduled = true;
+        console.log("[desktop-phantom] late pass scheduled");
+        setTimeout(() => {
+          if(_blankCleanupRan) return;      // an earlier pass already did the work
+          try{ Promise.resolve(cleanupBlankGeneralChats()).catch(e => console.warn("[blankCleanup] late", e)); }
+          catch(e){ console.warn("[blankCleanup] late", e); }
+        }, BLANK_CLEANUP_LATE_MS);
+      }
+    }, BLANK_CLEANUP_POLL_MS);
+  }catch(e){ console.warn("[blankCleanup] schedule", e); return false; }
+  return true;
+}
+
+/* Called from the boot tail: records whether the boot disk chain resolved, then arms the
+   scheduler. A null chain means nothing to await, so the mirror starts resolved. */
+function blankCleanupBootArmed(bootDiskSettle){
+  try{
+    if(bootDiskSettle && typeof bootDiskSettle.then === "function"){
+      _blankBootSettleResolved = false;
+      bootDiskSettle.then(() => {
+        _blankBootSettleResolved = true;
+        try{ scheduleBlankCleanup(); }catch(e){ console.warn("[blankCleanup] schedule", e); }
+      }).catch(() => {
+        // A failed chain must not gate the cleanup forever: the other two gates plus the
+        // proven-empty disk check still protect it.
+        _blankBootSettleResolved = true;
+        try{ scheduleBlankCleanup(); }catch(e){ console.warn("[blankCleanup] schedule", e); }
+      });
+    }else{
+      _blankBootSettleResolved = true;
+      try{ scheduleBlankCleanup(); }catch(e){ console.warn("[blankCleanup] schedule", e); }
+    }
+  }catch(e){ console.warn("[blankCleanup] schedule", e); }
 }
 /* OPFS desk restore, once per launch, NOT gated by _chatDiskReady. The chat sweep above
    can return early (flag not ready, no bridge, no chats) before ever reaching the OPFS
@@ -8485,6 +8778,9 @@ function systemPromptForMode(mode){
   return defaultPlanSystemPrompt();
 }
 function newChat(){
+  /* Mirror of Android newChat() line 10010: any explicit user navigation blocks the
+     deferred cold-start settling. User action, not boot code, reaches this function. */
+  _userHasTakenControl = true;
   const id = uid();
   const mode = currentModeKey();
   const chat = {
@@ -8492,6 +8788,12 @@ function newChat(){
     systemPrompt: systemPromptForMode(mode),
     mode,
     fav: false,
+    /* BOOT PLACEHOLDER tag, same contract as Android newChat() line 10027. Only the
+       empty-chats seed in init() runs while _chatDiskReady is still false, so only
+       that mint is tagged. The tag is how the blank cleanup recognises a chat the
+       boot made before disk was readable; every other mint site runs with disk ready
+       and therefore gets isWelcome:false. */
+    isWelcome: !(typeof _chatDiskReady !== "undefined" && _chatDiskReady),
     messages: [], createdAt: Date.now()
   };
   if(mode === "code") ensureProject(chat);
@@ -16097,6 +16399,11 @@ function renderChatList(){
   list.innerHTML = "";
   const wantMode = currentModeKey();
   const favsOnly = !!state.general.favsOnly;
+  /* Every chat of the current mode is drawn, subject only to the favs-only view filter.
+     The earlier render-only "blank hide" was REVERTED: it suppressed empty default-title
+     general chats that are not the active one, which took the inactive "New chat" rows
+     off the sidebar. Removal is cleanupBlankGeneralChats()'s job alone; the renderer
+     shows what is in state.chats. */
   const visible = state.chats.filter(c => normalizeChatMode(c.mode) === wantMode && (!favsOnly || c.fav));
   for(const c of visible){
     const wrap = document.createElement("div");
@@ -27541,8 +27848,32 @@ function init(){
           " key=" + ps +
           " active=" + state.activeChatId);
   });
-  if(state.chats.length===0){
-    if(hasConfiguredLLM()) newChat();
+  /* Empty-list seed. MIRRORS Android's init() seed (chatbot-code.html:29576) with the
+     desktop storage split taken into account:
+
+       1) SKIP while a disk/OPFS load is still pending. Desktop boots from LS but keeps
+          chat bodies in OPFS, and the LS payload can legitimately come back thin (evict
+          flag, quota trim, lost blob) while every transcript is still on disk. Seeding
+          in that window is exactly what produced one extra blank per launch: the seed
+          minted before chatMigrateToDiskIfNeeded()/chatHydrateEmptyFromDiskOnce() could
+          prove a body existed. Android guards this through its evict/hydrate gate; the
+          desktop equivalent is _lsHadWritableChats === false, which the boot tail then
+          recovers from disk (awaiting its own chain) before settleColdStartGeneralChat()
+          decides. So: no seed on the disk-pending path, the tail owns it.
+       2) Force the seed onto a REAL general blank. newChat() tags isWelcome:!_chatDiskReady,
+          i.e. this seed IS tagged; Android clears the tag here because the empty-chats
+          seed must survive as the workspace's one blank. Same two fixes apply. */
+  const _diskLoadPending = (typeof _lsHadWritableChats !== "undefined") && _lsHadWritableChats === false;
+  if(state.chats.length===0 && !_diskLoadPending){
+    if(hasConfiguredLLM()){
+      newChat();
+      const _seed = state.chats.find(c => c && c.id === state.activeChatId);
+      if(_seed){
+        _seed.isWelcome = false;
+        _seed.mode = "general";
+        state.activeGeneralChatId = _seed.id;
+      }
+    }
     else createWelcomeChat();
   }
   populateModelSelect();
@@ -28855,6 +29186,15 @@ async function handoffPlanToCode(){
       }catch(e){ console.warn("[blankSettle] schedule", e); }
     }
   }catch(e){ console.warn(e); }
+
+  /* Blank-general cleanup: NOT a bare setTimeout. The call site only feeds the readiness
+     gate — it records whether the boot disk chain resolved — and scheduleBlankCleanup()
+     polls for _chatDiskReady + _chatHydrateRan + that flag, then waits a further
+     BLANK_CLEANUP_BANDAID_MS. Mirrors Android's schedulePhantomBlankCleanup() call site
+     (chatbot-code.html:31036). _bootDiskSettle is null on the normal path: that is
+     "nothing to await", so the mirror starts resolved there. */
+  try{ blankCleanupBootArmed(_bootDiskSettle); }
+  catch(e){ console.warn("[blankCleanup] schedule", e); }
 
   if(_bootDiskSettle){
     // Empty-LS recovery path only. Two possible reasons LS had no writable chat:
