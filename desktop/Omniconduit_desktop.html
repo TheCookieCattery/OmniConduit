@@ -26024,8 +26024,6 @@ function resolveSearchModelId(){  const all = (typeof getAllModels === "function
     return hit ? hit.id : "";
   };
   return tryId(state.general.searchModel)
-    || tryId("openai::deepseek-flash")
-    || tryId("deepseek-flash")
     || tryId(state.general.titleModel)
     || (typeof resolveTitleModelId === "function" ? resolveTitleModelId() : "")
     || (all[0] && all[0].id)
