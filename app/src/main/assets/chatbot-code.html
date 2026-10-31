@@ -6921,6 +6921,12 @@ function chatBootInstallShellsFromIndex(){
              newChat() also calls saveState()/renderChatList() while the loader is still
              up and no disk write is possible for an empty chat, so nothing is persisted
              from here beyond the ordinary repaint this function does anyway. */
+          console.log("[mint-create]", {
+            site: "chatBootInstallShellsFromIndex",
+            t: Date.now(),
+            chatCount: (state.chats || []).length,
+            hasUsable: typeof hasUsableBlankGeneral === "function" ? hasUsableBlankGeneral() : "n/a"
+          });
           newChat();
           const _fresh = state.chats.find(c => c && c.id === state.activeChatId);
           if(_fresh && _fresh.id){
@@ -7584,6 +7590,12 @@ function settleColdStartGeneralChat(){
     } else {
       // 3) None: create EXACTLY one General blank. Built here rather than via newChat()
       // so the mode/flag shape is explicit and independent of appMode's current value.
+      console.log("[mint-create]", {
+        site: "settleColdStartGeneralChat",
+        t: Date.now(),
+        chatCount: (state.chats || []).length,
+        hasUsable: typeof hasUsableBlankGeneral === "function" ? hasUsableBlankGeneral() : "n/a"
+      });
       const id = uid();
       target = {
         id,
@@ -10246,7 +10258,15 @@ function deleteChat(id){
   }
   if(state.chats.length){
     saveState(); renderChatList(); renderMessages(); updateTopBar();
-  }else if(hasConfiguredLLM()){ newChat(); }
+  }else if(hasConfiguredLLM()){
+    console.log("[mint-create]", {
+      site: "deleteChat",
+      t: Date.now(),
+      chatCount: (state.chats || []).length,
+      hasUsable: typeof hasUsableBlankGeneral === "function" ? hasUsableBlankGeneral() : "n/a"
+    });
+    newChat();
+  }
   else { createWelcomeChat(); renderChatList(); renderMessages(); updateTopBar(); }
   // Drop the disk index row too, or the next launch resurrects this chat: the C5c
   // merge in chatHydrateEmptyFromDiskOnce() re-pushes any index id missing from
@@ -10301,7 +10321,15 @@ function deleteChatSilent(id, opts){
   }
   if(state.chats.length){
     saveState(); renderChatList(); renderMessages(); updateTopBar();
-  }else if(hasConfiguredLLM()){ newChat(); }
+  }else if(hasConfiguredLLM()){
+    console.log("[mint-create]", {
+      site: "deleteChatSilent",
+      t: Date.now(),
+      chatCount: (state.chats || []).length,
+      hasUsable: typeof hasUsableBlankGeneral === "function" ? hasUsableBlankGeneral() : "n/a"
+    });
+    newChat();
+  }
   else { createWelcomeChat(); renderChatList(); renderMessages(); updateTopBar(); }
   // Index drop. runNukeADelete() is the caller that already rebuilds the index once
   // for the whole batch right after its loop, so it passes batchIndex:true and no
@@ -17927,7 +17955,20 @@ function renderChatList(){
   list.innerHTML = "";
   const wantMode = currentModeKey();
   const favsOnly = !!state.general.favsOnly;
-  const visible = state.chats.filter(c => normalizeChatMode(c.mode) === wantMode && (!favsOnly || c.fav));
+  /* Render-only phantom hide: a proven blank (general mode, shell or no model key, no
+     messages, no writable content, default title) that is not the active chat is never
+     drawn in the sidebar. It still lives in state.chats, so mint/hydrate/cleanup are
+     untouched — this only keeps it off screen until cleanupPhantomBlankChats removes it. */
+  const visible = state.chats.filter(c => normalizeChatMode(c.mode) === wantMode && (!favsOnly || c.fav)
+    && !(
+      normalizeChatMode(c.mode) === "general" &&
+      (c.fromIndexShell === true || !("model" in c)) &&
+      !(c.messages && c.messages.length) &&
+      !chatHasWritableContent(c) &&
+      (c.title === t("chat.new.default") || c.title === "New chat" || c.title === "新对话") &&
+      String(c.id) !== String(state.activeChatId) &&
+      String(c.id) !== String(state.activeGeneralChatId)
+    ));
   for(const c of visible){
     const wrap = document.createElement("div");
     wrap.className = "chat-item-swipe";
@@ -19947,6 +19988,12 @@ function setAppMode(mode){
     state.activeChatId = target.id;
   }else{
     // No session yet for this mode — create empty one
+    console.log("[mint-create]", {
+      site: "setAppMode",
+      t: Date.now(),
+      chatCount: (state.chats || []).length,
+      hasUsable: typeof hasUsableBlankGeneral === "function" ? hasUsableBlankGeneral() : "n/a"
+    });
     const id = uid();
     const chat = {
       id, title:t("chat.new.default"), model: lastModelForMode(wantMode) || "",
@@ -29528,6 +29575,12 @@ function init(){
   });
   if(state.chats.length===0){
     if(hasConfiguredLLM()){
+      console.log("[mint-create]", {
+        site: "init-empty-list-seed",
+        t: Date.now(),
+        chatCount: (state.chats || []).length,
+        hasUsable: typeof hasUsableBlankGeneral === "function" ? hasUsableBlankGeneral() : "n/a"
+      });
       newChat();
       /* Empty-chats seed is a REAL blank general chat, not a boot placeholder. Two fixes
          that both live here, because this is the only newChat() call that runs with
