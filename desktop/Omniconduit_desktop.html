@@ -7841,6 +7841,50 @@ try{
    can redo; it never serves a wrong value. */
 const _mdCache = new Map();
 const MD_CACHE_MAX = 300;
+/* ------------------------- Marked: currency-vs-emphasis guard ------------------------- */
+/* marked 14.1.3's emStrong() runs ONE closer scan from a "*"/"**" opener and takes the
+   first closer its grammar allows, looking only at the two neighbouring characters. That
+   scan cannot tell emphasis from a price: "$" is punctuation to it (\p{P}\p{S}), so a
+   star run sitting before an amount ("$850", "$2,000", "*$1,000 Xiaomi") is read as an
+   emphasis delimiter, and a later "*" far down the paragraph can be taken as its closer.
+   Everything between the two is then re-lexed as a new em/strong, and that re-lex of
+   content which was plain text is where spaces and "$" go missing, leaving one glued
+   token ("850andgetarecall...") that overflows the bubble.
+   This is a tokenizer EXTENSION, not a rewrite of the markdown text: marked asks the
+   tokenizer first, and this one only claims a star run that is immediately followed by a
+   currency amount - precisely the case marked would misread as a delimiter - and returns
+   it as literal text. Every other input (normal bold/italic, dollar amounts elsewhere,
+   code spans, fenced code) is handed straight back to marked's own tokenizer. */
+function currencyGuardEmStrong(base){
+  const STAR = 42, DOLLAR = 36, ZERO = 48, NINE = 57, SPACE = 32, TAB = 9;
+  return function(src, maskedSrc, prevChar = ""){
+    let i = 0;
+    while(i < src.length && src.charCodeAt(i) === STAR) i++;        // the star run
+    let j = i, gap = false;
+    while(j < src.length && (src.charCodeAt(j) === SPACE || src.charCodeAt(j) === TAB)) j++, gap = true;
+    const d = (k)=> src.charCodeAt(k) >= ZERO && src.charCodeAt(k) <= NINE;
+    let k = j;
+    if(src.charCodeAt(k) === DOLLAR && d(k+1)) k += 2;              // $850
+    else if(d(k) && d(k+1) && d(k+2)) k += 3;                       // 1,000
+    if(k === j || (gap && !prevChar)) return base.call(this, src, maskedSrc, prevChar);
+    while(k < src.length){                                          // the rest of the amount
+      const c = src.charCodeAt(k);
+      if(!(d(k) || src[k] === "," || src[k] === "." || src[k] === "/")) break;
+      k++;
+    }
+    const raw = src.slice(0, k);                                   // run + amount, as text
+    return { type: "text", raw, text: raw };
+  };
+}
+/* marked keeps its default tokenizer on the instance and only fills it in when a Lexer is
+   built, so create it (and point it at a placeholder lexer) up front: every parse call
+   then re-points both at its own Lexer, which is what makes the wrapper below take effect. */
+function currencyGuardTokenizer(){
+  if(!marked.defaults.tokenizer) marked.defaults.tokenizer = new marked.Tokenizer();
+  const tok = marked.defaults.tokenizer;
+  return { tok, base: tok.emStrong, guard: currencyGuardEmStrong(tok.emStrong) };
+}
+
 function renderMarkdown(text){
   const key = String(text == null ? "" : text);
   // perf: cached markdown
@@ -7857,7 +7901,16 @@ function renderMarkdown(text){
   let safe = key
     .replace(/\\\[([\s\S]+?)\\\]/g,(_,m)=>{placeholders.push(`$$${m}$$`);return `@@MATH${placeholders.length-1}@@`;})
     .replace(/\\\(([\s\S]+?)\\\)/g,(_,m)=>{placeholders.push(`$${m}$`);return `@@MATH${placeholders.length-1}@@`;});
-  let html = marked.parse(safe);
+  /* Parse with the currency guard in front of marked's emStrong, then put the stock
+     tokenizer back: only this call sees the guard, the global defaults stay untouched. */
+  const guard = currencyGuardTokenizer();
+  guard.tok.emStrong = guard.guard;
+  let html;
+  try{
+    html = marked.parse(safe);
+  }finally{
+    guard.tok.emStrong = guard.base;
+  }
   html = html.replace(/@@MATH(\d+)@@/g,(_,i)=>placeholders[+i]);
   // Wrap markdown tables in a horizontal scroll container so wide tables don't
   // push the whole chat layout sideways on mobile.
@@ -10230,13 +10283,23 @@ async function ragSourceAddFile(file){
     status: RAG_STATUS_EMPTY
   };
   const okBytes = await ragSourcePersistBytes(src, file);
-  if(!okBytes && typeof flashStatus === "function") flashStatus(t("rag.vault.file.nosave"), 2600);
+  if(!okBytes){
+    /* NO INSTANT NOSAVE. The old flash said "bytes not saved" and then let ingest run
+       against a file that was never written, so the row failed for the wrong reason. The
+       row now carries the save's real error and is marked failed, and ingest is skipped —
+       there is nothing on disk to read. Same as Android. */
+    src.status = RAG_STATUS_FAILED;
+    if(!src.persistError) src.persistError = "could not save file to device";
+    src.error = src.persistError;
+    if(typeof flashStatus === "function") flashStatus(t("rag.vault.file.nosave") + " " + src.persistError, 4200);
+  }
   chat.sources.push(src);
   await ragSourcesPersist(chat);
   ragVaultRender();
   /* The bag just gained a not-yet-read row: the send face locks to ⏸️ at once, even
      before ingest's first progress tick. */
   ragRepaintLockFaces();
+  if(!okBytes) return;
   // Ingest once, right after the row exists. Fire-and-forget: the gate refuses a
   // send until every row is ready, so a slow ingest cannot send a half-built corpus.
   ragIngestSource(chat, src).catch(e => console.warn("[ragIngestSource]", e));
@@ -20808,11 +20871,16 @@ async function runDeepSeekAnthropicSearch(cfg, rawArgs, modelId){
   if(!query) return "Error: query required.";
   // Model id: the conversation model, with a UI suffix like "[1m]" / "[128k]" stripped —
   // the Messages endpoint does not know those context-window decorations and 400s on them.
-  // Falls back to the first configured non-vision model when no model was threaded in.
+  // Falls back to the newest (LAST listed) vision model when no model was threaded in,
+  // matching resolveMicroAppModelId()'s vision rule; a non-vision model exists only to
+  // fall back to when the list has no vision entry at all.
   let model = String(modelId || "").replace(/\s*\[[^\]]*\]\s*$/,"").trim();
   if(!model && cfg){
     const lines = String(cfg.models || "").split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-    model = lines.find(m => !/vision|vl\b|llava/i.test(m)) || lines[0] || "";
+    const vision = lines.filter(m => /vision|vl\b|llava|gpt-4o|flash-vision|gemini-2|gemini-1\.5/i.test(m));
+    model = (vision.length ? vision[vision.length - 1] : "")
+      || lines.find(m => !/vision|vl\b|llava/i.test(m))
+      || lines[0] || "";
   }
   if(!model) return "Error: no DeepSeek model configured.";
   // Claude server-tool type. The bare "web_search" type 400s on this endpoint; the
