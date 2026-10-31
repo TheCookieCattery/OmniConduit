@@ -807,9 +807,12 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
 .attach-strip{display:flex;flex-wrap:wrap;gap:6px;padding:4px}
 .attach-strip:empty{display:none}
 .attach-chip{background:var(--bg-3);border-radius:8px;padding:4px 8px;font-size:12px;display:flex;align-items:center;gap:6px;max-width:200px}
-.attach-chip img{width:32px;height:32px;border-radius:4px;object-fit:cover}
-.attach-chip .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:120px}
-.attach-chip .x{cursor:pointer;color:var(--fg-2);font-size:14px;line-height:1}
+.attach-chip img{width:32px;height:32px;border-radius:4px;object-fit:cover;flex-shrink:0;cursor:zoom-in;touch-action:manipulation}
+.attach-chip .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:120px;cursor:pointer;-webkit-user-select:none;user-select:none}
+/* The × is a real <button> with a 32×32 hit area; the glyph itself stays small and
+   muted, so the chip still reads as a small ×. touch-action:manipulation drops the
+   WebView's click delay. */
+.attach-chip .x{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:32px;height:32px;min-width:32px;min-height:32px;margin:-4px -4px -4px 0;padding:0;border:none;background:transparent;border-radius:6px;cursor:pointer;color:var(--fg-2);font-size:16px;line-height:1;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .attach-chip .x:hover{color:var(--danger)}
 .composer textarea{border:none;background:transparent;resize:none;padding:8px;min-height:24px;max-height:240px;width:100%;font-size:14.5px;line-height:1.5}
 .composer-actions{display:flex;align-items:center;gap:4px;padding:0 4px}
@@ -3813,6 +3816,7 @@ const I18N = {
     "image.save.hint":"Hold a photo to save it to Downloads.",
     "attach.camera.title":"Take photo",
     "attach.file.title":"Upload file (PDF/Word/TXT/code)",
+    "attach.remove.aria":"Remove attachment",
     "search.toggle.title":"Web search · ON = Tavily / OFF = vendor native",
     "search.toggle.on":"Search · on",
     "search.toggle.off":"Search · off",
@@ -4608,6 +4612,7 @@ const I18N = {
     "image.save.hint":"长按照片可保存到「下载」。",
     "attach.camera.title":"拍照",
     "attach.file.title":"上传文件 (PDF/Word/TXT/代码)",
+    "attach.remove.aria":"移除附件",
     "search.toggle.title":"联网搜索 · 开 = Tavily / 关 = 厂商原生",
     "search.toggle.on":"搜索 · 开",
     "search.toggle.off":"搜索 · 关",
@@ -17317,15 +17322,31 @@ function escapeHtml(s){ return (s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"
 function renderAttachStrip(){
   const s = document.getElementById("attachStrip");
   s.innerHTML = "";
+  /* Tap the thumbnail (or the filename) → the same in-app lightbox the chat
+     bubbles use. The × is a real <button> and owns its own click, so this
+     listener never has to guess which half of the chip was hit; both stop
+     propagation so nothing in the composer sees the tap. */
   pendingAttachments.forEach((a,i)=>{
     const chip = document.createElement("div"); chip.className="attach-chip";
+    const openViewer = (e)=>{
+      e.preventDefault(); e.stopPropagation();
+      if(pendingAttachments[i]) openImageLightbox(pendingAttachments[i]);
+    };
     if(a.kind==="image"){
-      const img = document.createElement("img"); img.src=a.dataUrl; chip.appendChild(img);
+      const img = document.createElement("img"); img.src=a.dataUrl; img.alt=a.name||"image"; img.draggable=false;
+      img.addEventListener("click", openViewer);
+      chip.appendChild(img);
     }else{
       const ico = document.createElement("span"); ico.textContent="📎"; chip.appendChild(ico);
     }
-    const name = document.createElement("span"); name.className="name"; name.textContent=a.name||"file"; chip.appendChild(name);
-    const x = document.createElement("span"); x.className="x"; x.textContent="×"; x.addEventListener("click",()=>{ pendingAttachments.splice(i,1); renderAttachStrip(); });
+    const name = document.createElement("span"); name.className="name"; name.textContent=a.name||"file";
+    name.addEventListener("click", openViewer);
+    chip.appendChild(name);
+    /* type="button" is load-bearing: isControl() in guardComposerChrome() whitelists
+       button, which is what stops the IME guard from preventDefault()-ing this tap. */
+    const x = document.createElement("button"); x.type="button"; x.className="x"; x.textContent="×";
+    x.setAttribute("aria-label", t("attach.remove.aria"));
+    x.addEventListener("click",(e)=>{ e.preventDefault(); e.stopPropagation(); pendingAttachments.splice(i,1); renderAttachStrip(); });
     chip.appendChild(x);
     s.appendChild(chip);
   });
@@ -29175,8 +29196,12 @@ async function handoffPlanToCode(){
     // Re-entrancy latch: refocusing must never re-trigger our own focusout.
     let refocusing = false;
 
+    /* .attach-chip is exempt as a whole, not just its children: the chip's <img>,
+       .name and .x are real tap targets, and the bare chip is part of that hit area.
+       Without this the guard treats a tap on the composer thumbnail as chrome —
+       preventDefault() + refocus into #input, so the lightbox never opens. */
     const isControl = (t)=> !!(t && t.closest &&
-      t.closest('textarea, input, select, label, button, a, [contenteditable], [role="button"]'));
+      t.closest('textarea, input, select, label, button, a, [contenteditable], [role="button"], .attach-chip'));
 
     // The transcript and the scroll-to-bottom pill are never chrome: a drag
     // there must stay a native scroll and a tap there must dismiss the IME.
