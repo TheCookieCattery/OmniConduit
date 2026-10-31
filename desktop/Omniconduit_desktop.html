@@ -1393,9 +1393,13 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   .help-idx-item{width:auto;flex:0 0 auto;text-align:center}
 }
 
-/* Desktop / iPad landscape: keep persistent sidebar */
+/* Desktop / iPad landscape: wide 390px column that can be collapsed by the ☰.
+   Width (not transform) is animated so .main's flex:1 reclaims the space.
+   No mask, no fixed positioning here — the mobile off-canvas block above is untouched. */
 @media (min-width:769px){
-  .menu-btn{display:none}
+  .menu-btn{display:inline-flex}
+  .sidebar{transition:width .2s}
+  .sidebar.collapsed{width:0;border-right-width:0;overflow:hidden}
 }
 .save-debug-panel{
   position:fixed; bottom:12px; left:12px; z-index:9999;
@@ -24565,6 +24569,14 @@ function toggleAllPicker(provider){
 /* Mobile sidebar */
 function openMobileSidebar(){ document.getElementById("sidebar").classList.add("open"); document.getElementById("mobileMask").classList.add("show"); }
 function closeMobileSidebar(){ document.getElementById("sidebar").classList.remove("open"); document.getElementById("mobileMask").classList.remove("show"); }
+/* Desktop: the same ☰ collapses the persistent sidebar in place (no mask).
+   Mobile is unchanged — there the button still goes through openMobileSidebar. */
+function isDesktopSidebar(){
+  try { return window.matchMedia("(min-width:769px)").matches; } catch(e) { return false; }
+}
+function toggleDesktopSidebar(){
+  document.getElementById("sidebar").classList.toggle("collapsed");
+}
 
 /* Export / Import */
 /* Secret redaction for EXPORT ONLY. Returns a clone with every vendor key and the
@@ -28943,7 +28955,7 @@ async function handoffPlanToCode(){
          " chats=" + state.chats.length);
     officeStageOpen();
   };
-  document.getElementById("menuBtn").onclick = openMobileSidebar;
+  document.getElementById("menuBtn").onclick = ()=>{ isDesktopSidebar() ? toggleDesktopSidebar() : openMobileSidebar(); };
   document.getElementById("mobileMask").onclick = closeMobileSidebar;
   updateThinkingToggle();
   updateSearchToggle();
