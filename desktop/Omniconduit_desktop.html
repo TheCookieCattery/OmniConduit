@@ -220,6 +220,11 @@ a{-webkit-tap-highlight-color:transparent}
 
 .app{display:flex;height:100vh;height:100dvh;overflow:hidden}
 
+/* Rail-only controls for the collapsed desktop sidebar. Hidden by default; only
+   .sidebar.collapsed inside (min-width:769px) shows them. #searchBtn and #helpBtn
+   are the real buttons, reused in the rail, not duplicated. */
+.rail-btn{display:none}
+.rail-bottom{display:none}
 /* Sidebar */
 .sidebar{width:390px;background:var(--bg-2);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0}
 .sidebar-header{padding:12px;display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--border)}
@@ -1399,7 +1404,27 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 @media (min-width:769px){
   .menu-btn{display:inline-flex}
   .sidebar{transition:width .2s}
-  .sidebar.collapsed{width:0;border-right-width:0;overflow:hidden}
+  .sidebar.collapsed{width:56px;border-right-width:1px;overflow:hidden}
+  /* Collapsed icon rail. Expanded sidebar is untouched: every rule here is scoped
+     to .sidebar.collapsed inside the desktop query, so mobile off-canvas (max-width:
+     768px) never sees it. */
+  .sidebar.collapsed #brandMark,
+  .sidebar.collapsed #favsBtn,
+  .sidebar.collapsed #newChatBtn,
+  .sidebar.collapsed #newScenarioBtn,
+  .sidebar.collapsed #chatList,
+  .sidebar.collapsed #exportBtn,
+  .sidebar.collapsed #importBtn,
+  .sidebar.collapsed #notepadBtn,
+  .sidebar.collapsed #settingsBtn{display:none}
+  /* Header becomes a vertical icon stack: 📖, 🔍, ❓ */
+  .sidebar.collapsed .sidebar-header{flex-direction:column;gap:4px;padding:8px 0;align-items:center}
+  .sidebar.collapsed .rail-btn{display:inline-flex}
+  .sidebar.collapsed .icon-btn{width:40px;height:40px;font-size:17px}
+  /* Footer holds only the bottom rail group: 📝, ⚙️ — pinned to the bottom. */
+  .sidebar.collapsed .sidebar-footer{margin-top:auto;display:flex;flex-direction:column;
+    align-items:center;gap:4px;padding:8px 0;padding-bottom:var(--bottom-inset);border-top:none}
+  .sidebar.collapsed .rail-bottom{display:flex;flex-direction:column;align-items:center;gap:4px}
 }
 .save-debug-panel{
   position:fixed; bottom:12px; left:12px; z-index:9999;
@@ -1484,15 +1509,22 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   <div class="mobile-mask" id="mobileMask"></div>
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-header">
+      <!-- Rail-only: New chat, shown only when .sidebar is .collapsed. -->
+      <button class="icon-btn rail-btn" id="railNewChatBtn" data-i18n-title="sidebar.newChat" title="New chat">📖</button>
       <span class="logo" id="brandMark">🧿 OmniConduit</span>
       <button class="icon-btn" id="searchBtn" data-i18n-title="search.chats.title" title="Search chats">🔍</button>
+      <button class="icon-btn rail-btn" id="railNotepadBtn" data-i18n-title="sidebar.notepad" title="Notepad">📝</button>
       <button class="icon-btn lang-btn" id="favsBtn" data-i18n-title="sidebar.favsOnly.title" title="Show starred chats only">☆</button>
-      <button class="icon-btn" id="helpBtn" data-i18n-title="help.open.title" title="Help">❓</button>
     </div>
     <button class="new-chat" id="newChatBtn" data-i18n="sidebar.newChat">＋ New chat</button>
     <button class="new-chat scenario" id="newScenarioBtn" data-i18n="sidebar.newScenario" style="display:none" hidden>🎬 New scenario</button>
     <div class="chat-list" id="chatList"></div>
     <div class="sidebar-footer">
+      <!-- Rail-only pair: bottom of the icon rail when .sidebar is .collapsed. -->
+      <div class="rail-bottom">
+        <button class="icon-btn" id="helpBtn" data-i18n-title="help.open.title" title="Help">❓</button>
+        <button class="icon-btn rail-btn" id="railSettingsBtn" data-i18n-title="sidebar.settings" title="Settings">⚙️</button>
+      </div>
       <button id="notepadBtn" data-i18n-title="sidebar.notepad" title="Notepad">
         <svg class="fi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>
         <span data-i18n="sidebar.notepad">Notepad</span>
@@ -28568,6 +28600,17 @@ function init(){
   renderSaveDebugPanel();
 
   document.getElementById("newChatBtn").onclick = newChat;
+  /* Collapsed-sidebar icon rail: same handlers as the expanded controls. The rail
+     buttons exist only to be visible in the 56px rail; clicking them does not
+     expand the sidebar. */
+  {
+    const railNewChat = document.getElementById("railNewChatBtn");
+    if(railNewChat) railNewChat.onclick = newChat;
+    const railSettings = document.getElementById("railSettingsBtn");
+    if(railSettings) railSettings.onclick = openSettings;
+    const railNotepad = document.getElementById("railNotepadBtn");
+    if(railNotepad) railNotepad.onclick = ()=>{ closeMobileSidebar(); openNotepad("examples"); };
+  }
   /* New Chat gestures (slice 4). Click is untouched: setupNewChatLongPress opts out of
      its own timer for a plain tap, so newChat() still runs exactly once from the line
      above and still CREATES a chat.
