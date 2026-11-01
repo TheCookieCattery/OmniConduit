@@ -1517,6 +1517,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <div class="top-bar-row">
         <button class="icon-btn menu-btn" id="menuBtn">☰</button>
         <span class="title" id="chatTitle">New chat</span>
+        <button class="icon-btn" id="privateBtn" data-i18n-title="private.toggle.title" title="Toggle private (delete on next launch)">🕶️</button>
         <button class="icon-btn" id="scenarioBtn" data-i18n-title="scenario.edit.title" title="Edit scenario" style="display:none">🎬</button>
       </div>
       <div class="top-bar-row model-length-row">
@@ -4166,6 +4167,9 @@ const I18N = {
     "waiting.aria":"Waiting for response",
     "confirm.deleteChat":"Delete this chat?",
     "confirm.nukeA":"Delete {0} chat(s) from local state? About {1} of stored dialogue. Disk files are NOT removed.",
+    "private.on":"🕶️ Private — this chat is deleted on the next launch.",
+    "private.off":"🕶️ Private mode off — this chat will be kept.",
+    "private.toggle.title":"Toggle private (delete on next launch)",
     "prompt.renameChat":"New name:",
     "alert.modelRequired":"Please select a model first.",
     "alert.modelRequiredSend":"Please configure at least one model in Settings.",
@@ -4962,6 +4966,9 @@ const I18N = {
     "waiting.aria":"等待响应",
     "confirm.deleteChat":"删除此对话？",
     "confirm.nukeA":"从本地状态中删除 {0} 个对话？约 {1} 的对话内容。磁盘文件不会被删除。",
+    "private.on":"🕶️ 私密 — 此对话将在下次启动时被删除。",
+    "private.off":"🕶️ 已退出私密模式 — 此对话会被保留。",
+    "private.toggle.title":"切换私密（下次启动时删除）",
     "prompt.renameChat":"新名称：",
     "alert.modelRequired":"请先选择模型",
     "alert.modelRequiredSend":"请先在设置中配置至少一个模型。",
@@ -6329,6 +6336,10 @@ function chatIndexEntry(chat, bytes){
     createdAt: Number(c.createdAt) || 0,
     updatedAt: Number(c.updatedAt) || 0,
     fav: !!c.fav,
+    // Durable private flag. Recorded here (and in the body file via chatToJson) so the
+    // boot pass can find a flagged chat from the index alone, even when its body file
+    // is missing. Persisting it is the point: the wipe needs something to find.
+    private: c.private === true,
     msgCount: Array.isArray(c.messages) ? c.messages.length : 0,
     bytes: Math.max(0, Number(bytes) || 0),
     chatFile: chatFileName(c)
@@ -6342,6 +6353,219 @@ function chatsIndexFrom(chats){
     version: CHAT_FILE_SCHEMA_VERSION,
     chats: list.filter(c => c && c.id).map(c => chatIndexEntry(c, 0))
   };
+}
+
+/* ------------------- Private chats: a durable flag + a boot-time wipe -------------------
+   Desktop port of the Android private-chat layer. Same mechanism, same meaning:
+
+   `chat.private === true` is an ordinary field on the chat object, so it rides the
+   NORMAL persistence paths like any other field: it lands in the chats/<file>.json
+   body (chatToJson keeps it) and in the chats/index.json row (chatIndexEntry records
+   it). Marking a chat private does NOT hide it — it flags it for deletion.
+
+   The flag is consumed at boot, BEFORE any recovery can re-add chats: a scan drops
+   every flagged chat from the index rows, deletes its body file, and filters it out of
+   the in-memory list. See wipePrivateChatsAtBoot().
+
+   That is the whole mechanism, and it is why there is no gate in the save/disk/index
+   writers: a private chat must be persisted in order for boot to find it again. */
+function isPrivateChat(chat){
+  return !!(chat && typeof chat === "object" && chat.private === true);
+}
+
+/* Delete the chats that were flagged private, at boot.
+
+   ORDER IS THE SAFETY PROPERTY, and it is the reverse of the obvious one:
+     1) READ + filter index.json rows (no write yet)
+     2) delete body files            (a failure here is recoverable: nothing rewritten)
+     3) rewrite index.json           (the commit point)
+     4) shrink state.chats in memory (no persistence call)
+
+   Index last, not first: if any body delete fails we abort with the index still
+   describing every chat, so the wipe simply re-runs on the next launch. Writing the
+   index first would make a failed body delete permanent — the row would be gone, the
+   body would be live, and the C5c sweep rebuilds rows from every chats/*.json it
+   finds, so the "deleted" chat would come back with no index row to flag it.
+
+   HARD RULES:
+     - never calls saveState() or cloneStateForStorage(): the index FILE is rewritten
+       directly, and the in-memory shrink is not persisted from here. The next ordinary
+       save writes the pruned list.
+     - no partial wipes: any OPFS read/write/delete failure aborts and leaves memory and
+       index exactly as they were.
+     - OPFS is async and throws on a missing entry, so "not found" is handled explicitly
+       rather than being allowed to abort the wipe.
+
+   Must run before the C5c merge, or the merge would see a surviving index row and
+   re-push the very chat being deleted. */
+async function wipePrivateChatsAtBoot(){
+  if(typeof _chatDiskReady !== "undefined" && !_chatDiskReady){
+    console.warn("[privateWipe] SKIPPED — disk not ready (_chatDiskReady false); retry at next launch.");
+    return { skipped:true, removed:0 };
+  }
+  const useShell = !!chatDiskBridge();
+  const useOpfs = !useShell && typeof opfsSupported === "function" && opfsSupported();
+  if(!useShell && !useOpfs){
+    console.warn("[privateWipe] SKIPPED — no disk (no HtmlShell/Android bridge and no OPFS). Nothing durable to prune.");
+    return { skipped:true, removed:0 };
+  }
+  const indexPath = CHAT_DISK_FOLDER + "/" + CHAT_INDEX_NAME;
+  try{
+    const live = Array.isArray(state && state.chats) ? state.chats : [];
+
+    /* --- 1) index rows: read only, no write this phase --- */
+    let idxDoc = null;
+    let filteredRows = null;
+    if(useOpfs){
+      let txt = "";
+      try{
+        txt = await opfsReadText(indexPath);
+      }catch(e){
+        // A missing index is a legitimate empty state on OPFS; any other error aborts.
+        const missing = !!(e && (e.name === "NotFoundError" || /not.?found/i.test(String(e.message || ""))));
+        if(!missing){
+          console.warn("[privateWipe] ABORT — index read failed; nothing changed.", e);
+          return { skipped:false, aborted:true, removed:0 };
+        }
+        console.info("[privateWipe] no index.json on OPFS; nothing to prune.");
+        txt = "";
+      }
+      if(txt){
+        try{
+          const parsed = JSON.parse(txt);
+          if(parsed && Array.isArray(parsed.chats)){
+            idxDoc = parsed;
+            filteredRows = parsed.chats.filter(r => !(r && r.private === true));
+          }
+        }catch(e){
+          // Never overwrite an index we could not parse: that would drop every row.
+          console.warn("[privateWipe] ABORT — index.json is unparseable; nothing changed.", e);
+          return { skipped:false, aborted:true, removed:0 };
+        }
+      }
+    }else{
+      const b64 = (typeof deskReadB64Sync === "function") ? deskReadB64Sync(CHAT_INDEX_NAME, CHAT_DISK_FOLDER) : "";
+      const txt = b64 ? ((typeof decodeB64Text === "function") ? decodeB64Text(b64) : "") : "";
+      if(txt){
+        try{
+          const parsed = JSON.parse(txt);
+          if(parsed && Array.isArray(parsed.chats)){
+            idxDoc = parsed;
+            filteredRows = parsed.chats.filter(r => !(r && r.private === true));
+          }
+        }catch(e){
+          console.warn("[privateWipe] ABORT — index.json is unparseable; nothing changed.", e);
+          return { skipped:false, aborted:true, removed:0 };
+        }
+      }
+    }
+
+    /* Ids to kill come from BOTH sources: index rows and the live array. A chat marked
+       private but never saved has no row and no body — it is simply absent after
+       reload, which needs no special case. */
+    const doomed = new Set();
+    if(filteredRows && idxDoc){
+      for(const r of idxDoc.chats){
+        if(r && r.private === true && r.id) doomed.add(String(r.id));
+      }
+    }
+    for(const c of live){ if(isPrivateChat(c) && c.id) doomed.add(String(c.id)); }
+    if(!doomed.size) return { skipped:false, removed:0 };
+
+    const rowsChanged = !!(filteredRows && idxDoc && filteredRows.length !== idxDoc.chats.length);
+
+    /* --- 2) body files: delete FIRST, abort on any failure --- */
+    for(const c of live){
+      if(!(c && c.id && doomed.has(String(c.id)))) continue;
+      const name = chatFileName(c);
+      if(!name) continue;
+      if(useOpfs){
+        try{
+          await opfsRemove(CHAT_DISK_FOLDER + "/" + name);
+        }catch(e){
+          const missing = !!(e && (e.name === "NotFoundError" || /not.?found/i.test(String(e.message || ""))));
+          if(!missing){
+            console.warn("[privateWipe] ABORT — could not delete body " + name
+              + "; index untouched, memory untouched.", e);
+            return { skipped:false, aborted:true, removed:0 };
+          }
+          // Body already gone: the caller's index row is all that is left to prune.
+        }
+      }else{
+        try{
+          const r = parseBridgeResult(chatDiskBridge().deleteFile(name, CHAT_DISK_FOLDER));
+          if(!(r && r.ok)){
+            console.warn("[privateWipe] ABORT — bridge could not delete body " + name
+              + "; index untouched, memory untouched.", r && r.error);
+            return { skipped:false, aborted:true, removed:0 };
+          }
+        }catch(e){
+          console.warn("[privateWipe] ABORT — bridge delete threw for " + name
+            + "; index untouched, memory untouched.", e);
+          return { skipped:false, aborted:true, removed:0 };
+        }
+      }
+    }
+
+    /* --- 3) index write: the commit point --- */
+    if(rowsChanged){
+      const nextDoc = Object.assign({}, idxDoc, { chats: filteredRows });
+      const json = JSON.stringify(nextDoc, null, 2);
+      if(useOpfs){
+        try{
+          await opfsWriteText(indexPath, json);
+        }catch(e){
+          console.warn("[privateWipe] ABORT — index write failed AFTER body deletes. Bodies are"
+            + " gone; the index still lists them and the C5c sweep may rebuild rows from"
+            + " chats/*.json. Nothing further was changed.", e);
+          return { skipped:false, aborted:true, removed:0 };
+        }
+      }else{
+        try{
+          const b64 = await blobToBase64(new Blob([json], {type:"application/json;charset=utf-8"}));
+          const r = htmlShellCallSave(CHAT_INDEX_NAME, b64, "application/json", CHAT_DISK_FOLDER);
+          if(!(r && r.ok)){
+            console.warn("[privateWipe] ABORT — index save failed AFTER body deletes."
+              + " Nothing further was changed.", r && r.error);
+            return { skipped:false, aborted:true, removed:0 };
+          }
+        }catch(e){
+          console.warn("[privateWipe] ABORT — index save threw AFTER body deletes."
+            + " Nothing further was changed.", e);
+          return { skipped:false, aborted:true, removed:0 };
+        }
+      }
+      for(const id of doomed) _chatDiskSizes.delete(String(id));
+      _chatIndexBytesCache = null;   // row set changed; do not carry a stale size forward
+    }
+
+    /* --- 4) in-memory shrink (no persistence call) --- */
+    const before = live.length;
+    state.chats = live.filter(c => !(c && c.id && doomed.has(String(c.id))));
+    const removed = before - state.chats.length;
+    // Retarget any active pointer that named a deleted chat, so the first paint after
+    // boot does not resolve to a chat that is gone.
+    for(const k of ["activeChatId","activeGeneralChatId","activeRagChatId","activePlanChatId","activeCodeChatId"]){
+      const v = state[k];
+      if(v != null && doomed.has(String(v))) state[k] = null;
+    }
+    if(!state.activeChatId && state.chats.length){
+      // Prefer a general chat over chats[0] so the retarget cannot land the user in
+      // another mode's chat. Falls back to the array head when no general exists.
+      const gen = state.chats.find(c => c && normalizeChatMode(c.mode) === "general");
+      state.activeChatId = (gen || state.chats[0]).id;
+    }
+    if(removed) console.info("[privateWipe] removed " + removed + " private chat(s) at boot");
+    // Repaint ONLY when something was actually removed, and only the DOM: no saveState,
+    // no cloneStateForStorage.
+    if(removed){
+      try{ renderChatList(); renderMessages(); updateTopBar(); }catch(e){ console.warn("[privateWipe] repaint", e); }
+    }
+    return { skipped:false, removed };
+  }catch(e){
+    console.warn("[privateWipe] ABORT — unexpected failure; nothing further changed.", e);
+    return { skipped:false, aborted:true, removed:0 };
+  }
 }
 
 /* Desk for the on-disk file. Keeps project metadata + per-file pointers; drops a
@@ -16918,6 +17142,39 @@ function updateTopBar(){
   const c = currentChat();
   document.getElementById("chatTitle").textContent = c?.title || t("chat.new.default");
   updateScenarioUI();
+  updatePrivateBtn();
+}
+
+/* Private toggle in the header. The button is ALWAYS visible whenever a chat is
+   open, so a plain tap can turn the flag both on and off; only the visual state
+   follows the flag (the existing .icon-btn.on accent style). Visibility never depends
+   on isPrivateChat.
+   Toggling SETS or CLEARS chat.private and then saves, because the flag has to reach
+   disk to be durable: the next boot's wipePrivateChatsAtBoot() finds it there. That
+   is why this handler (and only this handler) calls saveState + flushChatToDisk. */
+function updatePrivateBtn(){
+  const btn = document.getElementById("privateBtn");
+  if(!btn) return;
+  // Always shown for an open chat; hidden only when there is no chat at all.
+  const c = currentChat();
+  btn.style.display = c ? "" : "none";
+  const on = isPrivateChat(c);
+  btn.classList.toggle("on", on);
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+  btn.title = on ? t("private.on") : t("private.toggle.title");
+}
+function togglePrivateCurrent(){
+  const c = currentChat();
+  if(!c || !c.id) return;
+  const nowPrivate = !isPrivateChat(c);
+  if(nowPrivate) c.private = true;
+  else delete c.private;
+  updateTopBar();
+  try{ renderChatList(); }catch(e){}
+  if(typeof flashStatus === "function") flashStatus(t(nowPrivate ? "private.on" : "private.off"), 2600);
+  // Durable flag: the wipe reads it from LS / index / body after a relaunch.
+  try{ if(typeof saveState === "function") saveState(); }catch(e){ console.warn("[private] toggle save", e); }
+  try{ if(typeof flushChatToDisk === "function") flushChatToDisk(c.id); }catch(e){ console.warn("[private] toggle flush", e); }
 }
 
 /* perf: skip unchanged — the transcript signature.
@@ -28323,6 +28580,9 @@ function init(){
   setupNewChatLongPress();
   document.getElementById("newScenarioBtn").onclick = newScenarioChat;
   document.getElementById("scenarioBtn").onclick = ()=>{ const c = currentChat(); if(c && c.kind==="scenario") openScenarioModal(c.id); };
+  /* Private toggle: one tap flips the flag on or off. The title keeps NO private
+     gesture — tapping it does nothing related to private mode. */
+  document.getElementById("privateBtn").onclick = togglePrivateCurrent;
   document.getElementById("closeScenario").onclick = closeScenarioModal;
   document.getElementById("cancelScenario").onclick = closeScenarioModal;
   document.getElementById("saveScenario").onclick = saveScenario;
@@ -29530,8 +29790,7 @@ async function handoffPlanToCode(){
     }catch(e){ console.warn("[chatHydrate]", e); }
     return 0;
   };
-  const _runSettle = (hydrated) => {
-    /* `hydrated` is chatHydrateEmptyFromDiskOnce()'s own count (slots filled + index rows
+  const _runSettle = (hydrated) => {    /* `hydrated` is chatHydrateEmptyFromDiskOnce()'s own count (slots filled + index rows
        merged): the hydrate RESULT, carried forward so the settle's record exists even
        when the sweep returns early. It is RETURNABLE (returned, not merely called), so
        its internal awaits are part of the chain. */
@@ -29546,6 +29805,19 @@ async function handoffPlanToCode(){
     }catch(e){ console.warn("[blankSettle]", e); }
     return null;
   };
+  /* Private wipe: the FIRST link of the boot disk chain, so a flagged chat is pruned
+     before chatMigrateToDiskIfNeeded() can write a body for it and before the C5c merge
+     can re-push its index row. Runs unconditionally on every boot path; the function
+     itself returns early when there is no disk or nothing is flagged. */
+  const _runPrivateWipe = () => {
+    try{
+      if(typeof wipePrivateChatsAtBoot === "function"){
+        return Promise.resolve(wipePrivateChatsAtBoot())
+          .catch(e => { console.warn("[privateWipe]", e); return { skipped:false, aborted:true, removed:0 }; });
+      }
+    }catch(e){ console.warn("[privateWipe]", e); }
+    return Promise.resolve({ skipped:true, removed:0 });
+  };
   try{
     if(typeof chatMigrateToDiskIfNeeded === "function"){
       const _emptyLsBoot = (_lsHadWritableChats === false);
@@ -29556,7 +29828,8 @@ async function handoffPlanToCode(){
            awaits belong to the chain. The tail (_afterEmptyLsBoot) is the LAST link, so
            the recovery decision can only run once migrate, hydrate and settle have all
            resolved. */
-        chain = chatMigrateToDiskIfNeeded()
+        chain = _runPrivateWipe()
+          .then(() => chatMigrateToDiskIfNeeded())
           .catch(e => { console.warn("[chatBackfill]", e); return false; })
           .then(() => _runHydrate())
           .then((hydrated) => _runSettle(hydrated))
@@ -29564,7 +29837,8 @@ async function handoffPlanToCode(){
           .catch(e => { console.warn("[boot] empty-LS chain", e); try{ finishPageLoader(); }catch(_){} });
       }else{
         // Normal launch (LS delivered writable chats): unchanged fire-and-forget chain.
-        chain = chatMigrateToDiskIfNeeded()
+        chain = _runPrivateWipe()
+          .then(() => chatMigrateToDiskIfNeeded())
           .catch(e => console.warn("[chatBackfill]", e))
           .then(() => _runHydrate())
           .then((hydrated) => _runSettle(hydrated))
@@ -29575,12 +29849,14 @@ async function handoffPlanToCode(){
       // No migration function: still land correctly rather than keeping init()'s old
       // "follow the last active chat" behaviour.
       try{
-        setTimeout(() => {
-          try{
-            (typeof settleColdStartGeneralChat === "function" ? settleColdStartGeneralChat() : null)
-              .catch(e => console.warn("[blankSettle]", e));
-          }catch(e){ console.warn("[blankSettle]", e); }
-        }, 0);
+        _runPrivateWipe().then(() => {
+          setTimeout(() => {
+            try{
+              (typeof settleColdStartGeneralChat === "function" ? settleColdStartGeneralChat() : null)
+                .catch(e => console.warn("[blankSettle]", e));
+            }catch(e){ console.warn("[blankSettle]", e); }
+          }, 0);
+        }).catch(e => console.warn("[privateWipe]", e));
       }catch(e){ console.warn("[blankSettle] schedule", e); }
     }
   }catch(e){ console.warn(e); }
