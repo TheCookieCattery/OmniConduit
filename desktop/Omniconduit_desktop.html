@@ -824,6 +824,12 @@ html[data-theme="dark"][data-app-mode="code"] .composer.harness-on{
 /* Composer toggles: .hide is used for view/modal containers only, so give the
    action buttons their own scoped rule (.icon-btn sets display:inline-flex). */
 .composer-actions .icon-btn.hide{display:none}
+/* Code mode has no Office hand-off, so the 📑 toolbar button is hidden there. Flag /
+   event handler untouched: this is a paint-only rule and any other mode shows it. */
+html[data-app-mode="code"] #officeComposeBtn{display:none}
+/* Toolbar emoji glyphs sized to the 32px "off" chip (effort chip): a font-size this
+   large makes the emoji box match the chip height. Scoped to this row only. */
+.composer-actions .icon-btn{font-size:20px;line-height:1}
 .composer-actions .spacer{flex:1}
 .composer-actions .hint{font-size:11px;color:var(--fg-2)}
 /* display:none file inputs often ignore .click() inside Android WebView */
