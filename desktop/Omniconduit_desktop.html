@@ -6725,87 +6725,280 @@ function queueDiagnosticSave(tag){
     catch(e){ logSaveDebug("deferred save (" + tag + ") failed: " + ((e&&e.message)||e), "err"); }
   }, 100);
 }
-/* ---- OPFS (desktop, Slice 1–2) -------------------------------------------
-   Secure-context private files. Phone HtmlShell is unchanged.
-   Slice 1: probe. Slice 2: shadow-write chat bodies when no HtmlShell.
-   localStorage stays source of truth. chatLsEvict is NOT armed. */
+/* ---- OPFS helper surface, IndexedDB backed ----------------------------------
+   The names below are the ORIGINAL OPFS helper names and signatures, kept so every
+   existing call site compiles and runs unchanged. The storage underneath is a
+   single IndexedDB database on this document's own origin: there is no directory
+   tree, no directory objects, no recursive delete and no rename.
+
+   Callers still pass path strings ("chats/" + name, "media/" + name,
+   "<deskFolder>/history/<id>.html", ...). Every path is an OPAQUE KEY: it is stored
+   exactly as handed in, with no trimming, no slash collapsing, no backslash
+   rewriting and no re-derivation. Two different strings stay two different records.
+
+   localStorage keeps its role: nothing here reads or writes it, and the chat boot
+   path still goes through loadState(). This layer is a body/blob store only.
+
+   Failure shape matches the old file-based helper where callers depend on it: a
+   missing read throws a DOMException whose name is "NotFoundError", so the
+   `e.name === "NotFoundError"` tests around wipePrivateChatsAtBoot and
+   chatBodyRemove keep working. opfsRemove of a missing key deletes nothing and
+   returns quietly, exactly as removeEntry did.
+
+   Because this whole block is one page's storage, there is no second document to
+   coordinate with and no migration pass: on a first run the database is simply
+   created empty. */
+const OC_DB_NAME = "omniconduit_desktop_v1";
+const OC_DB_STORE = "files";
+const OC_DB_VERSION = 1;
+
+/* One connection, opened lazily and reused. `_ocDbPromise` is the in-flight or
+   resolved open; a failed open clears it so the next call retries instead of
+   leaving the page permanently bricked. */
+let _ocDbPromise = null;
+
+function ocIdbAvailable(){
+  try{ return !!indexedDB; }catch(e){ return false; }
+}
+
+function ocNotFoundError(path){
+  try{
+    return new DOMException("A record was not found matching the path " + String(path) + ".", "NotFoundError");
+  }catch(e){
+    const err = new Error("NotFoundError: " + String(path));
+    err.name = "NotFoundError";
+    return err;
+  }
+}
+
+function ocDb(){
+  if(_ocDbPromise) return _ocDbPromise;
+  _ocDbPromise = new Promise((resolve, reject)=>{
+    if(!ocIdbAvailable()){
+      _ocDbPromise = null;
+      reject(ocNotFoundError("(indexedDB unavailable)"));
+      return;
+    }
+    let req;
+    try{ req = indexedDB.open(OC_DB_NAME, OC_DB_VERSION); }
+    catch(e){ _ocDbPromise = null; reject(e); return; }
+    req.onupgradeneeded = ()=>{
+      const db = req.result;
+      if(!db.objectStoreNames.contains(OC_DB_STORE)){
+        /* keyPath "p" is the opaque path. "name" is a derived secondary index used
+           only by opfsList's immediate-name scan; it never rewrites the key. */
+        const st = db.createObjectStore(OC_DB_STORE, { keyPath: "p" });
+        st.createIndex("name", "name", { unique: false });
+      }
+    };
+    req.onsuccess = ()=>{
+      const db = req.result;
+      /* If another open wants to upgrade, step aside rather than block it. */
+      db.onversionchange = ()=>{ try{ db.close(); }catch(e){} _ocDbPromise = null; };
+      db.onclose = ()=>{ _ocDbPromise = null; };
+      resolve(db);
+    };
+    req.onerror = ()=>{
+      const err = req.error || new Error("indexedDB open failed");
+      _ocDbPromise = null;
+      reject(err);
+    };
+    req.onblocked = ()=>{
+      const err = new Error("indexedDB open blocked");
+      _ocDbPromise = null;
+      reject(err);
+    };
+  });
+  return _ocDbPromise;
+}
+
+/* Wait for a request, converting its error event into a rejection. */
+function ocReq(req){
+  return new Promise((resolve, reject)=>{
+    req.onsuccess = ()=>{ resolve(req.result); };
+    req.onerror = ()=>{ reject(req.error || new Error("indexedDB request failed")); };
+  });
+}
+
+/* Trailing-segment name for a path, used ONLY as a listing label. This is not a
+   key transform: the stored key is still the untouched `p`. */
+function ocNameOf(p){
+  const s = String(p);
+  const cut = s.lastIndexOf("/");
+  return cut < 0 ? s : s.slice(cut + 1);
+}
+
+/* Directory records. A key-value store has no directories, but two callers ask
+   "what is inside <dir>?" (the chats/*.json recovery scan and the media basename
+   lookup) and both need a sub-directory — history/, a nested media tree — to be
+   visible as an entry. So every write registers a marker record for each ancestor
+   directory ("media/", "codehistory/<slug>/history/"), exactly the directories the
+   old opfsWalkDir(create=true) would have materialised. Markers carry no payload
+   (b === null), are never returned by a read, and are hidden from opfsList so the
+   listing still answers with ordinary names only. */
+function ocDirKeysOf(p){
+  const out = [];
+  let i = p.indexOf("/");
+  while(i >= 0){
+    out.push(p.slice(0, i + 1));
+    i = p.indexOf("/", i + 1);
+  }
+  return out;
+}
+
+function ocListPrefix(dirPath){
+  let d = String(dirPath == null ? "" : dirPath);
+  /* Accept a trailing slash the caller may have written. Stripping it normalizes
+     the PREFIX only for the scan; it never touches a stored record. */
+  while(d.length > 1 && d.endsWith("/")) d = d.slice(0, -1);
+  if(!d || d === "/") return "";
+  return d + "/";
+}
+
 function opfsSupported(){
   try{
-    return !!(navigator.storage && typeof navigator.storage.getDirectory === "function");
+    return ocIdbAvailable();
   }catch(e){ return false; }
 }
 async function opfsRoot(){
-  if(!opfsSupported()) throw new Error("OPFS not available (use Chrome/Edge over http://localhost, not file://)");
-  return navigator.storage.getDirectory();
+  return await ocDb();
 }
-function opfsSplitPath(path){
-  const parts = String(path || "").replace(/\\/g,"/").split("/").map(s=>s.trim()).filter(Boolean);
-  if(!parts.length) throw new Error("opfs: empty path");
-  return { dirs: parts.slice(0, -1), name: parts[parts.length - 1] };
-}
+/* Kept for surface compatibility. A flat key-value store has no directories, so
+   the walk result is the database handle; it is not part of a public contract. */
 async function opfsWalkDir(path, create){
-  const { dirs } = opfsSplitPath(path.endsWith("/") ? path + "_" : path);
-  let dir = await opfsRoot();
-  for(const seg of dirs){
-    dir = await dir.getDirectoryHandle(seg, { create: !!create });
-  }
-  return dir;
+  void path; void create;
+  return await opfsRoot();
 }
+/* Parse a path into its trailing name, for callers that want it. Not used to
+   build or alter a key. */
+function opfsSplitPath(path){
+  const s = String(path == null ? "" : path);
+  const cut = s.lastIndexOf("/");
+  if(cut < 0) return { dirs: [], name: s };
+  const dir = s.slice(0, cut);
+  return { dirs: dir ? dir.split("/") : [], name: s.slice(cut + 1) };
+}
+
 async function opfsWriteText(path, text){
-  const { name } = opfsSplitPath(path);
-  const dir = await opfsWalkDir(path, true);
-  const fh = await dir.getFileHandle(name, { create: true });
-  const w = await fh.createWritable();
-  try{ await w.write(String(text == null ? "" : text)); }
-  finally{ try{ await w.close(); }catch(e){} }
+  const p = String(path);
+  const db = await ocDb();
+  const t = (text == null) ? "" : (typeof text === "string" ? text : String(text));
+  /* Blob keeps the payload both text-readable (blob.text()) and size-reportable,
+     matching what getFile() used to hand back. */
+  const v = new Blob([t], { type: "text/plain;charset=utf-8" });
+  const tx = db.transaction(OC_DB_STORE, "readwrite");
+  const store = tx.objectStore(OC_DB_STORE);
+  /* put(), so an existing key is overwritten in place exactly as createWritable did. */
+  for(const d of ocDirKeysOf(p)){
+    await ocReq(store.put({ p: d, name: ocNameOf(d), b: null }));
+  }
+  await ocReq(store.put({ p: p, name: ocNameOf(p), b: v }));
   return path;
 }
+
 async function opfsWriteBlob(path, blob){
-  const { name } = opfsSplitPath(path);
-  const dir = await opfsWalkDir(path, true);
-  const fh = await dir.getFileHandle(name, { create: true });
-  const w = await fh.createWritable();
-  try{ await w.write(blob); }
-  finally{ try{ await w.close(); }catch(e){} }
+  const p = String(path);
+  const db = await ocDb();
+  /* A Blob is stored as a Blob, unchanged. Anything else is boxed so it stays
+     readable, but callers only ever pass Blob/File here. */
+  const b = (blob instanceof Blob) ? blob : new Blob([blob]);
+  const tx = db.transaction(OC_DB_STORE, "readwrite");
+  const store = tx.objectStore(OC_DB_STORE);
+  for(const d of ocDirKeysOf(p)){
+    await ocReq(store.put({ p: d, name: ocNameOf(d), b: null }));
+  }
+  await ocReq(store.put({ p: p, name: ocNameOf(p), b: b }));
   return path;
 }
+
 async function opfsReadBlob(path){
-  const { name } = opfsSplitPath(path);
-  const dir = await opfsWalkDir(path, false);
-  const fh = await dir.getFileHandle(name, { create: false });
-  return await fh.getFile();
+  const p = String(path);
+  const db = await ocDb();
+  const tx = db.transaction(OC_DB_STORE, "readonly");
+  const row = await ocReq(tx.objectStore(OC_DB_STORE).get(p));
+  if(!row || row.b == null) throw ocNotFoundError(p);
+  const b = row.b;
+  /* getFile() used to return a File; a stored Blob is handed back directly, which
+     every reader treats the same (size, type, text(), arrayBuffer()). */
+  return b;
 }
+
 async function opfsReadText(path){
-  const { name } = opfsSplitPath(path);
-  const dir = await opfsWalkDir(path, false);
-  const fh = await dir.getFileHandle(name, { create: false });
-  const file = await fh.getFile();
-  return await file.text();
+  const p = String(path);
+  const db = await ocDb();
+  const tx = db.transaction(OC_DB_STORE, "readonly");
+  const row = await ocReq(tx.objectStore(OC_DB_STORE).get(p));
+  if(!row || row.b == null) throw ocNotFoundError(p);
+  const b = row.b;
+  if(typeof b === "string") return b;
+  return await b.text();
 }
+
 async function opfsRemove(path){
-  const { name } = opfsSplitPath(path);
-  const dir = await opfsWalkDir(path, false);
-  await dir.removeEntry(name);
+  const p = String(path);
+  const db = await ocDb();
+  const tx = db.transaction(OC_DB_STORE, "readwrite");
+  /* delete() on a missing key is a silent no-op, matching removeEntry-after-check. */
+  await ocReq(tx.objectStore(OC_DB_STORE).delete(p));
 }
+
+/* Immediate (non-recursive) scan of one path prefix: the names directly under
+   <dir>, or every top-level name when the caller passes the root. A file counts
+   when its key is "<dir>/<name>" with no further "/". A sub-directory counts when
+   its marker "<dir>/<sub>/" exists, which is how the old handle.entries() reported
+   a directory beside the files. Nothing deeper is ever walked, so this stays a
+   one-level listing rather than a recursive scan. */
 async function opfsList(dirPath){
-  let dir = await opfsRoot();
-  const segs = String(dirPath || "").replace(/\\/g,"/").split("/").map(s=>s.trim()).filter(Boolean);
-  for(const seg of segs){
-    dir = await dir.getDirectoryHandle(seg, { create: false });
-  }
+  const prefix = ocListPrefix(dirPath);
+  const db = await ocDb();
+  /* A descending bounded range: exactly the records under this prefix, and nothing
+     outside it. */
+  const range = (prefix === "")
+    ? null
+    : IDBKeyRange.bound(prefix, prefix + "\uffff", false, true);
+  const tx = db.transaction(OC_DB_STORE, "readonly");
+  const store = tx.objectStore(OC_DB_STORE);
   const names = [];
-  for await (const [name, handle] of dir.entries()){
-    if(handle.kind === "file") names.push(name);
-  }
+  const seen = new Set();
+  await new Promise((resolve, reject)=>{
+    const req = range ? store.openKeyCursor(range) : store.openKeyCursor();
+    req.onerror = ()=>{ reject(req.error || new Error("indexedDB cursor failed")); };
+    req.onsuccess = ()=>{
+      const cur = req.result;
+      if(!cur){ resolve(); return; }
+      const key = String(cur.primaryKey);
+      if(prefix !== "" && !key.startsWith(prefix)){ resolve(); return; }
+      const rest = key.slice(prefix.length);
+      /* The empty remainder IS the directory's own marker: hidden, because a
+         listing answers with the names a caller can then address. A remainder
+         that ends in "/" is that sub-directory's marker, and its immediate
+         segment is a real entry of this listing. A remainder holding any other
+         "/" belongs to something deeper (a file inside a sub-directory) and is
+         not an entry here. */
+      if(rest === ""){
+        /* directory marker: not listed */
+      }else if(rest.endsWith("/")){
+        const seg = rest.slice(0, -1);
+        if(seg.indexOf("/") < 0 && !seen.has(seg)){ seen.add(seg); names.push(seg); }
+      }else if(rest.indexOf("/") < 0 && !seen.has(rest)){
+        seen.add(rest);
+        names.push(rest);
+      }
+      /* IDBCursorWithValue.continue lives on the prototype, so it must be called
+         off the cursor object, not destructured from it. */
+      cur.continue();
+    };
+  });
   return names;
 }
+
 async function testOpfs(){
   const path = "probe/hello.json";
   const payload = JSON.stringify({ ok:true, t:Date.now(), slice:"1" });
   try{ if(typeof logSaveDebug === "function") logSaveDebug("testOpfs ENTER", "ok"); }catch(e){}
   try{
     if(!opfsSupported()){
-      const msg = "OPFS missing. Open this page in Chrome/Edge via http://localhost (not file://).";
+      const msg = "Storage missing. This page needs IndexedDB, so open it in Chrome/Edge from disk or over http://localhost.";
       try{ if(typeof logSaveDebug === "function") logSaveDebug(msg, "err"); }catch(e){}
       alert(msg);
       return false;
@@ -6813,14 +7006,14 @@ async function testOpfs(){
     await opfsWriteText(path, payload);
     const read = await opfsReadText(path);
     if(read !== payload){
-      alert("OPFS read mismatch");
+      alert("Storage read mismatch");
       return false;
     }
     await opfsRemove(path);
-    alert("OPFS OK\n" + path);
+    alert("Storage OK\n" + path);
     return true;
   }catch(e){
-    alert("OPFS test FAILED: " + ((e && e.message) || e));
+    alert("Storage test FAILED: " + ((e && e.message) || e));
     return false;
   }
 }
