@@ -20989,11 +20989,6 @@ async function runSaveCurrent(){
   refreshRunAppSelect();
   const frame = document.getElementById("runFrame");
   if(frame && codeSubMode === "run") frame.srcdoc = currentRunHtml;
-  try{
-    const fname = sanitizeFilename(savedName + "_" + exportStamp(), "html");
-    const blob = new Blob([currentRunHtml], {type:"text/html;charset=utf-8"});
-    triggerDownload(blob, fname, savedFolder);
-  }catch(e){ console.warn("[runSaveCurrent] disk copy skipped", e); }
   const btn = document.getElementById("runSaveBtn");
   if(btn){ const o=btn.textContent; btn.textContent=t("run.saved"); setTimeout(()=>btn.textContent=o, 1200); }
 }
