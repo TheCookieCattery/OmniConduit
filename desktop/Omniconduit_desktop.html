@@ -9839,11 +9839,14 @@ function renderMarkdown(text){
   if(typeof marked === "undefined" || typeof DOMPurify === "undefined"){
     return renderStreamingPlain(key).replace('<span class="cursor-blink"></span>','');
   }
-  // Protect math before markdown
+  /* marked consumes the backslash in \(…\) and \[…\], leaving a bare ( or [ — the delimiters
+     cannot survive the parse. Lift both forms out first so marked never sees them, then put
+     them back after sanitising. They are restored as their LaTeX spelling (not as $…$) so the
+     DOM walk in renderMathIn owns every decision about what counts as math. */
   const placeholders = [];
-  let safe = key
-    .replace(/\\\[([\s\S]+?)\\\]/g,(_,m)=>{placeholders.push(`$$${m}$$`);return `@@MATH${placeholders.length-1}@@`;})
-    .replace(/\\\(([\s\S]+?)\\\)/g,(_,m)=>{placeholders.push(`$${m}$`);return `@@MATH${placeholders.length-1}@@`;});
+  const safe = key
+    .replace(/\\\[([\s\S]+?)\\\]/g,(_,m)=>{placeholders.push(`\\[${m}\\]`);return `@@MATH${placeholders.length-1}@@`;})
+    .replace(/\\\(([\s\S]+?)\\\)/g,(_,m)=>{placeholders.push(`\\(${m}\\)`);return `@@MATH${placeholders.length-1}@@`;});
   /* Parse with the currency guard in front of marked's emStrong, then put the stock
      tokenizer back: only this call sees the guard, the global defaults stay untouched. */
   const guard = currencyGuardTokenizer();
@@ -9854,12 +9857,12 @@ function renderMarkdown(text){
   }finally{
     guard.tok.emStrong = guard.base;
   }
-  html = html.replace(/@@MATH(\d+)@@/g,(_,i)=>placeholders[+i]);
   // Wrap markdown tables in a horizontal scroll container so wide tables don't
   // push the whole chat layout sideways on mobile.
   html = html.replace(/<table(\s|>)/g, '<div class="md-table-wrap"><table$1')
              .replace(/<\/table>/g, '</table></div>');
   html = DOMPurify.sanitize(html,{ADD_ATTR:["target"],ADD_TAGS:["div"]});
+  html = html.replace(/@@MATH(\d+)@@/g,(_,i)=>placeholders[+i]);
   if(_mdCache.size >= MD_CACHE_MAX) _mdCache.clear();
   _mdCache.set(key, html);
   return html;
@@ -10785,15 +10788,156 @@ async function reRenderAllMermaid(){
   }
 }
 
+/* LaTeX control symbols that a lead-in `$` must not swallow (costs, regex ends, `\$`).
+   `$` directly followed by one of these is currency/text, never a math opener. */
+const MATH_GUARD_SIGILS = "~`!@#%^&*()_-+={}[]|:;\"'<>,./?$";
+/* Tags whose text must never be parsed for math (plus .katex for already-rendered output). */
+const MATH_GUARD_SKIP = ["script","noscript","style","textarea","pre","code","option","math","svg","kbd","samp"];
+/* Stamped on every text node this pass produced, so a second renderMathIn call skips it. */
+const MATH_GUARD_DONE = "mdMathDone";
+
+/* Single `$` is an opener only when every rule holds; everything else stays literal text.
+   Being lexer-driven (the same '\' / '{}' carriage KaTeX's findEndOfMath uses) means a closer
+   hidden inside a LaTeX command or a brace group is not mistaken for the end of the span. */
+function mathGuardFindCloser(s, from){
+  for(let j = from, depth = 0; j < s.length; j++){
+    const c = s.charCodeAt(j);
+    if(c === 92 /* \ */){ j++; continue; }
+    if(c === 123 /* { */){ depth++; continue; }
+    if(c === 125 /* } */){ if(depth > 0) depth--; continue; }
+    if(c === 36 && depth === 0) return j;
+  }
+  return -1;
+}
+function mathGuardInline(seg){
+  if(seg.length < 3 || seg.charCodeAt(0) !== 36) return null;   // `$` must open the segment
+  const a = seg.charCodeAt(1);
+  if(a === 32 || a === 9 || a === 10 || a === 13) return null; // no whitespace after opener
+  if(a >= 48 && a <= 57) return null;                          // no digit after opener  ($0.017)
+  if(MATH_GUARD_SIGILS.indexOf(seg.charAt(1)) >= 0) return null;
+  const end = mathGuardFindCloser(seg, 1);                     // closer in THIS segment only
+  if(end < 0) return null;
+  const inner = seg.slice(1, end);
+  if(Math.max(inner.lastIndexOf("\\"), inner.lastIndexOf("{")) >= inner.length - 1) return null; // dangling
+  const b = inner.charCodeAt(inner.length - 1);
+  if(b === 32 || b === 9 || b === 10 || b === 13) return null;  // no whitespace before closer
+  return { tex: inner, end };
+}
+/* Text nodes that carry no delimiter at all are left to the DOM — pruning them with
+   textContent reflows spacing between inline elements (link text would fuse into the next word). */
+function mathGuardHasDelim(s){ return s.indexOf("$") >= 0 || s.indexOf("\\[") >= 0 || s.indexOf("\\]") >= 0 || s.indexOf("\\(") >= 0 || s.indexOf("\\)") >= 0; }
+
+function mathGuardWalk(root){
+  const walk = (parent)=>{
+    for(let n = 0; n < parent.childNodes.length; n++){
+      const node = parent.childNodes[n];
+      if(node.nodeType === 3){
+        if(node[MATH_GUARD_DONE] || !mathGuardHasDelim(node.data)) continue;
+        const pieces = mathGuardFill(node.data);
+        // one piece that is still the original literal text means nothing to render here
+        if(pieces.length === 1 && pieces[0].tex === undefined && pieces[0].text === node.data){ node[MATH_GUARD_DONE] = true; continue; }
+        const kids = [];
+        for(const p of pieces){
+          if(p.tex !== undefined && p.tex !== null){
+            const span = document.createElement("span");
+            try{
+              katex.render(p.tex, span, { displayMode: !!p.display, throwOnError: false });
+            }catch(e){
+              span.className = "katex-error";
+              span.textContent = p.raw !== undefined ? p.raw : p.tex;
+            }
+            kids.push(span);
+            continue;
+          }
+          // coalesce consecutive literal runs into one text node so the browser does not
+          // re-merge them on the next paint and force a second split
+          const last = kids[kids.length - 1];
+          if(last && last.nodeType === 3){ last.data += p.text; continue; }
+          const t = document.createTextNode(p.text);
+          t[MATH_GUARD_DONE] = true;     // literal, deliberate text: never re-paired
+          kids.push(t);
+        }
+        const frag = document.createDocumentFragment();
+        for(const k of kids) frag.appendChild(k);
+        parent.replaceChild(frag, node);
+        n += frag.childNodes.length - 1;
+        continue;
+      }
+      if(node.nodeType !== 1) continue;
+      const tag = (node.nodeName || "").toLowerCase();
+      if(MATH_GUARD_SKIP.indexOf(tag) >= 0) continue;
+      if((" " + node.className + " ").indexOf(" katex ") >= 0) continue;
+      walk(node);
+    }
+  };
+  walk(root);
+}
+/* Split one text node's string into {text} / {tex,raw,display} pieces.
+   Whichever of $, $$ or \[ starts first wins; ties are impossible. */
+function mathGuardFill(s){
+  const pieces = [];
+  let i = 0;
+  const pushText = (t)=>{ if(t) pieces.push({ text: t }); };
+  const done = ()=>{ if(i < s.length) pushText(s.slice(i)); return pieces; };
+  while(i < s.length){
+    const d = s.indexOf("$", i);
+    const ob = s.indexOf("\\[", i);
+    const op = s.indexOf("\\(", i);
+    let start = -1, kind = 0;
+    const pick = (idx, k)=>{ if(idx >= 0 && (start < 0 || idx < start)){ start = idx; kind = k; } };
+    pick(d, 1); pick(ob, 2); pick(op, 3);
+    if(start < 0) return done();
+
+    if(kind === 2 || kind === 3){                         // \[ … \]  or  \( … \)
+      const closeStr = kind === 2 ? "\\]" : "\\)";
+      const close = s.indexOf(closeStr, start + 2);
+      if(close < 0) return done();
+      pushText(s.slice(i, start));
+      pieces.push({ tex: s.slice(start + 2, close), raw: s.slice(start, close + 2), display: kind === 2 });
+      i = close + 2;
+      continue;
+    }
+    // backslash parity: an odd run means this `$` belongs to a control symbol ($ etc.)
+    let k = start;
+    while(k > 0 && s.charCodeAt(k - 1) === 92) k--;
+    if((start - k) % 2 === 1){ pushText(s.slice(i, start + 1)); i = start + 1; continue; }
+
+    if(s.charCodeAt(start + 1) === 36){                   // $$ … $$ in this node only
+      const close = s.indexOf("$$", start + 2);
+      if(close < 0) return done();                        // unclosed: leave literal, never capture
+      const inner = s.slice(start + 2, close);
+      if(inner.indexOf("\n\n") >= 0 || inner.indexOf("\r\n\r\n") >= 0){ pushText(s.slice(i, close + 2)); i = close + 2; continue; }
+      pushText(s.slice(i, start));
+      pieces.push({ tex: inner, raw: s.slice(start, close + 2), display: true });
+      i = close + 2;
+      continue;
+    }
+    const hit = mathGuardInline(s.slice(start));
+    if(!hit){ pushText(s.slice(i, start + 1)); i = start + 1; continue; }
+    pushText(s.slice(i, start));
+    const raw = s.slice(start, start + hit.end + 1);
+    pieces.push({ tex: hit.tex, raw, display: false });
+    i = start + hit.end + 1;
+  }
+  return pieces;
+}
+
 function renderMathIn(el){
+  if(!el || el.nodeType !== 1) return;
+  try{
+    if(typeof katex !== "undefined" && katex && typeof katex.render === "function") mathGuardWalk(el);
+  }catch(e){}
+  /* Backstop for the delimiter forms this pass leaves alone: \(…\) inline, plus $$ blocks
+     whose fences marked emitted as separate text nodes. Both render exactly as before. */
   try{
     renderMathInElement(el,{
       delimiters:[
         {left:"$$",right:"$$",display:true},
-        {left:"$",right:"$",display:false},
         {left:"\\(",right:"\\)",display:false},
         {left:"\\[",right:"\\]",display:true}
       ],
+      ignoredTags:["script","noscript","style","textarea","pre","code","option","math","svg","kbd","samp"],
+      ignoredClasses:["katex"],
       throwOnError:false
     });
   }catch(e){}
