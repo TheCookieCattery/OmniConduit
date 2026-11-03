@@ -237,7 +237,7 @@ a{-webkit-tap-highlight-color:transparent}
 /* Rail-only controls for the collapsed desktop sidebar. Hidden by default; only
    .sidebar.collapsed inside (min-width:769px) shows them. #searchBtn and #helpBtn
    are the real buttons, reused in the rail, not duplicated. */
-.rail-btn{display:none}
+.icon-btn.rail-btn{display:none}
 .rail-bottom{display:none}
 /* Sidebar */
 .sidebar{width:390px;background:var(--bg-2);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0}
@@ -1436,7 +1436,8 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
   .sidebar.collapsed #exportBtn,
   .sidebar.collapsed #importBtn,
   .sidebar.collapsed #notepadBtn,
-  .sidebar.collapsed #settingsBtn{display:none}
+  .sidebar.collapsed #settingsBtn,
+  .sidebar.collapsed #headerHelpBtn{display:none}
   /* Header becomes a vertical icon stack: 📖, 🔍, ❓ */
   .sidebar.collapsed .sidebar-header{flex-direction:column;gap:4px;padding:8px 0;align-items:center}
   .sidebar.collapsed .rail-btn{display:inline-flex}
@@ -1535,6 +1536,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <button class="icon-btn" id="searchBtn" data-i18n-title="search.chats.title" title="Search chats">🔍</button>
       <button class="icon-btn rail-btn" id="railNotepadBtn" data-i18n-title="sidebar.notepad" title="Notepad">📝</button>
       <button class="icon-btn lang-btn" id="favsBtn" data-i18n-title="sidebar.favsOnly.title" title="Show starred chats only">☆</button>
+      <button class="icon-btn" id="headerHelpBtn" data-i18n-title="help.open.title" title="Help">❓</button>
     </div>
     <button class="new-chat" id="newChatBtn" data-i18n="sidebar.newChat">＋ New chat</button>
     <button class="new-chat scenario" id="newScenarioBtn" data-i18n="sidebar.newScenario" style="display:none" hidden>🎬 New scenario</button>
@@ -30157,6 +30159,8 @@ function init(){
     if(railSettings) railSettings.onclick = openSettings;
     const railNotepad = document.getElementById("railNotepadBtn");
     if(railNotepad) railNotepad.onclick = ()=>{ closeMobileSidebar(); openNotepad("examples"); };
+    const headerHelp = document.getElementById("headerHelpBtn");
+    if(headerHelp) headerHelp.onclick = ()=>{ closeMobileSidebar(); openHelp(); };
   }
   /* New Chat gestures (slice 4). Click is untouched: setupNewChatLongPress opts out of
      its own timer for a plain tap, so newChat() still runs exactly once from the line
