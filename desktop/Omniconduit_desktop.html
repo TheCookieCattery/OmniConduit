@@ -2153,7 +2153,6 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           - Plan a small app, hand it to Code, and run the result<br>
           - Cite answers from your own documents<br>
           - Save and reload micro-apps locally<br><br>
-          <b>Changes in 2026.10.28-a</b>: cold start now lands on exactly one empty Chat (General) session. An existing empty Chat is reused; one is created only when none exists. Startup no longer reopens the last conversation. Duplicate empty Chat sessions are collapsed to one, and a chat whose content could not be read is never removed.<br><br>
           <b>Data</b>: Keys and chats stay on this device. Messages you send go to the AI provider you configured.<br><br>
           <b>Code & support</b>: <a href="https://github.com/Henry_cattery/OmniConduit" target="_blank" rel="noopener noreferrer">github.com/Henry_cattery/OmniConduit</a> (placeholder)<br><br>
           If this saves you time on a cold lab night, <a href="https://ko-fi.com/henrycattery" target="_blank" rel="noopener noreferrer">buy me a coffee</a> — or a can for the cats.<br><br>
@@ -2569,9 +2568,9 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
     </div>
 
     <div class="firstlaunch-step hide" id="flStepPermissions">
-      <h3 class="firstlaunch-title" data-i18n="firstLaunch.perm.title">Permissions</h3>
-      <p class="firstlaunch-text" data-i18n="firstLaunch.perm.text">Chat needs internet, not camera, mic, or storage.</p>
-      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.perm.tutorial">Files the app already saved need no storage permission. On Android 10+, the current Downloads save uses MediaStore and does not show a storage dialog.<br>Camera, mic, and location are for those features or a micro-app that uses them.<br>Android will ask now. You can deny and still chat.</div>
+      <h3 class="firstlaunch-title" data-i18n="firstLaunch.perm.title">Saving your chats</h3>
+      <p class="firstlaunch-text" data-i18n="firstLaunch.perm.text">Your chats are saved in this browser, on this computer.</p>
+      <div class="firstlaunch-tutorial" data-i18n-html="firstLaunch.perm.tutorial">Keep using the same browser. If you open this file in a different browser, or in a private window, it will look empty. Your chats are still there in the original one.<br>Don't clear your browser's browsing data. Clearing cookies and site data removes saved chats. Ordinary browsing is fine — it's only the "clear data" step that affects this.<br>Export the chats you care about. Use Export to save a copy as a file. That copy stays on your computer, so it's the safest place for anything important.<br>If the app ever looks empty, don't start over — open it the same way you did before, or import your export file.<br>You can also plug in a local model such as Ollama and keep everything on your own machine.</div>
       <div class="firstlaunch-actions">
         <button type="button" class="btn primary firstlaunch-btn" id="flPermContinue" data-i18n="firstLaunch.perm.continue">Continue</button>
         <button type="button" class="btn ghost firstlaunch-btn" id="flPermBack" data-i18n="firstLaunch.back">Back</button>
@@ -4899,14 +4898,14 @@ const I18N = {
     "help.tab.composer":"Composer",
     "help.tab.sidebar":"Sidebar",
 
-    "help.overview.lead":"OmniConduit has four modes: Chat, Plan, Code, Cite.\nThe tabs at the top switch mode. Each mode has its own chat, model, and settings.\n\nChat, Plan and Cite talk in the transcript.\nCode builds one index.html micro-app you can run in the shell.\nCite answers only from the sources you add and cites the page it used; if the answer is not there it refuses.\n\nTheme, language, models, and prompts are in Settings → General.\n\nKeys and chats stay on this device.\nMessages go only to the API you configured.\n\nCompatibility: every feature has been checked with DeepSeek. Kimi, Grok and Mimo are partially verified. Other models may show incompatibility issues.",
+    "help.overview.lead":"OmniConduit has four modes: Chat, Plan, Code, Cite.\nThe tabs at the top switch mode. Each mode has its own chat, model, and settings.\n\nChat, Plan and Cite talk in the transcript.\nCode builds one index.html micro-app you can run in the shell.\nCite answers only from the sources you add and cites the page it used; if the answer is not there it refuses.\n\nTheme, language, models, and prompts are in Settings → General.\n\nKeys and chats stay on this device.\nMessages go only to the API you configured.\n\nYour chats are saved in this browser, on this computer.\nIf you open the file in a different browser or a private window it will look empty — the chats are still in the original one.\nDon't clear the browser's browsing data; clearing cookies and site data removes saved chats.\nExport the chats you care about. That file is the safest copy.\n\nCompatibility: every feature has been checked with DeepSeek. Kimi, Grok and Mimo are partially verified. Other models may show incompatibility issues.",
 
     "help.chat.lead":"Use Chat for normal talk. This mode has its own conversation and model.",
     "help.chat.composer":"Model dropdown — which model answers.\nThinking mode — how much the model thinks before it answers.\nConcise / Balanced / Detailed — how long replies should be.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n🔍 web search — turn web search on or off.\n🗑 trash — delete the last turn.\n📑 Office — hand this chat to Office doc.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
     "help.chat.tips":"Tap a chat image to view it full-screen; long-press to save it.\nOn a new chat with no messages and an empty composer, long-press Send to turn Continuity on or off.\nContinuity keeps a running canon for long, structured work (thesis, lab notes, event plans, stories, and the like) so later turns stay consistent. It is not roleplay-only.\nDo not use Continuity on chats with no stable structure. Merges cost extra tokens.",
 
     "help.sidebar.lead":"Each mode has its own sidebar contents — its own chat list, its own sessions. The buttons around that list are shared by every mode.",
-    "help.sidebar.body":"☰ — opens the sidebar on a phone.\n🔍 — search chats in the current mode.\n☆ — show starred chats only.\n? — this Help page.\n＋ New chat — start a fresh conversation in the current mode.\nChat list — the sessions for the mode you are in.\nSwipe a chat right — rename it.\nSwipe a chat left — delete it.\nStar a chat — tap the star to the left of the title. Starred chats stay safe from cleanup.\nLong-press New chat — open Chat Debug for the current chat.\n📝 Notepad — notes and examples.\n⚙ Settings — all configuration.\n⬇ Export — save a backup of your chats.\n⬆ Import — restore a backup.",
+    "help.sidebar.body":"≡ — collapses the sidebar to an icon rail; click again to expand. Rail buttons show a floating tooltip on hover.\n🔍 — search chats in the current mode.\n☆ — show starred chats only.\n❓ — this Help page.\n+ New chat — start a fresh conversation in the current mode.\nChat list — the sessions for the mode you are in.\nHover a chat and click ✏️ — rename it.\nHover a chat and click ✕ — delete it.\nStar a chat — click the ☆ to the left of the title. Starred chats stay safe from cleanup.\nHold left click on + New chat — open Chat Debug for the current chat.\n📝 Notepad — notes and examples.\n⚙ Settings — all configuration.\n⬇ Export — save a backup of your chats.\n⬆ Import — restore a backup.",
 
     "help.plan.lead":"Plan settles what to build. It asks questions and writes the spec — it does not write app source.",
     "help.plan.composer":"Model dropdown — the model that plans.\nThinking mode — how much the model thinks before it answers.\nConcise / Balanced / Detailed — how long replies should be.\n📷 camera — take a photo to send.\n📎 file — attach a PDF, document or code file.\n🔍 web search — turn web search on or off.\n🗑 trash — delete the last turn.\n📑 Office — hand this chat to Office doc.\n↓ arrow — jump to the newest message.\n▶ send — send it; becomes stop while a reply is streaming.",
@@ -5367,7 +5366,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.",
     "general.showThinking.label":"Enable and show model thinking",
     "general.showThinking.hint":"When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.",
-    "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — a personal Android WebView workshop built on Chatbox Lite.<br><br><b>Origin</b>: Forked from <a href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>. The original is a clean single-file multi-model chat page. This version keeps that core and adds a Plan → Code → Run micro-app loop, on-device file handling, Cite/RAG, and an Android shell.<br><br><b>Who</b>: Henry (Henry_cattery). Wet-lab biologist who builds tools for his own bench and phone.<br><br><b>What it does</b>:<br>- Chat with multiple providers<br>- Plan a small app, hand it to Code, and run the result<br>- Cite answers from your own documents<br>- Save and reload micro-apps locally<br><br><b>Changes in 2026.10.28-a</b>: cold start now lands on exactly one empty Chat (General) session. An existing empty Chat is reused; one is created only when none exists. Startup no longer reopens the last conversation. Duplicate empty Chat sessions are collapsed to one, and a chat whose content could not be read is never removed.<br><br><b>Data</b>: Keys and chats stay on this device. Messages you send go to the AI provider you configured.<br><br><b>Code & support</b>: <a href=\"https://github.com/Henry_cattery/OmniConduit\">github.com/Henry_cattery/OmniConduit</a> (placeholder)<br><br>If this saves you time on a cold lab night, <a href=\"https://ko-fi.com/henrycattery\">buy me a coffee</a> — or a can for the cats.",
+    "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — a personal Android WebView workshop built on Chatbox Lite.<br><br><b>Origin</b>: Forked from <a href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>. The original is a clean single-file multi-model chat page. This version keeps that core and adds a Plan → Code → Run micro-app loop, on-device file handling, Cite/RAG, and an Android shell.<br><br><b>Who</b>: Henry (Henry_cattery). Wet-lab biologist who builds tools for his own bench and phone.<br><br><b>What it does</b>:<br>- Chat with multiple providers<br>- Plan a small app, hand it to Code, and run the result<br>- Cite answers from your own documents<br>- Save and reload micro-apps locally<br><br><b>Data</b>: Keys and chats stay on this device. Messages you send go to the AI provider you configured.<br><br><b>Code & support</b>: <a href=\"https://github.com/Henry_cattery/OmniConduit\">github.com/Henry_cattery/OmniConduit</a> (placeholder)<br><br>If this saves you time on a cold lab night, <a href=\"https://ko-fi.com/henrycattery\">buy me a coffee</a> — or a can for the cats.",
     "modal.cancel":"Cancel",
     "modal.save":"Save",
     "modal.ok":"OK",
@@ -5392,9 +5391,9 @@ const I18N = {
     "firstLaunch.settings.text":"Open Settings and paste your DeepSeek / other keys. You can also look around first with no keys.",
     "firstLaunch.settings.tutorial":"After OK, tap <b>⚙ Settings</b> at the bottom-left of the sidebar<br>First tab is <b>Providers</b>. First block is <b>🟢 DeepSeek</b>. Paste into <b>API Key</b> (<b>sk-...</b>)<br>Tavily is on this same <b>Providers</b> tab, in the <b>🔎 Tavily</b> block — paste <b>tvly-...</b> if you want search<br>Tap <b>Save</b>",
     "firstLaunch.settings.ok":"OK",
-    "firstLaunch.perm.title":"Permissions",
-    "firstLaunch.perm.text":"Chat needs internet, not camera, mic, or storage.",
-    "firstLaunch.perm.tutorial":"Files the app already saved need no storage permission. On Android 10+, the current Downloads save uses MediaStore and does not show a storage dialog.<br>Camera, mic, and location are for those features or a micro-app that uses them.<br>Android will ask now. You can deny and still chat.",
+    "firstLaunch.perm.title":"Saving your chats",
+    "firstLaunch.perm.text":"Your chats are saved in this browser, on this computer.",
+    "firstLaunch.perm.tutorial":"Keep using the same browser. If you open this file in a different browser, or in a private window, it will look empty. Your chats are still there in the original one.<br>Don't clear your browser's browsing data. Clearing cookies and site data removes saved chats. Ordinary browsing is fine — it's only the \"clear data\" step that affects this.<br>Export the chats you care about. Use Export to save a copy as a file. That copy stays on your computer, so it's the safest place for anything important.<br>If the app ever looks empty, don't start over — open it the same way you did before, or import your export file.<br>You can also plug in a local model such as Ollama and keep everything on your own machine.",
     "firstLaunch.perm.continue":"Continue",
     "resetFirstLaunch.title":"Reset first launch?",
     "resetFirstLaunch.text":"This only shows the welcome page again on next open. Your chats, API keys, theme and settings are not touched.",
@@ -5698,14 +5697,14 @@ const I18N = {
     "help.tab.tips":"小技巧",
     "help.tab.composer":"输入区",
     "help.tab.sidebar":"侧栏",
-    "help.overview.lead":"OmniConduit 有四个模式：对话、规划、代码、引用。\n顶部的标签页用来切换模式。每个模式有自己的对话、模型和设置。\n\n对话、规划和引用在聊天记录里交流。\n代码模式会做出一个可在外壳中运行的 index.html 小应用。\n引用只根据你添加的来源作答，并标出用到的页码；来源里没有答案时就会拒答。\n\n主题、语言、模型和提示词都在 设置 → 通用 里。\n\n密钥和聊天记录留在这台设备上。\n消息只会送到你配置的 API。\n\n兼容性：所有功能均已用 DeepSeek 验证。Kimi、Grok、Mimo 为部分验证。其他模型可能出现兼容性问题。",
+    "help.overview.lead":"OmniConduit 有四个模式：对话、规划、代码、引用。\n顶部的标签页用来切换模式。每个模式有自己的对话、模型和设置。\n\n对话、规划和引用在聊天记录里交流。\n代码模式会做出一个可在外壳中运行的 index.html 小应用。\n引用只根据你添加的来源作答，并标出用到的页码；来源里没有答案时就会拒答。\n\n主题、语言、模型和提示词都在 设置 → 通用 里。\n\n密钥和聊天记录留在这台设备上。\n消息只会送到你配置的 API。\n\n聊天记录保存在这台电脑的这个浏览器里。\n换一个浏览器或打开无痕窗口会显示为空，记录仍在原来那个浏览器里。\n请不要清除浏览器的浏览数据，清除 Cookie 和网站数据会删掉聊天记录。\n请导出你重视的聊天记录，那份文件是最稳妥的副本。\n\n兼容性：所有功能均已用 DeepSeek 验证。Kimi、Grok、Mimo 为部分验证。其他模型可能出现兼容性问题。",
 
     "help.chat.lead":"日常聊天用对话模式。这个模式有自己的对话和模型。",
     "help.chat.composer":"模型下拉 —— 由哪个模型回答。\n思考模式 —— 回答前先想多少。\n简短 / 平衡 / 详细 —— 回复要多长。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n🔍 联网搜索 —— 打开或关闭联网搜索。\n🗑 垃圾桶 —— 删除最后一轮。\n📑 Office —— 把这段对话交给 Office 文档。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
     "help.chat.tips":"点聊天里的图片可以全屏查看；长按则是保存。\n在没有任何消息、输入框也为空的新对话里，长按发送键可以开启或关闭连续性。\n连续性为长期、结构化的写作（论文、实验记录、活动方案、故事等）保留一份持续更新的正典，让后面的轮次保持一致。它不是只能用来角色扮演。\n没有稳定结构的对话不要开启连续性。合并会额外消耗 token。",
 
     "help.sidebar.lead":"每个模式有各自的侧栏内容 —— 各自的对话列表、各自的会话。列表周围的按钮是所有模式共用的。",
-    "help.sidebar.body":"☰ —— 手机上打开侧栏。\n🔍 —— 在当前模式里搜索对话。\n☆ —— 只看已加星的对话。\n? —— 本帮助页。\n＋ 新建对话 —— 在当前模式里开始一段新对话。\n对话列表 —— 当前模式下的所有会话。\n对话向右滑 —— 重命名。\n对话向左滑 —— 删除。\n给对话加星 —— 点标题左边的星标。已加星的对话不会被清理掉。\n长按「新建对话」—— 为当前对话打开对话调试。\n📝 记事本 —— 笔记和示例。\n⚙ 设置 —— 所有配置。\n⬇ 导出 —— 备份你的对话。\n⬆ 导入 —— 恢复备份。",
+    "help.sidebar.body":"≡ —— 把侧栏收成一条图标栏，再点一次展开。鼠标悬停在图标上会显示浮动提示。\n🔍 —— 搜索当前模式里的对话。\n☆ —— 只看收藏的对话。\n❓ —— 本帮助页。\n+ 新建对话 —— 在当前模式开始一个新对话。\n对话列表 —— 当前模式下的会话。\n鼠标移到对话上点 ✏️ —— 改名。\n鼠标移到对话上点 ✕ —— 删除。\n收藏对话 —— 点标题左边的 ☆。收藏的对话不会被清理。\n按住左键点击 + 新建对话 —— 为当前对话打开 Chat Debug。\n📝 记事本 —— 笔记和示例。\n⚙ 设置 —— 全部配置。\n⬇ 导出 —— 备份你的对话。\n⬆ 导入 —— 恢复备份。",
 
     "help.plan.lead":"规划模式负责定清楚要做什么。它提问并写出规格 —— 不写应用源码。",
     "help.plan.composer":"模型下拉 —— 负责规划的模型。\n思考模式 —— 回答前先想多少。\n简短 / 平衡 / 详细 —— 回复要多长。\n📷 相机 —— 拍照发送。\n📎 文件 —— 附加 PDF、文档或代码文件。\n🔍 联网搜索 —— 打开或关闭联网搜索。\n🗑 垃圾桶 —— 删除最后一轮。\n📑 Office —— 把这段对话交给 Office 文档。\n↓ 箭头 —— 跳到最新一条消息。\n▶ 发送 —— 发送；回复流式输出时会变成停止。",
@@ -6166,7 +6165,7 @@ const I18N = {
     "general.memoryMaxChars.hint":"对压缩出的长期记忆本身设置硬上限——每次压缩后都会强制截断到这个长度，记忆不会无限增长。记忆只存文字，绝不包含附件内容。",
     "general.showThinking.label":"启用并显示模型思考过程",
     "general.showThinking.hint":"关闭后：折叠面板不显示；对 Gemini 2.5 会请求 <code>thinkingBudget:0</code> 节省 token；DeepSeek-R1 的 <code>&lt;think&gt;</code> 段落仍会被剥离不外露。",
-    "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — 基于 Chatbox Lite 的个人 Android WebView 手作工坊。<br><br><b>来源</b>：分叉自 <a href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>。原版是一个干净的单文件多模型聊天页。这个版本保留核心，并加上了规划 → 代码 → 运行的微应用循环、本机文件处理、引用/RAG，以及 Android 壳。<br><br><b>谁</b>：Henry（Henry_cattery）。湿实验室生物学家，给自己的实验台和手机做工具。<br><br><b>能做什么</b>：<br>- 多模型对话<br>- 规划小应用、交到代码模式、直接跑结果<br>- 用自己的文档做引用回答<br>- 本机保存和重新加载微应用<br><br><b>2026.10.28-a 更新</b>：冷启动现在固定落在一个空的 Chat（通用）会话上。已有空 Chat 会复用，没有时才新建一个。启动时不再自动打开上一次的对话。重复的空 Chat 会话会合并为一个；读取不到内容的会话永远不会被删除。<br><br><b>数据</b>：密钥和聊天记录存在这台设备上。你发出去的消息会送到你配置的 AI 服务商。<br><br><b>代码与支持</b>：<a href=\"https://github.com/Henry_cattery/OmniConduit\">github.com/Henry_cattery/OmniConduit</a>（占位）<br><br>如果它帮你省下了冷冰冰的实验室夜晚，<a href=\"https://ko-fi.com/henrycattery\">请我喝杯咖啡</a>——或者给猫买个罐头。",
+    "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — 基于 Chatbox Lite 的个人 Android WebView 手作工坊。<br><br><b>来源</b>：分叉自 <a href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>。原版是一个干净的单文件多模型聊天页。这个版本保留核心，并加上了规划 → 代码 → 运行的微应用循环、本机文件处理、引用/RAG，以及 Android 壳。<br><br><b>谁</b>：Henry（Henry_cattery）。湿实验室生物学家，给自己的实验台和手机做工具。<br><br><b>能做什么</b>：<br>- 多模型对话<br>- 规划小应用、交到代码模式、直接跑结果<br>- 用自己的文档做引用回答<br>- 本机保存和重新加载微应用<br><br><b>数据</b>：密钥和聊天记录存在这台设备上。你发出去的消息会送到你配置的 AI 服务商。<br><br><b>代码与支持</b>：<a href=\"https://github.com/Henry_cattery/OmniConduit\">github.com/Henry_cattery/OmniConduit</a>（占位）<br><br>如果它帮你省下了冷冰冰的实验室夜晚，<a href=\"https://ko-fi.com/henrycattery\">请我喝杯咖啡</a>——或者给猫买个罐头。",
     "modal.cancel":"取消",
     "modal.save":"保存",
     "modal.ok":"确定",
@@ -6191,9 +6190,9 @@ const I18N = {
     "firstLaunch.settings.text":"打开设置，把 DeepSeek / 其他密钥贴进去。没有密钥也可以先看界面。",
     "firstLaunch.settings.tutorial":"点 OK 之后，点侧边栏左下角的 <b>⚙ 设置</b><br>第一个标签页是 <b>供应商</b>，第一块是 <b>🟢 DeepSeek</b>，把密钥粘贴到 <b>API Key</b>（<b>sk-...</b>）<br>Tavily 也在同一个 <b>供应商</b> 标签页里的 <b>🔎 Tavily</b> 区块，需要搜索就粘贴 <b>tvly-...</b><br>点 <b>保存</b>",
     "firstLaunch.settings.ok":"确定",
-    "firstLaunch.perm.title":"权限说明",
-    "firstLaunch.perm.text":"聊天只需要网络，不需要相机、麦克风或存储权限。",
-    "firstLaunch.perm.tutorial":"应用自己保存的文件不需要存储权限。Android 10 以上，按现在的方式保存到下载目录走 MediaStore，不会弹出存储权限。<br>相机、麦克风、定位只在用到拍照/录音/地图，或微应用需要时才用。<br>接下来系统会询问权限。可以拒绝，之后仍能聊天。",
+    "firstLaunch.perm.title":"聊天记录保存在哪里",
+    "firstLaunch.perm.text":"聊天记录保存在这台电脑的这个浏览器里。",
+    "firstLaunch.perm.tutorial":"请继续使用同一个浏览器。换一个浏览器或打开无痕窗口，这里会显示为空，记录仍在原来那个浏览器里。<br>请不要清除浏览器的浏览数据。清除 Cookie 和网站数据会删掉聊天记录；正常上网不受影响，只有\"清除数据\"这一步会。<br>请导出你重视的聊天记录。用导出功能保存成文件，这份文件留在你的电脑上，是最稳妥的备份。<br>如果发现记录是空的，不要重新开始——用和之前一样的方式打开，或者导入你的导出文件。<br>你也可以接入 Ollama 等本地模型，让所有内容都留在自己的电脑上。",
     "firstLaunch.perm.continue":"继续",
     "resetFirstLaunch.title":"重置首次启动？",
     "resetFirstLaunch.text":"这只会让欢迎页在下次打开时再次出现。你的对话、API Key、主题和设置都不会被改动。",
