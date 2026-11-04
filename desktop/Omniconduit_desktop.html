@@ -39,10 +39,56 @@
      dependency on anything defined later. Kept in sync with
      app/src/main/assets/chatbot-code.html. -->
 <script>
+/* One-time key migration: chatbox_lite_* -> omniconduit_*.
+   Runs FIRST, before the theme read below and before any loadState(), because a
+   plain-file CHATBOTLITE.html on the same origin writes the same chatbox_lite_v1
+   key. Each legacy value is copied only when the new key is absent. When the new
+   key already holds data, the legacy value is left untouched: it is not ours to
+   take, and deleting it would destroy a CHATBOTLITE.html's data on the same origin.
+   Only a value this pass actually moved gets its legacy key removed, so the two
+   apps stop sharing a blob without either clobbering the other. Wrapped whole: a
+   storage failure must never brick the boot. */
+(function(){
+  var MAP = {
+    "chatbox_lite_v1": "omniconduit_v1",
+    "chatbox_lite_lang": "omniconduit_lang",
+    "chatbox_lite_v1_corrupt": "omniconduit_v1_corrupt",
+    "chatbox_lite_chats_ls_evict_v2": "omniconduit_chats_ls_evict_v2",
+    "chatbox_lite_chats_backfill_v2": "omniconduit_chats_backfill_v2",
+    "chatbot_code_micro_apps_v1": "omniconduit_micro_apps_v1",
+    "officedoc.debug": "omniconduit.officedoc.debug",
+    "officedoc.endpoint": "omniconduit.officedoc.endpoint",
+    "officedoc.model": "omniconduit.officedoc.model",
+    "officedoc.key": "omniconduit.officedoc.key",
+    "officedoc.prompt": "omniconduit.officedoc.prompt",
+    "officedoc.job": "omniconduit.officedoc.job",
+    "officedoc.images": "omniconduit.officedoc.images"
+  };
+  try{
+    for(var oldKey in MAP){
+      if(!Object.prototype.hasOwnProperty.call(MAP, oldKey)) continue;
+      var newKey = MAP[oldKey];
+      var legacy = null;
+      try{ legacy = localStorage.getItem(oldKey); }catch(e){ continue; }
+      if(legacy === null) continue;
+      var current = null;
+      try{ current = localStorage.getItem(newKey); }catch(e){ current = null; }
+      /* The new key wins. If it already holds anything, the legacy value is NOT
+         ours to take — it belongs to a plain-file CHATBOTLITE.html sharing this
+         origin — so leave it where the original app can still read it. Deleting
+         it here would destroy the other app's data on first launch of this one. */
+      if(current !== null) continue;
+      try{ localStorage.setItem(newKey, legacy); }catch(e){ continue; }
+      /* Drop the legacy copy only after the new key is written. A quota failure
+         above `continue`d, so the legacy value survives as the only copy. */
+      try{ localStorage.removeItem(oldKey); }catch(e){}
+    }
+  }catch(e){}
+})();
 (function(){
   var t = "dark";
   try{
-    var raw = localStorage.getItem("chatbox_lite_v1");
+    var raw = localStorage.getItem("omniconduit_v1");
     if(raw){
       var s = JSON.parse(raw);
       if(s && (s.theme === "light" || s.theme === "dark")) t = s.theme;
@@ -3925,10 +3971,10 @@ const HS_RESERVED_FOLDERS = new Set([
   HS_PREFIX_CHATS
 ]);
 
-const LS_KEY = "chatbox_lite_v1";
+const LS_KEY = "omniconduit_v1";
 const detectLang = () => {
   try{
-    const saved = localStorage.getItem("chatbox_lite_lang");
+    const saved = localStorage.getItem("omniconduit_lang");
     if(saved==="en"||saved==="zh") return saved;
   }catch{}
   const n = (navigator.language||"").toLowerCase();
@@ -5494,7 +5540,7 @@ const I18N = {
     "confirm.clearChat":"Clear all messages in the current chat?",
     "confirm.import":"Merge or overwrite current data? OK to overwrite, Cancel to merge chats.",
     "alert.importFailed":"Import failed: ",
-    "alert.stateCorrupt":"Chat data was unreadable and has been reset. A copy of the bad data was saved under chatbox_lite_v1_corrupt.",
+    "alert.stateCorrupt":"Chat data was unreadable and has been reset. A copy of the bad data was saved under omniconduit_v1_corrupt.",
     "error.invalidFile":"Invalid file",
     "alert.fetchFailed":"Failed to fetch model list: {0}\n\nCheck your Base URL, API Key, and the target service's CORS setup (Ollama needs OLLAMA_ORIGINS=*).",
     "confirm.emptyPicker":"No models selected. The current model list will be cleared. Continue?",
@@ -6293,7 +6339,7 @@ const I18N = {
     "confirm.clearChat":"清空当前对话的所有消息？",
     "confirm.import":"将合并/覆盖当前数据？点击确定覆盖，取消则合并对话。",
     "alert.importFailed":"导入失败：",
-    "alert.stateCorrupt":"聊天数据无法读取，已重置。损坏数据的副本已保存到 chatbox_lite_v1_corrupt。",
+    "alert.stateCorrupt":"聊天数据无法读取，已重置。损坏数据的副本已保存到 omniconduit_v1_corrupt。",
     "error.invalidFile":"无效文件",
     "alert.fetchFailed":"获取模型列表失败：{0}\n\n请检查 Base URL、API Key 是否正确，以及目标服务的 CORS 设置（Ollama 需 OLLAMA_ORIGINS=*）。",
     "confirm.emptyPicker":"没有勾选任何模型，将清空当前模型列表，确定继续？",
@@ -6378,7 +6424,7 @@ function applyI18n(){
 }
 function setLang(lang){
   state.lang = (lang==="en") ? "en" : "zh";
-  try{ localStorage.setItem("chatbox_lite_lang", state.lang); }catch{}
+  try{ localStorage.setItem("omniconduit_lang", state.lang); }catch{}
   saveState();
   applyI18n();
   populateModelSelect();
@@ -7541,7 +7587,7 @@ function loadState(){
     let rawBad = null;
     try{ rawBad = localStorage.getItem(LS_KEY); }catch(_){ rawBad = null; }
     if(rawBad){
-      try{ localStorage.setItem("chatbox_lite_v1_corrupt", rawBad); }catch(_){}
+      try{ localStorage.setItem("omniconduit_v1_corrupt", rawBad); }catch(_){}
     }
     /* One-time, user-visible, independent of saveDebug. Queued to 0ms so it runs after
        this <script> finishes evaluating (the wizard and first paint come first). */
@@ -7549,7 +7595,7 @@ function loadState(){
       setTimeout(()=>{
         let msg;
         try{ msg = t("alert.stateCorrupt"); }catch(_){ msg = ""; }
-        if(!msg) msg = "Chat data was unreadable and has been reset. A copy of the bad data was saved under chatbox_lite_v1_corrupt.";
+        if(!msg) msg = "Chat data was unreadable and has been reset. A copy of the bad data was saved under omniconduit_v1_corrupt.";
         alert(msg);
       }, 0);
     }catch(_){}
@@ -7665,7 +7711,7 @@ function stripHtmlDocumentsFromMessages(messages){
    Gated by ONE new key. chatbox_lite_chats_ls_evict_v1 and chatbox_lite_chats_disk_v1
    are never read or written here — v1 was the discarded first attempt and disk_v1 is
    the stale marker from the build that wrote 220 byte shells. */
-const CHAT_LS_EVICT_KEY = "chatbox_lite_chats_ls_evict_v2";
+const CHAT_LS_EVICT_KEY = "omniconduit_chats_ls_evict_v2";
 
 /* Read-only probe. Only the exact string "1" counts; anything else (missing, junk,
    storage disabled) means "keep saving chats as before". */
@@ -8586,7 +8632,7 @@ const CHAT_BACKFILL_BATCH = 5;
    C4 and is still set to "1" on devices that ran it. That stale key is never read and
    never written here — reusing it would make a device claim "backfill complete" while
    holding the shells that pass was supposed to repair. */
-const CHAT_BACKFILL_MARKER_KEY = "chatbox_lite_chats_backfill_v2";
+const CHAT_BACKFILL_MARKER_KEY = "omniconduit_chats_backfill_v2";
 
 /* Read-only probe. Any failure (quota, private mode) reads as "not yet complete", so
    the worst case is one extra full pass, never a skipped repair. */
@@ -16252,11 +16298,11 @@ async function ragSendNoHits(chat, aiMsg){
 }
 
 /* ODBG debug view. #statusHint dies on navigation and sits offscreen in some modes,
-   so the log lives in localStorage["officedoc.debug"] (a JSON array, cap 20) and is
+   so the log lives in localStorage["omniconduit.officedoc.debug"] (a JSON array, cap 20) and is
    painted by a fixed box appended to <body> — never inside the transcript, so a new
    landing page cannot scroll it away. Print-only: odbug must never throw into a
    caller that is mid-navigation. */
-var ODBUG_KEY = "officedoc.debug";
+var ODBUG_KEY = "omniconduit.officedoc.debug";
 var ODBUG_CAP = 20;
 
 function odbugRead(){
@@ -16352,8 +16398,8 @@ function officeStageOpen(){
      The stage no longer needs the sibling file: the officedoc document ships inside this
      one, in the raw text element #officeDocSource at the end of <body>. srcdoc is used
      rather than a blob: URL because a blob: iframe gets an opaque origin, where
-     sessionStorage/localStorage throw — and the whole handoff (officedoc.compose,
-     officedoc.images, and readShellProvider() reading chatbox_lite_v1) is storage-based.
+     sessionStorage/localStorage throw — and the whole handoff (omniconduit.officedoc.compose,
+     omniconduit.officedoc.images, and readShellProvider() reading omniconduit_v1) is storage-based.
      srcdoc inherits this page's origin, keeps its own document and IIFE, and still runs
      postMessage in both directions. */
   const host = document.getElementById("officeDocSource");
@@ -20611,7 +20657,7 @@ function seedProjectDesk(chat){
 }
 
 /* -------- Micro-app storage (localStorage) -------- */
-const MICRO_APPS_KEY = "chatbot_code_micro_apps_v1";
+const MICRO_APPS_KEY = "omniconduit_micro_apps_v1";
 function loadMicroApps(){
   try{
     const raw = localStorage.getItem(MICRO_APPS_KEY);
@@ -30190,7 +30236,7 @@ function init(){
      odbugPaint() is deliberately not called: the panel is no longer mounted. */
   window.addEventListener("pageshow", (e)=>{
     let ps = "missing";
-    try{ ps = sessionStorage.getItem("officedoc.return") ? "present" : "missing"; }catch(err){}
+    try{ ps = sessionStorage.getItem("omniconduit.officedoc.return") ? "present" : "missing"; }catch(err){}
     odbug("pageshow persisted=" + (e && e.persisted) +
           " key=" + ps +
           " active=" + state.activeChatId);
@@ -30932,7 +30978,7 @@ async function handoffPlanToCode(){
       }
     }catch(e){ rates = null; }
     try{
-      sessionStorage.setItem("officedoc.compose", JSON.stringify({
+      sessionStorage.setItem("omniconduit.officedoc.compose", JSON.stringify({
         format: "pptx",
         messages: visible,
         title: (chat && chat.title) || "",
@@ -31683,7 +31729,7 @@ async function handoffPlanToCode(){
              recovery — that is exactly the state the feature is for (chats on OPFS, LS
              holding no chats[]). This used to force it off purely because no HtmlShell
              bridge existed, which is what put every chat and its slimmed thumbnails back
-             inside chatbox_lite_v1 on every desktop launch.
+             inside omniconduit_v1 on every desktop launch.
 
              The flag is cleared only when this launch cannot back itself up with a disk
              store at all: an absent OPFS with a stale flag would make the next save drop
@@ -31781,7 +31827,7 @@ async function handoffPlanToCode(){
      still returns by history. Never creates a chat: a missing or unknown id just drops
      the key and leaves the boot paint alone. */
   try{
-    const rawReturn = sessionStorage.getItem("officedoc.return");
+    const rawReturn = sessionStorage.getItem("omniconduit.officedoc.return");
     let bootBack = null;
     if(rawReturn){
       try{ bootBack = JSON.parse(rawReturn); }catch(e){ bootBack = null; }
@@ -31796,7 +31842,7 @@ async function handoffPlanToCode(){
          " chats=" + state.chats.length +
          " hasId=" + (bootHasId ? "yes" : "no"));
     if(rawReturn){
-      sessionStorage.removeItem("officedoc.return");
+      sessionStorage.removeItem("omniconduit.officedoc.return");
       odbug("boot burned key");
       if(bootHasId && state.activeChatId !== bootId) switchChat(bootId);
     }
@@ -68450,9 +68496,9 @@ while (n === a[++i] && n === a[++i] && n === a[++i] && n === a[++i] && n === a[+
   });
 
   /* ---- settings: endpoint / model / key in localStorage ---- */
-  var LS_ENDPOINT = "officedoc.endpoint";
-  var LS_MODEL = "officedoc.model";
-  var LS_KEY = "officedoc.key";
+  var LS_ENDPOINT = "omniconduit.officedoc.endpoint";
+  var LS_MODEL = "omniconduit.officedoc.model";
+  var LS_KEY = "omniconduit.officedoc.key";
 
   function lsGet(k, fallback){
     try {
@@ -68468,11 +68514,13 @@ while (n === a[++i] && n === a[++i] && n === a[++i] && n === a[++i] && n === a[+
   elModel.value = lsGet(LS_MODEL, elModel.value || "deepseek-chat");
   elKey.value = lsGet(LS_KEY, "");
 
-  /* The chat app keeps its provider settings in one blob under chatbox_lite_v1.
+  /* The chat app keeps its provider settings in one blob under omniconduit_v1.
      "openai" is the DeepSeek slot; a compat slot is .config.compat[N], which is how
      the shell's "compat0::model" ids resolve. Read only; nothing is copied into the
-     officedoc.* keys. */
-  var SHELL_LS_KEY = "chatbox_lite_v1";
+     officedoc.* keys. Kept in step with LS_KEY in the shell above: these two keys are
+     the only ones this page shares with a plain-file CHATBOTLITE.html, so both were
+     renamed to the omniconduit_ prefix to stop the two apps sharing one blob. */
+  var SHELL_LS_KEY = "omniconduit_v1";
 
   /* The provider id an id like "compat0::mimo-v2.6-flash" names, or "" when the value
      carries no "::" prefix. */
@@ -68555,8 +68603,8 @@ while (n === a[++i] && n === a[++i] && n === a[++i] && n === a[++i] && n === a[+
   elEp.addEventListener("change", function(){ lsSet(LS_ENDPOINT, elEp.value.trim()); });
   elModel.addEventListener("change", function(){ lsSet(LS_MODEL, elModel.value.trim()); });
   elKey.addEventListener("change", function(){ lsSet(LS_KEY, elKey.value); });
-  elPrompt.addEventListener("change", function(){ lsSet("officedoc.prompt", elPrompt.value); });
-  elPrompt.value = lsGet("officedoc.prompt", "");
+  elPrompt.addEventListener("change", function(){ lsSet("omniconduit.officedoc.prompt", elPrompt.value); });
+  elPrompt.value = lsGet("omniconduit.officedoc.prompt", "");
 
   /* ---- LLM: strict JSON, no markdown, no base64 ---- */
   var SYSTEM_TEXT =
@@ -70357,10 +70405,10 @@ while (n === a[++i] && n === a[++i] && n === a[++i] && n === a[++i] && n === a[+
   /* ---- shell handoff: officedoc.job set by the chat app ---- */
   (function takeHandoffJob(){
     var raw = "";
-    try { raw = window.localStorage.getItem("officedoc.job") || ""; } catch (e) { return; }
+    try { raw = window.localStorage.getItem("omniconduit.officedoc.job") || ""; } catch (e) { return; }
     if (!raw) return;
     /* Clear first so a reload never re-runs the same job. */
-    try { window.localStorage.removeItem("officedoc.job"); } catch (e) {}
+    try { window.localStorage.removeItem("omniconduit.officedoc.job"); } catch (e) {}
     var job;
     try { job = JSON.parse(raw); } catch (e) {
       setStatus("Error: officedoc.job was not valid JSON");
@@ -70485,7 +70533,7 @@ while (n === a[++i] && n === a[++i] && n === a[++i] && n === a[++i] && n === a[+
      A job handed off by the chat shell in sessionStorage, not localStorage and not
      the URL. Read and removed once on load. The proof page stays behind; nothing
      here calls takeHandoffJob() or runMake(). Two model calls, no auto-run. */
-  var COMPOSE_KEY = "officedoc.compose";
+  var COMPOSE_KEY = "omniconduit.officedoc.compose";
 
   var PROOF_HIDE = ["go", "goXlsx", "goDocx", "goMake", "imgFile"];
 
@@ -71867,11 +71915,11 @@ while (n === a[++i] && n === a[++i] && n === a[++i] && n === a[++i] && n === a[+
   }
 
   /* ODBG debug view. The compose footer line dies on navigation, so lines go into
-     localStorage["officedoc.debug"] — a JSON array, cap 20, shared with the shell,
+     localStorage["omniconduit.officedoc.debug"] — a JSON array, cap 20, shared with the shell,
      which paints the box. Appended, never replaced, so the key survives a back
      navigation and a fresh WebView. Print-only: odbug must never throw into
      Cancel. */
-  var ODBUG_KEY = "officedoc.debug";
+  var ODBUG_KEY = "omniconduit.officedoc.debug";
   var ODBUG_CAP = 20;
 
   function odbugRead(){
@@ -71948,7 +71996,7 @@ while (n === a[++i] && n === a[++i] && n === a[++i] && n === a[++i] && n === a[+
   /* ---- Compose images: bytes live in sessionStorage only, under their own key.
      Never the URL, never localStorage, never inside officedoc.compose. The key is
      read once on Generate and removed, so a reload cannot re-run it. ------------ */
-  var COMPOSE_IMG_KEY = "officedoc.images";
+  var COMPOSE_IMG_KEY = "omniconduit.officedoc.images";
 
   function composeImagesWrite(list){
     var ok = false;
@@ -72185,7 +72233,7 @@ while (n === a[++i] && n === a[++i] && n === a[++i] && n === a[++i] && n === a[+
       if (el) el.classList.add("hide");
     });
     /* Drop the restored draft prompt: the compose box starts blank. */
-    try { window.localStorage.removeItem("officedoc.prompt"); } catch (e) {}
+    try { window.localStorage.removeItem("omniconduit.officedoc.prompt"); } catch (e) {}
 
     var sub = document.querySelector("p.sub");
     if (sub) sub.textContent = "Compose an Office file from a handed-off chat to build a text framework you can continue in other software.";
