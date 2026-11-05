@@ -8,9 +8,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="Chatbot Code" />
+<meta name="apple-mobile-web-app-title" content="OmniConduit" />
 <meta name="format-detection" content="telephone=no" />
-<title data-i18n="app.title">Chatbot Code · Micro-App Workshop</title>
+<title data-i18n="app.title">OmniConduit · Micro-App Workshop</title>
 <!-- PWA: inline SVG icon — used by tab favicon, iOS home-screen icon, and webmanifest icons -->
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcng9IjExMiIgZmlsbD0iIzBjOTM4NCIvPjxyZWN0IHg9IjEyOCIgeT0iMTQwIiB3aWR0aD0iMjU2IiBoZWlnaHQ9IjIwMCIgcng9IjQ4IiBmaWxsPSIjZmFmOGYzIi8+PHBvbHlnb24gcG9pbnRzPSIxNzgsMzQwIDIyNiwzNDAgMTg4LDQwMCIgZmlsbD0iI2ZhZjhmMyIvPjxwYXRoIGQ9Ik0yNTYgMTc1IEwyNjcgMjI5IEwzMjEgMjQwIEwyNjcgMjUxIEwyNTYgMzA1IEwyNDUgMjUxIEwxOTEgMjQwIEwyNDUgMjI5IFoiIGZpbGw9IiMwYzkzODQiLz48L3N2Zz4=" />
 <link rel="apple-touch-icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcng9IjExMiIgZmlsbD0iIzBjOTM4NCIvPjxyZWN0IHg9IjEyOCIgeT0iMTQwIiB3aWR0aD0iMjU2IiBoZWlnaHQ9IjIwMCIgcng9IjQ4IiBmaWxsPSIjZmFmOGYzIi8+PHBvbHlnb24gcG9pbnRzPSIxNzgsMzQwIDIyNiwzNDAgMTg4LDQwMCIgZmlsbD0iI2ZhZjhmMyIvPjxwYXRoIGQ9Ik0yNTYgMTc1IEwyNjcgMjI5IEwzMjEgMjQwIEwyNjcgMjUxIEwyNTYgMzA1IEwyNDUgMjUxIEwxOTEgMjQwIEwyNDUgMjI5IFoiIGZpbGw9IiMwYzkzODQiLz48L3N2Zz4=" />
@@ -4801,7 +4801,7 @@ const DEFAULT_STATE = {
 /* ------------------------- i18n ------------------------- */
 const I18N = {
   en: {
-    "app.title":"Chatbot Code · Micro-App Workshop",
+    "app.title":"OmniConduit · Micro-App Workshop",
     "lang.switch.title":"Language / 语言",
     "theme.toggle.title":"Toggle theme",
     "reload.title":"Reload app",
@@ -5601,7 +5601,7 @@ const I18N = {
     "welcome.tip.5":"🌐 **Supported providers**\n\n- **OpenAI compatible** — OpenAI, DeepSeek, Moonshot, SiliconFlow, OpenRouter, vLLM…\n- **Anthropic Claude** — all browser-direct models\n- **Google Gemini** — anything on AI Studio\n- **Local** — Ollama, llama.cpp, LM Studio\n\n💡 Switch models per message from the top-bar dropdown — no need to commit."
   },
   zh: {
-    "app.title":"Chatbot Code · 微应用工坊",
+    "app.title":"OmniConduit · 微应用工坊",
     "lang.switch.title":"Language / 语言",
     "theme.toggle.title":"切换主题",
     "reload.title":"重新加载应用",
@@ -29703,8 +29703,8 @@ async function setupPWA(){
     // Keep the SVG as a bonus for vector-capable browsers
     icons.push({ src: iconUrl, sizes: "any", type: "image/svg+xml", purpose: "any" });
     const manifest = {
-      name: "Chatbot Code",
-      short_name: "Chatbot Code",
+      name: "OmniConduit",
+      short_name: "OmniConduit",
       description: "Single-file browser-based multi-model chat",
       // start_url must stay inside scope. Stick to the document path (no query).
       start_url: location.pathname,
