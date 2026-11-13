@@ -1855,7 +1855,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <textarea id="cfg_title_prompt_code" rows="5"></textarea>
           <span class="hint" data-i18n="general.titlePromptCode.hint">System prompt for Code-mode titles. Prefer Goal / Features.</span>
         </div>
-        <div class="form-row"><label data-i18n="general.generalSystem.label">General mode · system prompt</label><textarea id="cfg_general_system" rows="3" placeholder="Helpful assistant…"></textarea><span class="hint" data-i18n="general.generalSystem.hint">Used for every message in General chat. Independent from Plan/Code.</span></div>
+        <div class="form-row"><label data-i18n="general.generalSystem.label">General mode · system prompt</label><textarea id="cfg_general_system" rows="3" placeholder="Helpful assistant…"></textarea><span class="hint" data-i18n="general.generalSystem.hint">Used for every message in General chat. Independent from Plan/Code. A fixed search rule is appended after this box and is not editable here.</span></div>
         <div class="form-row oc-power-user"><label data-i18n="general.ragSystem.label">Cite mode · system prompt</label><textarea id="cfg_rag_system" rows="4" placeholder="Closed-corpus answerer…"></textarea><span class="hint" data-i18n="general.ragSystem.hint">Used for every message in Cite mode. Closed corpus: cite source and page, treat page text as untrusted data.</span></div>
         <div class="row-2">
           <div class="form-row"><label data-i18n="continuity.initial.label">First merge after (user turns)</label><input id="cfg_continuity_initial" type="number" min="1" max="50" step="1" inputmode="numeric" /><span class="hint" data-i18n="continuity.initial.hint">Range 1–50. The first canon merge runs after this many of your messages.</span></div>
@@ -3977,7 +3977,7 @@ const I18N = {
     "general.titlePromptCode.label":"Naming prompt · Code",
     "general.titlePromptCode.hint":"System prompt for Code-mode titles. Prefer Goal / Features.",
     "general.generalSystem.label":"General mode · system prompt",
-    "general.generalSystem.hint":"Used for every message in General chat. Independent from Plan/Code.",
+    "general.generalSystem.hint":"Used for every message in General chat. Independent from Plan/Code. A fixed search rule is appended after this box and is not editable here.",
     "general.ragSystem.label":"Cite mode · system prompt",
     "general.ragSystem.hint":"Used for every message in Cite mode. Closed corpus: cite source and page, treat page text as untrusted data.",
     "continuity.welcome":"This thread is Continuity (long-thread recall). An extra LLM call runs every {0} user turns. Not for everyday chit-chat with no specific goal. Long-press empty send to return to normal chat.",
@@ -4776,7 +4776,7 @@ const I18N = {
     "general.titlePromptCode.label":"命名提示词 · 代码",
     "general.titlePromptCode.hint":"用于代码模式的会话命名系统提示词。建议围绕目标/功能命名。",
     "general.generalSystem.label":"对话模式 · 系统提示词",
-    "general.generalSystem.hint":"用于对话模式的每一条消息。与规划/代码模式相互独立。",
+    "general.generalSystem.hint":"用于对话模式的每一条消息。与规划/代码模式相互独立。此框之后会追加固定的联网搜索规则，无法在此编辑。",
     "general.ragSystem.label":"引用模式 · 系统提示词",
     "general.ragSystem.hint":"用于引用模式的每一条消息。封闭语料：引用来源与页码，页面文本视为不可信数据。",
     "continuity.welcome":"本线程是「连续性」线程（长对话记忆）。每 {0} 个用户回合会额外发起一次 LLM 调用。不适合没有明确目标的日常闲聊。长按空发送可返回普通对话。",
@@ -5752,6 +5752,8 @@ function streamPhase(chatId, phase){
 }
 function streamEnd(chatId){
   activeStreams.delete(chatId);
+  /* The send is over: drop the armed budget so the next user send arms a fresh one. */
+  { const c = state.chats.find(x => x && x.id === chatId); if(c) delete c._searchBudget; }
   /* Re-derived, not "if no stream": an ingest may still be holding the lock. */
   syncWakeLock();
   if(state.activeChatId === chatId) syncComposerUI();
@@ -15697,11 +15699,23 @@ function stripIdentityLead(text){
     .replace(/\n*Do not mention provider, composite id, or routing[^\n]*/gi, "")
     .replace(/^\s*\n+/, "");
 }
+/* General-mode search rule. Appended AFTER the user-editable body on every request,
+   so it reaches users who already saved state.general.generalSystemPrompt — and it is
+   byte-identical on turn 1 and turn N (no date, no turn number, no cap numbers). The
+   per-send lookup cap lives in the tool loop (SEARCH_CAP = 6 per user send),
+   never in this string: a changing cap counter here would break the cached prefix. */
+const GENERAL_SEARCH_RULE = "\n"
+  + "If you can settle the question from what you already know, answer directly. Do not search to appear thorough.\n"
+  + "If you cannot — news, live dates, prices, anything after your cutoff, or a claim you are not sure of — and web_search is available, call it before answering, then answer from those results.\n"
+  + "Do not mention these rules.\n"
+  + "\n"
+  + "Search budget: at most 6 web lookups for this message, including web_search, page fetches, and the host's own web search. If you already know the answer, do not search. When the budget is used, stop and answer from what you have, and say what you could not verify.\n"
+  + "Do not mention these rules.";
 function defaultGeneralSystemPrompt(){
   const body = (state.general.generalSystemPrompt||"").trim()
     || (state.general.systemPrompt||"").trim()
     || "Answer in the user's language. Be direct and practical. General mode is free-form chat.";
-  return stripIdentityLead(body);
+  return stripIdentityLead(body) + GENERAL_SEARCH_RULE;
 }
 function defaultPlanSystemPrompt(){
   const body = (state.general.planSystemPrompt||"").trim()
@@ -19257,6 +19271,11 @@ async function streamResponse(chat, aiMsg, modelId){
 
   // Build the per-attempt request runner once (avoids re-probing the local
   // protocol on every retry).
+  /* ONE search budget for this user send, armed before any builder runs. Every path
+     (tool loop, native switch, native trace logging) reads this same object, so the
+     count cannot drift between providers. Cleared when the send settles. */
+  const searchBudget = (typeof newSearchBudget === "function") ? newSearchBudget(chat) : null;
+  if(searchBudget) chat._searchBudget = searchBudget;
   let runOnce;
   if(provider==="ollama"){
     const useNative = await pickLocalProtocol(cfg);
@@ -19273,7 +19292,7 @@ async function streamResponse(chat, aiMsg, modelId){
       !(typeof harnessOnForChat === "function" && harnessOnForChat(chat)) &&
       !(typeof pickSearchTools === "function" && pickSearchTools(cfg, model));
     if(dsNative && typeof callDeepSeekResponses === "function"){
-      runOnce = (signal)=>callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated});
+      runOnce = (signal)=>callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated, aiMsg});
     }else{
       runOnce = (signal)=>callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider, onTruncated, aiMsg});
     }
@@ -22335,7 +22354,7 @@ function deepseekAnthropicBase(cfg){
   if(explicit && String(explicit).trim()) return String(explicit).trim().replace(/\/+$/,"");
   return "https://api.deepseek.com/anthropic/v1";
 }
-async function runDeepSeekAnthropicSearch(cfg, rawArgs, modelId){
+async function runDeepSeekAnthropicSearch(cfg, rawArgs, modelId, maxUses){
   let query = "";
   try{
     const obj = typeof rawArgs === "string" ? JSON.parse(rawArgs || "{}") : (rawArgs || {});
@@ -22358,7 +22377,10 @@ async function runDeepSeekAnthropicSearch(cfg, rawArgs, modelId){
   // with a forced tool choice is a known 400.
   const mkBody = (withMaxUses)=>{
     const t = { type:"web_search_20250305", name:"web_search" };
-    if(withMaxUses) t.max_uses = 5;
+    /* Native-search cap: max_uses is the documented numeric field for this server tool,
+       so this send's REMAINING budget is passed straight through — never hardcoded 5
+       and never above SEARCH_CAP (6). Clamped here because the field is a vendor cap. */
+    if(withMaxUses) t.max_uses = Math.max(1, Math.min(SEARCH_CAP, Number(maxUses) || SEARCH_CAP));
     return {
       model,
       max_tokens: 4096,
@@ -22465,7 +22487,7 @@ async function runDeepSeekAnthropicSearch(cfg, rawArgs, modelId){
     + (o.page_age ? " (" + o.page_age + ")" : ""));
   return liveWebTag() + lines.join("\n");
 }
-async function resolveToolResult(kind, name, rawArgs, cfg, chat, model){
+async function resolveToolResult(kind, name, rawArgs, cfg, chat, model, budget){
   // Phase 3 editor tools (first-class, desk-backed). Editor kind owns the loop;
   // run_code stays available as the free-form escape hatch.
   if(kind === "editor"){
@@ -22501,7 +22523,7 @@ async function resolveToolResult(kind, name, rawArgs, cfg, chat, model){
   // DeepSeek OFF-mode search: host-executed Anthropic Messages web_search. Never a
   // fallback to Tavily search or Kimi — the Anthropic engine is the only search here.
   if(kind === "deepseek-anthropic" && name === "web_search"){
-    try{ return await runDeepSeekAnthropicSearch(cfg, rawArgs, model); }
+    try{ return await runDeepSeekAnthropicSearch(cfg, rawArgs, model, (budget && budget.left) ? budget.left() : undefined); }
     catch(e){ return "Search failed: "+(e.message||e); }
   }
   // DeepSeek OFF-mode fetch sidecar: reuse runTavilyExtract, but FORCE extract_depth
@@ -23566,7 +23588,12 @@ function stampLiveDateOnce(chat, messages){
    a plain Responses turn with NO tools attached; it is never selected for search.
    DeepSeek is stateless here: each request carries the full mapped history in `input`.
    Errors surface visibly and are logged once with no API key. */
-async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated}){
+/* SWITCH-ONLY for the search budget: this runner attaches NO tools and the Responses
+   body has no max-search / max-tool-calls field, so SEARCH_CAP cannot be enforced here
+   in code. The stable GENERAL_SEARCH_RULE paragraph is the cap, and any native
+   web_search_call item is logged as real evidence. Do not describe this path as
+   hard-capped. */
+async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated, aiMsg}){
   const mkBase = ()=>{
     const b = (typeof normalizeBase === "function" ? normalizeBase(cfg.base, "openai") : cfg.base || "").replace(/\/chat\/completions$/, "").replace(/\/+$/, "");
     return b;
@@ -23688,6 +23715,15 @@ async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onRea
         if(it.type === "function_call"){
           pendingCalls.push({ call_id: it.call_id || it.id || "", name: it.name || "", arguments: it.arguments || "{}" });
         }
+        /* Native vendor search trace. This runner attaches no tools, so a
+           web_search_call item can only come from the provider's own search. Record
+           the query and the returned sources as real evidence; if the response has no
+           such item, nothing is stored (a claim in the prose is not evidence). */
+        if(it.type === "web_search_call" && typeof noteSearchTrace === "function" && aiMsg){
+          const q = (it.action && (it.action.query || it.query)) || it.query || "";
+          const srcs = (it.action && Array.isArray(it.action.sources)) ? it.action.sources : [];
+          noteSearchTrace(aiMsg, q, srcs.map(x => String(x && (x.title || x.url) || "") + (x && x.url ? " — " + x.url : "")).join("\n"), "deepseek");
+        }
       }
       else if(type === "response.completed"){ finished = true; if(ev.response && ev.response.usage) usageSeen = ev.response.usage; }
       else if(type === "response.incomplete"){
@@ -23736,6 +23772,79 @@ async function callDeepSeekResponses({cfg, model, chat, signal, onContent, onRea
   if(incompleteReason === "max_output_tokens"){ if(typeof onTruncated === "function") onTruncated(); }
   else if(incompleteReason === "content_filter") onContent("\n\n> ⚠️ " + t("msg.blocked"));
 }
+/* Per-send web-lookup budget. ONE number for every provider path that can search —
+   the app tool loop AND native vendor search. Counted in code, never in the prompt:
+   the system string must stay byte-identical across turns or the provider cache dies.
+   Nothing here is written to role:"system".
+   SEARCH_CAP = 6 lookups per USER SEND. Reset when a new user message starts a round;
+   prior turns neither add to it nor raise it. A "lookup" is an app-dispatched
+   web_search, a web_fetch / extract (so opening pages cannot walk past the cap), or a
+   native vendor search trace. */
+const SEARCH_CAP = 6;
+const SEARCH_CAP_ERROR = "Search budget for this message is used up (6 web lookups). Answer from the results you already have, and say what you could not verify.";
+/* Always 6. Kept as a function so every call site reads one rule and no path can
+   reintroduce a first-send / later-send branch. */
+function searchCapForSend(chat){ return SEARCH_CAP; }
+/* One budget object per USER SEND, armed once in streamResponse and handed to
+   whichever builder serves this send. Read by every path — no path owns its own copy. */
+function newSearchBudget(chat){
+  const cap = searchCapForSend(chat);
+  return { n: 0, cap, done: 0, left(){ return Math.max(0, this.cap - this.n); }, spent(){ return this.n >= this.cap; } };
+}
+/* Which tool names spend budget: searches AND page fetches share the same 6. */
+function isBudgetedLookup(name){
+  return name === "web_search" || name === "web_fetch" || name === "extract" || name === "fetch";
+}
+/* Record a REAL search (app-dispatched or native-reported) on the assistant message
+   for this turn. Assistant prose is not evidence; this is. Keep the facts: query and
+   the result text the model actually got, trimmed but not summarised away. */
+const SEARCH_LOG_ENTRY_MAX = 1500;
+const SEARCH_LOG_TOTAL_MAX = 6;
+function noteSearchTrace(aiMsg, query, resultText, via){
+  if(!aiMsg || typeof aiMsg !== "object") return;
+  const q = String(query || "").trim();
+  const r = String(resultText == null ? "" : resultText);
+  const entry = {
+    via: via || "tool",
+    q: q.slice(0, 300),
+    r: r.length > SEARCH_LOG_ENTRY_MAX ? (r.slice(0, SEARCH_LOG_ENTRY_MAX) + " …[trimmed]") : r
+  };
+  if(!Array.isArray(aiMsg.searchLog)) aiMsg.searchLog = [];
+  aiMsg.searchLog.push(entry);
+  if(aiMsg.searchLog.length > SEARCH_LOG_TOTAL_MAX) aiMsg.searchLog = aiMsg.searchLog.slice(-SEARCH_LOG_TOTAL_MAX);
+}
+/* Replay block for later sends: the stored queries and results of one assistant turn.
+   Plain text (not role:"system"), placed right after that turn's prose. */
+function searchLogReplayText(m){
+  const log = (m && Array.isArray(m.searchLog)) ? m.searchLog : null;
+  if(!log || !log.length) return "";
+  const lines = ["[WEB SEARCH LOG — results actually retrieved on this turn, reuse them instead of searching again]"];
+  for(const e of log){
+    lines.push("Query: " + String(e.q || "(none)"));
+    const body = String(e.r || "").trim();
+    if(body) lines.push("Result: " + body);
+    if(e.via && e.via !== "tool") lines.push("Source: native " + e.via + " search");
+  }
+  return lines.join("\n");
+}
+/* How many turns of search logs ride the wire. Older logs stay on the message (the UI
+   and chat debug still show them) but are not replayed. */
+const SEARCH_LOG_REPLAY_TURNS = 2;
+/* Index of the OLDEST message whose search log is still replayed: the assistant turn
+   that starts the window of the newest SEARCH_LOG_REPLAY_TURNS assistant turns.
+   Returns 0 when every turn fits. */
+function searchLogReplayCutoff(msgs){
+  const list = Array.isArray(msgs) ? msgs : [];
+  let seen = 0;
+  for(let i = list.length - 1; i >= 0; i--){
+    const m = list[i];
+    if(!m || m.role !== "assistant") continue;
+    if(!(Array.isArray(m.searchLog) && m.searchLog.length)) continue;
+    seen++;
+    if(seen === SEARCH_LOG_REPLAY_TURNS) return i;
+  }
+  return 0;
+}
 async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onUsage, provider, onTruncated, aiMsg}){
   const url = normalizeBase(cfg.base, provider) + "/chat/completions";
   const onKimi = provider === "kimi" || isMoonshotEndpoint(cfg.base) || /kimi|moonshot/i.test(model||"");
@@ -23768,17 +23877,29 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
      RAG is a closed corpus: it runs NO web search. This is the one gate that removes
      it — pickSearchTools() is never called on a RAG send, so `search` stays null and
      optional.tools is never set below. The Tavily/native engines and the lens are
-     untouched; a RAG turn simply does not ask for them. Because stampLiveDateOnce()
-     sits in the if(search) branch, no search pack means no HostDate stamp either. */
+     untouched; a RAG turn simply does not ask for them. RAG also skips the HostDate
+     stamp below — a closed corpus has no live clock. */
   const ragMode = (typeof normalizeChatMode === "function")
     ? normalizeChatMode(chat && chat.mode) === "rag"
     : (chat && chat.mode) === "rag";
   const search = (harnessPack || chat._costNoSearch || ragMode) ? null : pickSearchTools(cfg, model);
-  if(search){
-    // Frozen date is appended at the END of system (rules first, date last).
-    // Clock does not tick after the first search send (chat.liveStamp).
+  /* Budget for THIS send. The shared object armed by streamResponse is used when
+     present (so the tool loop and the native switch see one count); otherwise one is
+     armed here, so direct callers are still capped. */
+  const budget = (chat && chat._searchBudget) ? chat._searchBudget : newSearchBudget(chat);
+  /* The web_search schema rides the request from turn 1 while the toggle is on.
+     pickSearchTools() is a pure resolver over state.general.webSearch + the host, so
+     the bytes depend on settings, never on turn count. Dropped only at the cap. */
+  const searchToolsExhausted = ()=> budget.spent();
+  /* The frozen date must be identical on turn 1 and turn N. It is written onto
+     messages[0] ONCE per chat (chat.liveStamp) and from then on every request
+     carries the same bytes at the same place — so it is applied on EVERY send,
+     not only on the sends that happen to attach a search pack. Gated off for RAG
+     (closed corpus, no live clock) and for the no-tools cost pass. */
+  if(!ragMode && !chat._costNoSearch){
     stampLiveDateOnce(chat, messages);
-  }else{
+  }
+  if(!search){
     /* No search pack on a MiMo turn (native search inactive + Tavily lens off) means
        the model has no search tool at all. Tell it so on the wire, this request only.
        Gated on !search, so it can never fire when any tools are actually attached. */
@@ -23867,7 +23988,7 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
     }
   }
   if(harnessPack) optional.tools = harnessPack.tools;
-  else if(search) optional.tools = search.tools;
+  else if(search && !searchToolsExhausted()) optional.tools = search.tools;
   // Xiaomi native search is invoked by the server, not by a function choice, so the
   // request needs tool_choice "auto". Only set it when the caller has not already
   // chosen one, and never on the harness/editor pack (that path picks its own).
@@ -23893,6 +24014,13 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
   if(typeof toolDebugBegin === "function") toolDebugBegin(chat);
   for(let round=0; round<maxRounds; round++){
     core.messages = messages;
+    /* At the cap, stop OFFERING web_search for the rest of this send. Same schema
+       bytes while it is offered; the only change is present/absent, decided by the
+       live counter — nothing is written into role:"system". */
+    if(!harnessPack && search){
+      if(searchToolsExhausted()){ if(optional.tools) delete optional.tools; }
+      else optional.tools = search.tools;
+    }
     const paintC = makeDsmlPaintGate(onContent);
     const paintR = makeDsmlPaintGate(onReasoning);
     const parser = makeThinkTagParser(paintR.feed, paintC.feed, onOrphanThink);
@@ -23982,6 +24110,13 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
       // no live message to paint — the guard keeps those calls byte-for-byte unchanged.
       const _isSearch = !!aiMsg && isWebSearchTool(tc.function.name);
       const _searchStart = _isSearch ? Date.now() : 0;
+      /* Cap: count real lookups for this send — web_search AND web_fetch/extract share
+         the same 6, so opening pages cannot walk past the cap. Past the cap the call is
+         rejected with a tool error (never executed, never explained in system), so the
+         loop still terminates on a final answer. */
+      const _lookup = isBudgetedLookup(tc.function.name);
+      const _overCap = _lookup && budget.spent();
+      if(_lookup && !_overCap) budget.n++;
       if(_isSearch){
         aiMsg.searchCount = (Number(aiMsg.searchCount) || 0) + 1;
         // Append, never overwrite: one line per search, newest last.
@@ -23989,10 +24124,19 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
           searchQueryFromArgs(tc.function.arguments) || fetchUrlFromArgs(tc.function.arguments));
         paintSearchIndicator(chat && chat.id, aiMsg, true);
       }
-      const result = await resolveToolResult((harnessPack && harnessPack.kind) || (search && search.kind), tc.function.name, tc.function.arguments, cfg, chat, model);
+      const result = _overCap
+        ? { ok:false, error: SEARCH_CAP_ERROR }
+        : await resolveToolResult((harnessPack && harnessPack.kind) || (search && search.kind), tc.function.name, tc.function.arguments, cfg, chat, model, budget);
       if(_isSearch){
         aiMsg.searchMs = (Number(aiMsg.searchMs) || 0) + Math.max(0, Date.now() - _searchStart);
         paintSearchIndicator(chat && chat.id, aiMsg, false);
+      }
+      /* Memory: a real, executed lookup leaves its query + result on the assistant
+         message so later sends can replay the facts. A rejected (over-budget) call is
+         not evidence and is not logged. */
+      if(_lookup && !_overCap){
+        noteSearchTrace(aiMsg, searchQueryFromArgs(tc.function.arguments) || fetchUrlFromArgs(tc.function.arguments),
+          typeof result === "string" ? result : JSON.stringify(result), "tool");
       }
       try{
         toolDebug.chatTools = (toolDebug.chatTools || 0) + 1;
@@ -24087,7 +24231,19 @@ async function callOpenAICompat({cfg, model, chat, signal, onContent, onReasonin
             searchQueryFromArgs(tc.function.arguments) || fetchUrlFromArgs(tc.function.arguments));
           paintSearchIndicator(chat && chat.id, aiMsg, true);
         }
-        const result = await resolveToolResult(harnessPack.kind, tc.function.name, tc.function.arguments, cfg, chat, model);
+        /* Same one rule as the main loop, and the same shared budget: a harvested DSML
+           lookup past the cap is rejected, not executed. The encore can never exceed 6
+           because it reads the same counter the main loop has already spent. */
+        const _lookup2 = isBudgetedLookup(tc.function.name);
+        const _overCap2 = _lookup2 && budget.spent();
+        if(_lookup2 && !_overCap2) budget.n++;
+        const result = _overCap2
+          ? { ok:false, error: SEARCH_CAP_ERROR }
+          : await resolveToolResult(harnessPack.kind, tc.function.name, tc.function.arguments, cfg, chat, model, budget);
+        if(_lookup2 && !_overCap2){
+          noteSearchTrace(aiMsg, searchQueryFromArgs(tc.function.arguments) || fetchUrlFromArgs(tc.function.arguments),
+            typeof result === "string" ? result : JSON.stringify(result), "tool");
+        }
         if(_isSearch2){
           aiMsg.searchMs = (Number(aiMsg.searchMs) || 0) + Math.max(0, Date.now() - _searchStart2);
           paintSearchIndicator(chat && chat.id, aiMsg, false);
@@ -24174,39 +24330,6 @@ function deskAssistantContentForModel(chat, m){
   const marker = "[Full HTML is kept on the project desk as index.html — read it with view_file; it is not inlined here.]";
   return (lead && lead.length <= 200) ? (lead + " " + marker) : marker;
 }
-/* Persistent "search if you must" instruction, wired as ONE role:"system" node placed
-   immediately before the newest user message (the CANON slot), never in message[0].
-   Three cache rules, all enforced here and nowhere else:
-     1. It appears only AFTER the first user/model exchange — an assistant turn must
-        already exist in the transcript — so turn 1 is unchanged.
-     2. Its bytes are fully static: SEARCH_FALLBACK_NOTE is a literal with no date, no
-        counter, no per-chat value, and it is the SAME object each time.
-     3. Once inserted it is never removed and never rewritten. chat.searchNoteOnlatched
-        is the write-once marker (stampLiveDateOnce pattern): it flips true on the first
-        eligible turn and only ever gates that first insertion. After that the note is
-        emitted on EVERY later request at the same slot, so the prefix bytes up to the
-        newest user message stay identical and the provider's cache survives. Dropping
-        the node after one turn (an earlier revision did exactly that) shows up as a
-        removed system node in Chat Debug and is the cache break this guards against.
-   No counters for the "max 3" limit — that is enforced by the note's own text.
-   Never written to chat.messages; wire clones only. */
-const SEARCH_FALLBACK_NOTE = "AFTER THE FIRST USER MESSAGE:\n"
-  + "if you cannot answer the question from existing knowledge, use web_search (max 3 times total). Otherwise answer directly.";
-const SEARCH_FALLBACK_BLOCK = { role: "system", content: SEARCH_FALLBACK_NOTE };
-function searchFallbackWireBlock(chat){
-  if(!chat || !Array.isArray(chat.messages)) return null;
-  if(chat.searchNoteOnlatched !== true){
-    // Not yet inserted: only a completed exchange makes the chat eligible.
-    let sawAssistant = false;
-    for(const m of chat.messages){
-      if(m && m.role === "assistant"){ sawAssistant = true; break; }
-    }
-    if(!sawAssistant) return null;            // turn 1: nothing injected
-    chat.searchNoteOnlatched = true;          // write-once, mirrors chat.liveStamp
-  }
-  // Latched: stay on the wire forever, byte-identical, at the CANON slot.
-  return SEARCH_FALLBACK_BLOCK;
-}
 function buildOpenAIMessages(chat, opts){
   opts = opts || {};
   const replayReasoning = !!opts.replayReasoning;
@@ -24247,6 +24370,10 @@ function buildOpenAIMessages(chat, opts){
   const allowAttach = computeAttachmentAllowSet(msgs);
   let lastUserIdx = -1;
   for(let i=0;i<msgs.length;i++){ if(msgs[i] && msgs[i].role==="user") lastUserIdx = i; }
+  /* Only the newest SEARCH_LOG_REPLAY_TURNS assistant turns replay their search log.
+     Older logs stay on the message for the UI but are not sent, so the wire does not
+     grow with the whole chat. */
+  const replayOldest = searchLogReplayCutoff(msgs);
   for(let mi=0; mi<msgs.length; mi++){
     const m = msgs[mi];
     if(m.role==="assistant"){
@@ -24254,8 +24381,13 @@ function buildOpenAIMessages(chat, opts){
       // transcript (model must use view_file). Draft turns keep full content.
       const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
       const reasoning = replayReasoning ? String(m.reasoning || m.reasoning_content || "").trim() : "";
-      if(!content && !reasoning) continue;
-      const msg = { role:"assistant", content: content || "" };
+      /* Memory: replay the real search evidence of this turn (query + result text)
+         AFTER its prose, as ordinary conversation text — never as role:"system".
+         Cite mode replays nothing: that corpus is closed. */
+      const logText = (!ragModeChat(chat) && typeof searchLogReplayText === "function" && mi >= replayOldest) ? searchLogReplayText(m) : "";
+      if(!content && !reasoning && !logText) continue;
+      const joined = [content || "", logText].filter(Boolean).join("\n\n");
+      const msg = { role:"assistant", content: joined };
       // Kimi K3 / K2.5+ prefix cache is byte-aligned including hidden CoT.
       // Official rule: replay the full assistant message, including reasoning_content.
       if(reasoning) msg.reasoning_content = reasoning;
@@ -24296,17 +24428,6 @@ function buildOpenAIMessages(chat, opts){
       if(insertAt >= 0) out.splice(insertAt, 0, canonBlock);
     }
   }
-  // After the FIRST user/model exchange, ONE persistent system node rides immediately
-  // before the newest user message — same splice as CANON above, so message[0], the
-  // RAG pack and the whole earlier transcript keep their exact bytes and indexes. It is
-  // skipped until an assistant turn exists, then stays on the wire byte-identical on
-  // every later request (chat.searchNoteOnlatched), so the prefix never moves.
-  const searchNote = searchFallbackWireBlock(chat);
-  if(searchNote){
-    const insertAt = (typeof continuityLastUserIndex === "function")
-      ? continuityLastUserIndex(out) : -1;
-    if(insertAt >= 0) out.splice(insertAt, 0, searchNote);
-  }
   // 丢弃错误轮次后可能留下连续 user 消息；部分本地 chat template
   // （Gemma / Mistral 系）会直接报 "roles must alternate"。合并掉。
   return mergeAdjacentRoles(out, (a,b)=>{
@@ -24344,6 +24465,9 @@ async function pickLocalProtocol(cfg){
 }
 
 /* -------- Ollama 原生端点（图片/思考支持更好） -------- */
+/* SWITCH-ONLY for the search budget: this builder has no tool loop and no native
+   search field, so SEARCH_CAP cannot be enforced here in code. The stable
+   GENERAL_SEARCH_RULE paragraph is the cap. Do not describe this path as hard-capped. */
 async function callOllamaNative({cfg, model, chat, signal, onContent, onReasoning, onOrphanThink, onTruncated}){
   let base = cfg.base.replace(/\/+$/,"").replace(/\/v\d+$/,""); // 去掉 /v1
   const url = base + "/api/chat";
@@ -24351,6 +24475,7 @@ async function callOllamaNative({cfg, model, chat, signal, onContent, onReasonin
   const sysO = effectiveSystemPrompt(chat);
   if(sysO) messages.push({role:"system", content:sysO});
   const msgsO = lastN(chat.messages, chat);
+  const replayOldestO = searchLogReplayCutoff(msgsO);
   const allowAttachO = computeAttachmentAllowSet(msgsO);
   let lastUserIdxO = -1;
   for(let i=0;i<msgsO.length;i++){ if(msgsO[i] && msgsO[i].role==="user") lastUserIdxO = i; }
@@ -24358,7 +24483,11 @@ async function callOllamaNative({cfg, model, chat, signal, onContent, onReasonin
     const m = msgsO[mi];
     if(m.role==="assistant"){
       const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
-      if(content) messages.push({role:"assistant", content});
+      /* Memory: replay stored search evidence after this turn's prose (same rule as
+         buildOpenAIMessages). Not role:"system"; Cite replays nothing. */
+      const logText = (!ragModeChat(chat) && typeof searchLogReplayText === "function" && mi >= replayOldestO) ? searchLogReplayText(m) : "";
+      const joined = [content || "", logText].filter(Boolean).join("\n\n");
+      if(joined) messages.push({role:"assistant", content:joined});
       continue;
     }
     let txt = m.content||"";
@@ -24434,10 +24563,14 @@ async function callOllamaNative({cfg, model, chat, signal, onContent, onReasonin
 }
 
 /* -------- Anthropic Claude -------- */
+/* SWITCH-ONLY for the search budget: this builder has no tool loop and no native
+   search field, so SEARCH_CAP cannot be enforced here in code. The stable
+   GENERAL_SEARCH_RULE paragraph is the cap. Do not describe this path as hard-capped. */
 async function callClaude({cfg, model, chat, signal, onContent, onReasoning, onTruncated}){
   const url = cfg.base.replace(/\/+$/,"") + "/messages";
   const messages = [];
   const msgs = lastN(chat.messages, chat);
+  const replayOldestC = searchLogReplayCutoff(msgs);
   const allowAttachC = computeAttachmentAllowSet(msgs);
   let lastUserIdxC = -1;
   for(let i=0;i<msgs.length;i++){ if(msgs[i] && msgs[i].role==="user") lastUserIdxC = i; }
@@ -24445,7 +24578,11 @@ async function callClaude({cfg, model, chat, signal, onContent, onReasoning, onT
     const m = msgs[mi];
     if(m.role==="assistant"){
       const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
-      if(content) messages.push({role:"assistant", content});
+      /* Memory: replay stored search evidence after this turn's prose (same rule as
+         buildOpenAIMessages). Not role:"system"; Cite replays nothing. */
+      const logText = (!ragModeChat(chat) && typeof searchLogReplayText === "function" && mi >= replayOldestC) ? searchLogReplayText(m) : "";
+      const joined = [content || "", logText].filter(Boolean).join("\n\n");
+      if(joined) messages.push({role:"assistant", content:joined});
       continue;
     }
     const blocks = [];
@@ -24497,10 +24634,14 @@ async function callClaude({cfg, model, chat, signal, onContent, onReasoning, onT
 }
 
 /* -------- Google Gemini -------- */
+/* SWITCH-ONLY for the search budget: the builder sets no googleSearch / tool field and
+   has no tool loop, so SEARCH_CAP cannot be enforced here in code. The stable
+   GENERAL_SEARCH_RULE paragraph is the cap. Do not describe this path as hard-capped. */
 async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onTruncated}){
   const url = `${cfg.base.replace(/\/+$/,"")}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cfg.key)}`;
   const contents = [];
   const msgs = lastN(chat.messages, chat);
+  const replayOldestG = searchLogReplayCutoff(msgs);
   const allowAttachG = computeAttachmentAllowSet(msgs);
   let lastUserIdxG = -1;
   for(let i=0;i<msgs.length;i++){ if(msgs[i] && msgs[i].role==="user") lastUserIdxG = i; }
@@ -24508,7 +24649,11 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onT
     const m = msgs[mi];
     if(m.role==="assistant"){
       const content = (typeof deskAssistantContentForModel === "function") ? deskAssistantContentForModel(chat, m) : assistantRequestContent(m);
-      if(content) contents.push({role:"model", parts:[{text:content}]});
+      /* Memory: replay stored search evidence after this turn's prose (same rule as
+         buildOpenAIMessages). Not role:"system"; Cite replays nothing. */
+      const logText = (!ragModeChat(chat) && typeof searchLogReplayText === "function" && mi >= replayOldestG) ? searchLogReplayText(m) : "";
+      const joined = [content || "", logText].filter(Boolean).join("\n\n");
+      if(joined) contents.push({role:"model", parts:[{text:joined}]});
       continue;
     }
     const parts = [];
