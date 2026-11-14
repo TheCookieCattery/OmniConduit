@@ -18393,7 +18393,7 @@ function renderMessageEl(m, idx){
   if(m.role==="assistant" && (m.thought || m.reasoning)){
     const slot = div.querySelector(".thinking-slot");
     const dur = m.reasoningMs ? ` · ${(m.reasoningMs/1000).toFixed(1)}s` : "";
-    const showContent = state.general.showThinking && m.reasoning;
+    const showContent = !!m.reasoning;
     const label = (showContent ? t("thinking.done") : t("thinking.done.hidden")) + dur;
     const det = document.createElement("details"); det.className="thinking-panel";
     det.innerHTML = `<summary><span class="dot"></span><span class="label">${escapeHtml(label)}</span></summary><div class="thinking-content"></div>`;
@@ -19151,15 +19151,15 @@ async function streamResponse(chat, aiMsg, modelId){
       if(!panel){
         panel = document.createElement("details");
         panel.className = "thinking-panel streaming";
-        panel.open = state.general.showThinking;
-        const initLabel = state.general.showThinking ? t("thinking.streaming") : t("thinking.streaming.hidden");
+        panel.open = !!aiMsg.reasoning;
+        const initLabel = t("thinking.streaming");
         panel.innerHTML = `<summary><span class="dot"></span><span class="label">${escapeHtml(initLabel)}</span></summary><div class="thinking-content"></div>`;
         body.querySelector(".thinking-slot").appendChild(panel);
         // 思考开始 → 清掉气泡里的"等待"占位
         const tdots = body.querySelector(".content .typing-dots");
         if(tdots) tdots.remove();
       }
-      if(state.general.showThinking && aiMsg.reasoning){
+      if(aiMsg.reasoning){
         // Same adaptive throttle as body — full textContent rewrite every token is costly when CoT is long
         const stR = activeStreams.get(chatId);
         const nowR = Date.now();
@@ -19188,7 +19188,7 @@ async function streamResponse(chat, aiMsg, modelId){
         panel.classList.remove("streaming");
         panel.open = false;
         const ms = aiMsg.reasoningMs || 0;
-        const prefix = state.general.showThinking ? t("thinking.done") : t("thinking.done.hidden");
+        const prefix = t("thinking.done");
         panel.querySelector(".label").textContent = `${prefix}${ms?` · ${(ms/1000).toFixed(1)}s`:""}`;
       }
       if(due){
@@ -19408,7 +19408,7 @@ async function streamResponse(chat, aiMsg, modelId){
         panel.classList.remove("streaming");
         panel.open = false;
         const ms = aiMsg.reasoningMs || 0;
-        const prefix = (state.general.showThinking && aiMsg.reasoning) ? t("thinking.done") : t("thinking.done.hidden");
+        const prefix = aiMsg.reasoning ? t("thinking.done") : t("thinking.done.hidden");
         panel.querySelector(".label").textContent = `${prefix}${ms?` · ${(ms/1000).toFixed(1)}s`:""}`;
       }
       const last = msgEl.querySelector(".content");
