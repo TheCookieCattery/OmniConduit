@@ -19911,6 +19911,7 @@ async function streamResponse(chat, aiMsg, modelId){
   let livePanelEl = null;
   let livePanelPainted = false;
   let livePanelPaintedAt = 0;
+  let liveContentPainted = false;
   const adoptLiveBubble = (el)=>{
     // Called only from a path that has just proven this bubble belongs to this turn
     // (the reasoning delta is being appended to aiMsg right now).
@@ -19967,12 +19968,14 @@ async function streamResponse(chat, aiMsg, modelId){
       const reasonDue = !st0 || !st0._lastReasonUi || (now0 - (st0._lastReasonUi||0)) >= int0;
       // Still allow first thought panel creation / first reasoning text paint
       const needThoughtChrome = aiMsg.thought && (!livePanel() || (!!aiMsg.reasoning && !livePanelPainted));
-      if(!due0 && !reasonDue && !needThoughtChrome) return;
+      // 正文随时可以开始流：气泡还没认领、或正文还没写过第一笔，就必须放过
+      const needContentChrome = !!aiMsg.content && (!liveBubbleEl() || !liveContentPainted);
+      if(!due0 && !reasonDue && !needThoughtChrome && !needContentChrome) return;
     }
-    // This turn owns the bubble whenever reasoning text is streaming into it, even
-    // with the effort knob off. Without this, liveBubbleEl() is null on the very
-    // first delta and nothing is ever adopted.
-    if(aiMsg.reasoning || aiMsg.thought) adoptLiveBubble(document.querySelector(".messages .msg-wrap .msg:last-child"));
+    // This turn owns the bubble as soon as either stream writes into it. Reasoning and
+    // content deltas are independent: a turn with no reasoning at all must still paint
+    // its text live, so adoption cannot wait for aiMsg.thought / aiMsg.reasoning.
+    if(aiMsg.reasoning || aiMsg.thought || aiMsg.content) adoptLiveBubble(document.querySelector(".messages .msg-wrap .msg:last-child"));
     const msgEl = liveBubbleEl();
     if(!msgEl) return;
     const body = msgEl.querySelector(".body");
@@ -20013,6 +20016,7 @@ async function streamResponse(chat, aiMsg, modelId){
     const due = !st || !st.lastUiAt || (now - st.lastUiAt) >= interval;
 
     if(aiMsg.content){
+      // 面板标签只影响面板，绝不能拦住正文写入：正文节点与面板是否存在于否无关。
       if(panel && panel.classList.contains("streaming")){
         panel.classList.remove("streaming");
         panel.open = false;
@@ -20021,8 +20025,9 @@ async function streamResponse(chat, aiMsg, modelId){
         const prefix = aiMsg.reasoning ? t("thinking.done") : t("thinking.done.hidden");
         panel.querySelector(".label").textContent = `${prefix}${ms?` · ${(ms/1000).toFixed(1)}s`:""}`;
       }
-      if(due){
+      if(!liveContentPainted || due){
         if(st){ st.lastUiAt = now; st.uiN = (st.uiN||0)+1; }
+        liveContentPainted = true;
         const uiMs = paintStreamContent(contentEl, aiMsg.content);
         if(st) st.lastUiMs = uiMs;
         updateStreamDebugHud({
