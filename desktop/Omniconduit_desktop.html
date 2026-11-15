@@ -20017,9 +20017,10 @@ async function streamResponse(chat, aiMsg, modelId){
 
     if(aiMsg.content){
       // 面板标签只影响面板，绝不能拦住正文写入：正文节点与面板是否存在于否无关。
+      /* reasoning → 正文的交接只换标签文字：同一个 <details> 节点原地保留、保持展开，
+         不重建、不收起、不动其他轮次的面板。收起会表现为整面思考框闪一下。 */
       if(panel && panel.classList.contains("streaming")){
         panel.classList.remove("streaming");
-        panel.open = false;
         const ms = aiMsg.reasoningMs || 0;
         // 标签取自本轮累积的 reasoning，不看思考开关/effort
         const prefix = aiMsg.reasoning ? t("thinking.done") : t("thinking.done.hidden");
