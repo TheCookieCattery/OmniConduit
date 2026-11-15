@@ -9619,21 +9619,31 @@ function collectNukeACandidates(cutoffDays){
       bytes: chatStoredBytes(c)
     });
   }
-  // 1) origin group: chat, then plan, then code. 2) within a group, oldest first.
-  const rank = m => (m === "chat" ? 0 : (m === "plan" ? 1 : 2));
+  // 1) origin group: general, rag, plan, code, unknown last. 2) within a group, oldest first.
+  // Ranked on the REAL mode, not a flattened label — otherwise Cite sorted as chat.
+  const rank = m => (m === "general" ? 0 : (m === "rag" ? 1 : (m === "plan" ? 2 : (m === "code" ? 3 : 4))));
   out.sort((a,b)=> (rank(a.mode) - rank(b.mode)) || (b.ageMs - a.ageMs));
   return out;
 }
-/* Origin bucket for display. The stored tokens are "plan" | "general" | "code"
-   (normalizeChatMode, ~4457); "general" is the plain chat mode, shown as "chat".
-   The bracket prefix is deliberately NOT localized — it is a scan aid. */
+/* Origin mode for display. The stored tokens are "general" | "rag" | "plan" | "code"
+   (normalizeChatMode, ~9989). normalizeChatMode folds a missing or legacy mode into
+   "plan" — right for behavior, wrong for display — so only recognized values go
+   through it. Legacy "chat" is the plain Chat tab; missing stays ""; anything else
+   is returned raw so a bad record stays visible instead of being shown as Chat. */
 function nukeAOriginLabel(chat){
-  const m = (typeof normalizeChatMode === "function")
-    ? normalizeChatMode(chat && chat.mode)
-    : String((chat && chat.mode) || "");
-  if(m === "code") return "code";
-  if(m === "plan") return "plan";
-  return "chat";   // "general" and anything unmatched
+  const raw = String((chat && chat.mode) || "");
+  if(raw === "chat") return "general";   // legacy alias, per normalizeChatMode
+  if(raw === "general" || raw === "rag" || raw === "plan" || raw === "code") return raw;
+  return raw;   // "" for missing, raw for unknown
+}
+/* Bracket tag for one estimate row. Reuses the mode-tab strings — no second
+   dictionary: Chat / Cite / Plan / Code (and their zh translations).
+   Missing mode → "[?]". Unknown mode → "[<raw>]" so it cannot masquerade as Chat. */
+function nukeAModeTag(mode){
+  const m = String(mode || "");
+  if(m === "general" || m === "rag" || m === "plan" || m === "code") return "[" + t("mode." + m) + "]";
+  if(!m) return "[?]";
+  return "[" + m + "]";
 }
 /* Dumb relative age: days once it reaches a day, otherwise hours. No date lib. */
 function nukeARelativeAge(ms){
@@ -9672,7 +9682,7 @@ function renderNukeAEstimate(){
       li.style.lineHeight = "1.45";
       li.style.minHeight = "44px";
       li.style.borderBottom = "1px solid var(--border)";
-      li.textContent = "[" + r.mode + "] " + r.title + " · " + nukeARelativeAge(r.ageMs) + " · " + formatBytes(r.bytes);
+      li.textContent = nukeAModeTag(r.mode) + " " + r.title + " · " + nukeARelativeAge(r.ageMs) + " · " + formatBytes(r.bytes);
       list.appendChild(li);
     }
   }
