@@ -19903,6 +19903,51 @@ async function streamResponse(chat, aiMsg, modelId){
   let firstChunkAt = 0;
   let lastActivity = Date.now();   // 供超时看门狗判定停顿
 
+  /* 本轮气泡的两个锚点。之前的 "last-child" 查询和 body 内查询都可能命中上一轮的
+     气泡（那里留着上一轮的 .thinking-panel），于是本轮的空累积器配上上一轮的已
+     完成面板 → "Thinking · hidden"，而存储里的 reasoning 其实有字。这里只认本轮
+     自己建出/改过的节点：气泡节点打上 ocLiveTurn 标记，面板只认本轮的 livePanelEl。 */
+  let liveMsgEl = null;
+  let livePanelEl = null;
+  let livePanelPainted = false;
+  let livePanelPaintedAt = 0;
+  const adoptLiveBubble = (el)=>{
+    // Called only from a path that has just proven this bubble belongs to this turn
+    // (the reasoning delta is being appended to aiMsg right now).
+    if(!el) return null;
+    if(!el.dataset.ocLiveTurn) el.dataset.ocLiveTurn = "1";
+    liveMsgEl = el;
+    return el;
+  };
+  // The in-flight bubble: the one this turn adopted, never an older finished bubble.
+  const liveBubbleEl = ()=>{
+    if(liveMsgEl && liveMsgEl.isConnected) return liveMsgEl;
+    liveMsgEl = null;
+    return null;
+  };
+  const livePanel = ()=>{
+    if(livePanelEl && livePanelEl.isConnected) return livePanelEl;
+    livePanelEl = null;
+    return null;
+  };
+  // 面板文字只由本轮累积的 reasoning 决定，不看思考开关/effort
+  const paintLiveThinking = (panel)=>{
+    if(!panel) return;
+    const tc = panel.querySelector(".thinking-content");
+    const label = panel.querySelector(".label");
+    const hasText = !!(aiMsg.reasoning && aiMsg.reasoning.length);
+    if(tc){
+      if(hasText){
+        if(tc.textContent !== aiMsg.reasoning) tc.textContent = aiMsg.reasoning;
+        tc.scrollTop = tc.scrollHeight;
+      }else if(tc.textContent) tc.textContent = "";
+    }
+    if(label && panel.classList.contains("streaming")){
+      label.textContent = hasText ? t("thinking.streaming") : t("thinking.streaming.hidden");
+    }
+    if(hasText && !panel.open) panel.open = true;
+  };
+
   const markFirstChunk = ()=>{
     lastActivity = Date.now();
     if(firstChunkSeen) return;
@@ -19920,23 +19965,29 @@ async function streamResponse(chat, aiMsg, modelId){
       const now0 = Date.now();
       const due0 = !st0 || !st0.lastUiAt || (now0 - st0.lastUiAt) >= int0;
       const reasonDue = !st0 || !st0._lastReasonUi || (now0 - (st0._lastReasonUi||0)) >= int0;
-      // Still allow first thought panel creation
-      const needThoughtChrome = aiMsg.thought && !document.querySelector(".messages .msg-wrap .msg:last-child .thinking-panel:not(.search-panel)");
+      // Still allow first thought panel creation / first reasoning text paint
+      const needThoughtChrome = aiMsg.thought && (!livePanel() || (!!aiMsg.reasoning && !livePanelPainted));
       if(!due0 && !reasonDue && !needThoughtChrome) return;
     }
-    const msgEl = document.querySelector(".messages .msg-wrap .msg:last-child");
+    // This turn owns the bubble whenever reasoning text is streaming into it, even
+    // with the effort knob off. Without this, liveBubbleEl() is null on the very
+    // first delta and nothing is ever adopted.
+    if(aiMsg.reasoning || aiMsg.thought) adoptLiveBubble(document.querySelector(".messages .msg-wrap .msg:last-child"));
+    const msgEl = liveBubbleEl();
     if(!msgEl) return;
     const body = msgEl.querySelector(".body");
-    let panel = body.querySelector(".thinking-panel:not(.search-panel)");
+    let panel = livePanel();
     // 思考指示：只要模型在思考就显示（无论开关）
     if(aiMsg.thought){
       if(!panel){
         panel = document.createElement("details");
         panel.className = "thinking-panel streaming";
+        // 面板文字以本轮累积的 reasoning 为准：有字就展开显示，没有才隐藏
         panel.open = !!aiMsg.reasoning;
-        const initLabel = t("thinking.streaming");
+        const initLabel = aiMsg.reasoning ? t("thinking.streaming") : t("thinking.streaming.hidden");
         panel.innerHTML = `<summary><span class="dot"></span><span class="label">${escapeHtml(initLabel)}</span></summary><div class="thinking-content"></div>`;
         body.querySelector(".thinking-slot").appendChild(panel);
+        livePanelEl = panel;
         // 思考开始 → 清掉气泡里的"等待"占位
         const tdots = body.querySelector(".content .typing-dots");
         if(tdots) tdots.remove();
@@ -19946,14 +19997,10 @@ async function streamResponse(chat, aiMsg, modelId){
         const stR = activeStreams.get(chatId);
         const nowR = Date.now();
         const intR = streamUiInterval((aiMsg.reasoning||"").length);
-        if(!stR || !stR._lastReasonUi || (nowR - stR._lastReasonUi) >= intR){
+        if(!livePanelPainted || (nowR - (livePanelPaintedAt||0)) >= intR){
           if(stR) stR._lastReasonUi = nowR;
-          const tc = panel.querySelector(".thinking-content");
-          const { shown, hidden } = streamTail(aiMsg.reasoning, 8000);
-          tc.textContent = hidden > 0
-            ? `… (${hidden} chars above)\n\n` + shown
-            : shown;
-          tc.scrollTop = tc.scrollHeight;
+          livePanelPainted = true; livePanelPaintedAt = nowR;
+          paintLiveThinking(panel);
         }
       }
     }
@@ -19970,7 +20017,8 @@ async function streamResponse(chat, aiMsg, modelId){
         panel.classList.remove("streaming");
         panel.open = false;
         const ms = aiMsg.reasoningMs || 0;
-        const prefix = t("thinking.done");
+        // 标签取自本轮累积的 reasoning，不看思考开关/effort
+        const prefix = aiMsg.reasoning ? t("thinking.done") : t("thinking.done.hidden");
         panel.querySelector(".label").textContent = `${prefix}${ms?` · ${(ms/1000).toFixed(1)}s`:""}`;
       }
       if(due){
@@ -20019,8 +20067,18 @@ async function streamResponse(chat, aiMsg, modelId){
     if(!inReasoning){ inReasoning = true; reasoningStart = Date.now(); aiMsg.thought = true; }
     // 始终累积。隐藏思考时若不累积，一条"只有 CoT、没有正文"的响应会被判成空响应
     // 并整轮重试（本地小模型在 <think> 里撞上 max_tokens 时很常见）。
-    // 是否展示由 refresh() 按 showThinking 决定，这里只负责不丢数据。
     aiMsg.reasoning += delta;
+    /* 有 delta 进本轮就必须落到本轮自己的气泡上：先认领本轮气泡，再保证本轮的
+       思考面板存在，然后把累积串写进它的 .thinking-content。思考开关只影响请求，
+       不影响这里——显示规则是"本轮有思考文本就显示"。 */
+    if(onActive()){
+      adoptLiveBubble(document.querySelector(".messages .msg-wrap .msg:last-child"));
+      if(liveMsgEl && aiMsg.thought && !livePanel()){
+        refresh();
+      }
+      const p = livePanel();
+      if(p) paintLiveThinking(p);
+    }
     refresh();
   };
   const onContent = (delta)=>{
@@ -20229,13 +20287,35 @@ async function streamResponse(chat, aiMsg, modelId){
   if(onActive()){
     const msgEl = document.querySelector(".messages .msg-wrap .msg:last-child");
     if(msgEl){
-      const panel = msgEl.querySelector(".thinking-panel:not(.search-panel)");
+      // 只收尾本轮自己那一个思考面板：本轮建过就用它；本轮没建过（例如思考开关
+      // 关着、面板来自更早的轮次）就按本轮累积的 reasoning 补建，绝不去改旧面板。
+      let panel = livePanel();
+      if(!panel && (aiMsg.thought || aiMsg.reasoning)){
+        const slot = msgEl.querySelector(".body .thinking-slot");
+        if(slot){
+          panel = document.createElement("details");
+          panel.className = "thinking-panel";
+          panel.innerHTML = `<summary><span class="dot"></span><span class="label"></span></summary><div class="thinking-content"></div>`;
+          slot.appendChild(panel);
+          livePanelEl = panel;
+        }
+      }
       if(panel){
         panel.classList.remove("streaming");
         panel.open = false;
         const ms = aiMsg.reasoningMs || 0;
+        // 标签只看本轮累积的 reasoning 有没有字，不看思考开关/effort
         const prefix = aiMsg.reasoning ? t("thinking.done") : t("thinking.done.hidden");
         panel.querySelector(".label").textContent = `${prefix}${ms?` · ${(ms/1000).toFixed(1)}s`:""}`;
+        const tc = panel.querySelector(".thinking-content");
+        if(tc){
+          if(aiMsg.reasoning){
+            const { shown, hidden } = streamTail(aiMsg.reasoning, 8000);
+            tc.textContent = hidden > 0 ? `… (${hidden} chars above)\n\n` + shown : shown;
+          }else if(tc.textContent){
+            tc.textContent = "";
+          }
+        }
       }
       const last = msgEl.querySelector(".content");
       // Show plain text immediately so UI stays responsive, then format async
