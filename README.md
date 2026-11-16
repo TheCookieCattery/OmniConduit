@@ -18,9 +18,9 @@ Do not use it for general questions, brainstorming, or anything that needs the o
 
 OmniConduit does not sell AI access. You paste your own API keys. As of mid November 2026, Deepseek and Tavily is the recommended setting.
 
-1. Create a DeepSeek API key at platform.deepseek.com. Sign up, open API keys, and create one. DeepSeek bills by use, so the key will not answer until that account has credit. A tiny amount is sufficient for many chats. As of November 2026, DeepSeek flash model produces about 2000 chats at about two thousand words and 400 micro-apps of medium complexity with $5 credit. Number varies with chat length and complexity and these are ballpark estimates.
-2. Create a Tavily API key at tavily.com. The plan includes a free monthly allowance and does not ask for a card as of November 2026. Copy the key from the dashboard.
-3. Paste both keys into OmniConduit when it asks, or later in Settings. DeepSeek is the AI. Tavily is web search. You can skip Tavily and use only the AI provider’s own search, if that provider has one.
+1. **Create a DeepSeek API key at platform.deepseek.com.** Sign up, open API keys, and create one. DeepSeek bills by use, so the key will not answer until that account has credit. A tiny amount is sufficient for many chats. As of November 2026, DeepSeek flash model produces about 2000 chats at about two thousand words and 400 micro-apps of medium complexity with $5 credit. Number varies with chat length and complexity and these are ballpark estimates.
+2. **Create a Tavily API key at tavily.com.** The plan includes a free monthly allowance and does not ask for a card as of November 2026. Copy the key from the dashboard.
+3. **Paste both keys into OmniConduit when it asks, or later in Settings.** DeepSeek is the AI. Tavily is web search. You can skip Tavily and use only the AI provider’s own search, if that provider has one.
 4. You can also use other API keys from other AI providers. Consult with a free AI (e.g. Gemini)  if you have problems signing up for an API key from an AI provider.
 
 # Quick start: make a micro-app
