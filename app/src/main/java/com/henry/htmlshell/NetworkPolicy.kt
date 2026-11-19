@@ -17,6 +17,9 @@ val ALLOWED_HTTPS_HOSTS = setOf(
     "api.openai.com",
     "api.anthropic.com",
     "generativelanguage.googleapis.com",
+    // Gemini Vertex (enterprise) root. Same API family, separate host — listed
+    // explicitly; googleapis.com is never wildcarded.
+    "aiplatform.googleapis.com",
     "api.x.ai",
     "us.api.x.ai",
     // --- DeepSeek / Mistral / Cohere / Perplexity ---

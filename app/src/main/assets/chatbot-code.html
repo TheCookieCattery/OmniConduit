@@ -1712,7 +1712,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
 
         <div class="provider-block">
           <h4 data-i18n="providers.gemini.title">🔵 Google Gemini</h4>
-          <div class="form-row"><label data-i18n="providers.baseUrl">Base URL</label><input id="cfg_gemini_base" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://generativelanguage.googleapis.com/v1beta" /></div>
+          <div class="form-row"><label data-i18n="providers.baseUrl">Base URL</label><input id="cfg_gemini_base" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://generativelanguage.googleapis.com/v1beta" data-enterprise-placeholder="https://aiplatform.googleapis.com/v1/publishers/google" title="Consumer: https://generativelanguage.googleapis.com/v1beta — Enterprise, with an AQ. key or an aiplatform base: https://aiplatform.googleapis.com/v1/publishers/google" /></div>
           <div class="form-row"><label data-i18n="providers.apiKey">API Key</label><input id="cfg_gemini_key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="AIza..." /></div>
           <div class="form-row">
             <label class="model-label">
@@ -5878,6 +5878,20 @@ function loadState(){
     if(!merged.activeGeneralChatId) merged.activeGeneralChatId = null;
     if(!merged.activeRagChatId) merged.activeRagChatId = null;
     if(!merged.lastModelGeneral) merged.lastModelGeneral = "";
+    /* Gemini model-list migration (empty OR the old three-model default only).
+       The previous default listed gemini-2.0-flash-exp / 1.5-pro / 1.5-flash, none of
+       which an AQ.-key Vertex route or a 2.5 model needs, and "no usable model" is the
+       top reason Send looks broken right after a base/key switch. A user who picked
+       their own models is left completely alone. Consumer presets are untouched. */
+    {
+      const gm = (merged.config && merged.config.gemini) || null;
+      const GEMINI_LEGACY_MODELS = "gemini-2.0-flash-exp\ngemini-1.5-pro\ngemini-1.5-flash";
+      const GEMINI_PREFILL_MODELS = "gemini-2.5-flash\ngemini-2.5-pro\ngemini-2.0-flash";
+      if(gm && typeof gm === "object"){
+        const cur = String(gm.models == null ? "" : gm.models).trim();
+        if(!cur || cur === GEMINI_LEGACY_MODELS) gm.models = GEMINI_PREFILL_MODELS;
+      }
+    }
     // Migrate: single systemPrompt → plan / code / summarize
     const g = merged.general || {};
     if(!(g.planSystemPrompt||"").trim()){
@@ -21584,20 +21598,23 @@ const CHAT_DEBUG_RING_K = 10;
 const chatDebug = { seq:0, turn:null, ring:[] };
 
 /* Redact a secret VALUE while keeping the surrounding wire shape readable.
-   Handles the real secret carriers: Authorization, x-api-key, and the Gemini
-   `?key=` query (a header-only redactor misses that one).
+   Handles the real secret carriers: Authorization, x-api-key, x-goog-api-key (the
+   Gemini Vertex key header), and the Gemini `?key=` query (a header-only redactor
+   misses that one).
    Deliberately narrow: a bare `key=` substitution would also mangle legitimate
    body fields such as DeepSeek's `prompt_cache_key`, so that is left alone. */
 function redactSecretValue(s){
   let out = String(s == null ? "" : s);
   out = out.replace(/(x-api-key"\s*:\s*")([^"]*)(")/gi, "$1‹redacted›$3");
+  out = out.replace(/(x-goog-api-key"\s*:\s*")([^"]*)(")/gi, "$1‹redacted›$3");
   out = out.replace(/("Authorization"\s*:\s*")([^"]*)(")/gi, "$1‹redacted›$3");
   out = out.replace(/^(Bearer\s+).+/i, "$1‹redacted›");
   return out;
 }
 function debugRedactUrl(u){
   if(!u) return "";
-  // Gemini puts the API key in the query string: ?alt=sse&key=AIza...
+  // Consumer Gemini puts the API key in the query string: ?alt=sse&key=AIza...
+  // Vertex never does — its key rides in the x-goog-api-key header (redacted below).
   return String(u).replace(/([?&]key=)[^&\s]*/gi, "$1‹redacted›");
 }
 function debugRedactHeaders(h){
@@ -21607,8 +21624,9 @@ function debugRedactHeaders(h){
     if(/authorization/i.test(k)){
       // Keep the scheme readable: "Bearer ‹redacted›"
       out[k] = redactSecretValue(v);
-    }else if(/x-api-key|api-key|^key$/i.test(k)){
-      // Bare secret in the value — the whole value goes.
+    }else if(/x-goog-api-key|x-api-key|api-key|^key$/i.test(k)){
+      // Bare secret in the value — the whole value goes. Covers the Gemini Vertex
+      // x-goog-api-key header the same way the consumer ?key= query is masked.
       out[k] = "‹redacted›";
     }else{
       out[k] = v;
@@ -24975,8 +24993,51 @@ async function callClaude({cfg, model, chat, signal, onContent, onReasoning, onT
 /* SWITCH-ONLY for the search budget: the builder sets no googleSearch / tool field and
    has no tool loop, so SEARCH_CAP cannot be enforced here in code. The stable
    GENERAL_SEARCH_RULE paragraph is the cap. Do not describe this path as hard-capped. */
+/* -------- Gemini route: consumer (generativelanguage) vs Vertex (aiplatform) --------
+   ONE predicate decides the route for both Send (callGemini) and Fetch (fetchProviderModels),
+   so the two can never disagree. Vertex is chosen when the key is an AQ. key or the base
+   already names aiplatform. Consumer keeps the historical shape exactly:
+   {base}/models/{model}:streamGenerateContent?alt=sse&key=… with Content-Type only.
+   Vertex: the key travels ONLY in x-goog-api-key — never ?key= — and the root ends in
+   /publishers/google (…/v1/publishers/google for the AQ.-key fallback), so aiplatform
+   resolves …/publishers/google/models/<model>:streamGenerateContent. */
+const GEMINI_AIZA_DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta";
+const GEMINI_VERTEX_BASE = "https://aiplatform.googleapis.com/v1/publishers/google";
+function isGeminiVertex(cfg){
+  const c = cfg || {};
+  const key = String(c.key || "").trim();
+  const base = String(c.base || "").trim();
+  return /^AQ\./i.test(key) || /aiplatform\.googleapis\.com/i.test(base);
+}
+/* Trailing slashes stripped. No project id is ever invented: an aiplatform base is used
+   verbatim, and the AQ.-key fallback lands on the generic publishers/google root. */
+function geminiRoot(cfg){
+  const raw = String((cfg || {}).base || "").trim();
+  if(!isGeminiVertex(cfg)) return raw.replace(/\/+$/,"");
+  const b = raw.replace(/\/+$/,"");
+  if(/aiplatform\.googleapis\.com/i.test(b)) return b;
+  return GEMINI_VERTEX_BASE;
+}
+function geminiAuthHeaders(cfg){
+  if(!isGeminiVertex(cfg)) return { "Content-Type":"application/json" };
+  const h = { "Content-Type":"application/json" };
+  const key = String((cfg || {}).key || "").trim();
+  if(key) h["x-goog-api-key"] = key;
+  return h;
+}
+/* Accepts both REST shapes: models[].name and publisherModels[].name. */
+function geminiModelNames(j){
+  const list = (j && (j.models || j.publisherModels)) || [];
+  return list
+    .map(m => String((m && m.name) || ""))
+    .map(n => n.replace(/^.*?models\//, ""))
+    .filter(Boolean);
+}
 async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onTruncated}){
-  const url = `${cfg.base.replace(/\/+$/,"")}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cfg.key)}`;
+  const url = isGeminiVertex(cfg)
+    ? `${geminiRoot(cfg)}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
+    : `${cfg.base.replace(/\/+$/,"")}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cfg.key)}`;
+  const headers = geminiAuthHeaders(cfg);
   const contents = [];
   const msgs = lastN(chat.messages, chat);
   const replayOldestG = searchLogReplayCutoff(msgs);
@@ -25024,8 +25085,8 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onT
   };
   const sysG = effectiveSystemPrompt(chat);
   if(sysG) body.systemInstruction = {parts:[{text:sysG}]};
-  chatDebugAttach({ url, method:"POST", headers:{"Content-Type":"application/json"}, merged:body, opts:null });
-  const r = await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal});
+  chatDebugAttach({ url, method:"POST", headers, merged:body, opts:null });
+  const r = await fetch(url,{method:"POST",headers,body:JSON.stringify(body),signal});
   if(!r.ok) throw await httpError(r);
   let streamErr = null, finish = "";
   await readSSE(r,(json)=>{
@@ -26331,13 +26392,21 @@ async function fetchProviderModels(provider){
     return (j.data || []).map(m => m.id).filter(Boolean);
   }
   if(provider === "gemini"){
+    // Same route/auth decision as callGemini. Vertex: x-goog-api-key, no ?key=. A Vertex
+    // list needs project/location scoping that a bare key cannot supply, so a failed
+    // fetch returns [] (picker shows "empty") instead of alerting — Send is unaffected.
+    if(isGeminiVertex({ base, key })){
+      const url = `${geminiRoot({ base, key })}/models`;
+      try{
+        const r = await fetch(url, { headers: geminiAuthHeaders({ base, key }) });
+        if(!r.ok) return [];
+        return geminiModelNames(await r.json());
+      }catch(e){ return []; }
+    }
     const r = await fetch(`${base}/models?key=${encodeURIComponent(key)}`);
     if(!r.ok) throw new Error(`HTTP ${r.status} ${r.statusText}: ${await r.text().catch(()=>"")}`);
     const j = await r.json();
-    return (j.models || [])
-      .filter(m => !(m.supportedGenerationMethods||[]).length || (m.supportedGenerationMethods||[]).some(x => /generateContent/i.test(x)))
-      .map(m => (m.name || "").replace(/^models\//, ""))
-      .filter(Boolean);
+    return geminiModelNames(j);
   }
   if(provider === "ollama"){
     base = base.replace(/\/v\d+$/,"");
