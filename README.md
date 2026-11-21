@@ -5,6 +5,8 @@ A private workshop on your phone or computer. Talk with an AI, plan a small tool
 
 Your chats, files, and API keys stay on that device. Use OmniConduit only on a device you trust.
 
+<a class="about-link" href="https://ko-fi.com/thecookiecattery">Support</a> me with a coffee, or a can for the cats.
+
 <p>
   <img src="Example/cite.jpg" width="280" alt="Cite reference source so you can check the answer later.">
   <img src="Example/code.jpg" width="280" alt="An onboard micro-app running inside OmniConduit.">
