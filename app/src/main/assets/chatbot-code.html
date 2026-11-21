@@ -1883,9 +1883,9 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
           <select id="cfg_think_mode">
             <option value="auto" data-i18n="general.thinkMode.auto">Auto - leave it to the server default</option>
             <option value="on" data-i18n="general.thinkMode.on">Force on - always request thinking</option>
-            <option value="off" data-i18n="general.thinkMode.off">Force off - actually skip thinking</option>
+            <option value="off" data-i18n="general.thinkMode.off">Force off - skip thinking where the model allows it</option>
           </select>
-          <span class="hint" data-i18n-html="general.thinkMode.hint">Separate from the show-thinking switch below, which only controls display. For hybrid models such as Qwen3 this sends <code>chat_template_kwargs.enable_thinking</code> (vLLM / SGLang / llama.cpp --jinja) plus Ollama <code>think</code> - without it, hiding the thinking still pays for every thinking token.</span>
+          <span class="hint" data-i18n-html="general.thinkMode.hint">Separate from the show-thinking switch below, which only controls display. For hybrid models such as Qwen3 this sends <code>chat_template_kwargs.enable_thinking</code> (vLLM / SGLang / llama.cpp --jinja) plus Ollama <code>think</code> - without it, hiding the thinking still pays for every thinking token. Gemini cannot fully turn thinking off: there, off is sent as thinking level <code>low</code> and the chip reads low.</span>
         </div>
         <div class="form-row oc-power-user"><label data-i18n="general.reasoningEffort.label">Kimi / DeepSeek reasoning effort</label>
           <select id="cfg_reasoning_effort">
@@ -1958,7 +1958,7 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
         <div class="form-row"><label data-i18n="general.compressChars.label">Auto-compress threshold (characters of live context)</label><input id="cfg_scenario_compress_chars" type="number" min="500" step="100" value="4000" inputmode="numeric" /></div>
         <div class="form-row"><label data-i18n="general.memoryMaxChars.label">Scenario memory size cap (characters)</label><input id="cfg_scenario_memory_max_chars" type="number" min="200" step="100" value="800" inputmode="numeric" /><span class="hint" data-i18n="general.memoryMaxChars.hint">Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.</span></div>
         </div>
-        <div class="form-row oc-power-user"><label><input id="cfg_show_thinking" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.showThinking.label">Enable and show model thinking</span></label><span class="hint" data-i18n-html="general.showThinking.hint">When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.</span></div>
+        <div class="form-row oc-power-user"><label><input id="cfg_show_thinking" type="checkbox" style="width:auto;margin-right:6px" /><span data-i18n="general.showThinking.label">Enable and show model thinking</span></label><span class="hint" data-i18n-html="general.showThinking.hint">When off: the panel is hidden, and the request goes out with thinking off (Gemini cannot fully turn thinking off, so off is sent as thinking level <code>low</code>); DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.</span></div>
       </div>
 
       <div class="tab-panel" data-panel="data" style="display:none">
@@ -3821,7 +3821,7 @@ const I18N = {
     "model.select.title":"Select model",
     "model.select.empty":"(Configure models in Settings)",
     "thinking.label":"Thinking",
-    "thinking.toggle.title":"Enable/show model thinking (on: keep thinking; off: Gemini won't think, others stripped)",
+    "thinking.toggle.title":"Enable/show model thinking (on: keep thinking; off: as low as the model allows - Gemini cannot fully turn it off, so off is sent as level low; others stripped)",
     "thinking.toggle.on":"Thinking · on",
     "thinking.toggle.off":"Thinking · off",
     "thinking.streaming":"Thinking…",
@@ -3845,6 +3845,7 @@ const I18N = {
     "effort.low":"low",
     "effort.high":"high",
     "effort.max":"max",
+    "effort.gemini.floor":"Gemini cannot fully turn thinking off. Off is sent as thinking level low.",
     "attach.image.title":"Take photo",
     "image.save.failed":"Could not save the photo.",
     "image.save.hint":"Hold a photo to save it to Downloads.",
@@ -4034,8 +4035,8 @@ const I18N = {
     "general.thinkMode.label":"Thinking mode (what is requested)",
     "general.thinkMode.auto":"Auto - leave it to the server default",
     "general.thinkMode.on":"Force on - always request thinking",
-    "general.thinkMode.off":"Force off - actually skip thinking",
-    "general.thinkMode.hint":"Separate from the show-thinking switch below, which only controls display. For hybrid models such as Qwen3 this sends <code>chat_template_kwargs.enable_thinking</code> (vLLM / SGLang / llama.cpp --jinja) plus Ollama <code>think</code> - without it, hiding the thinking still pays for every thinking token.",
+    "general.thinkMode.off":"Force off - skip thinking where the model allows it",
+    "general.thinkMode.hint":"Separate from the show-thinking switch below, which only controls display. For hybrid models such as Qwen3 this sends <code>chat_template_kwargs.enable_thinking</code> (vLLM / SGLang / llama.cpp --jinja) plus Ollama <code>think</code> - without it, hiding the thinking still pays for every thinking token. Gemini cannot fully turn thinking off: there, off is sent as thinking level <code>low</code> and the chip reads low.",
     "general.reasoningEffort.label":"Kimi / DeepSeek reasoning effort",
     "general.reasoningEffort.omit":"Do not send (other providers)",
     "general.reasoningEffort.hint":"Kimi: reasoning_effort only. DeepSeek: thinking.type + reasoning_effort. Paths are independent. Empty = omit for other providers.",
@@ -4076,7 +4077,7 @@ const I18N = {
     "general.memoryMaxChars.label":"Scenario memory size cap (characters)",
     "general.memoryMaxChars.hint":"Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.",
     "general.showThinking.label":"Enable and show model thinking",
-    "general.showThinking.hint":"When off: panel is hidden; for Gemini 2.5, <code>thinkingBudget:0</code> is requested to save tokens; DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.",
+    "general.showThinking.hint":"When off: the panel is hidden, and the request goes out with thinking off (Gemini cannot fully turn thinking off, so off is sent as thinking level <code>low</code>); DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.",
     "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — a personal Android WebView workshop built on Chatbox Lite.<br><br><b>Origin</b>: Forked from <a href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>. The original is a clean single-file multi-model chat page. This version keeps that core and adds a Plan → Code → Run micro-app loop, on-device file handling, Cite/RAG, and an Android shell.<br><br><b>Who</b>: Henry (Henry_cattery). Wet-lab biologist who builds tools for his own bench and phone.<br><br><b>What it does</b>:<br>- Chat with multiple providers<br>- Plan a small app, hand it to Code, and run the result<br>- Cite answers from your own documents<br>- Save and reload micro-apps locally<br><br><b>Changes in 2026.10.28-a</b>: cold start now lands on exactly one empty Chat (General) session. An existing empty Chat is reused; one is created only when none exists. Chat startup no longer reopens the last conversation. Duplicate empty Chat sessions are collapsed to one, and a chat whose content could not be read is never removed.<br><br><b>Data</b>: Keys and chats stay on this device. Messages you send go to the AI provider you configured.<br><br><b>Code & support</b>: <a href=\"https://github.com/Henry_cattery/OmniConduit\">github.com/Henry_cattery/OmniConduit</a> (placeholder)<br><br>If this saves you time on a cold lab night, <a href=\"https://ko-fi.com/henrycattery\">buy me a coffee</a> — or a can for the cats.",
     "modal.cancel":"Cancel",
     "modal.save":"Save",
@@ -4620,7 +4621,7 @@ const I18N = {
     "model.select.title":"选择模型",
     "model.select.empty":"(请在设置中配置模型)",
     "thinking.label":"思考",
-    "thinking.toggle.title":"是否启用/显示模型思考过程（开：保留思考；关：Gemini 不思考、其他剥离）",
+    "thinking.toggle.title":"是否启用/显示模型思考过程（开：保留思考；关：按模型允许的最低档 - Gemini 无法完全关闭思考，选关会按 low 级别发送；其他剥离）",
     "thinking.toggle.on":"思考·已开启",
     "thinking.toggle.off":"思考·已关闭",
     "thinking.streaming":"思考中…",
@@ -4644,6 +4645,7 @@ const I18N = {
     "effort.low":"低",
     "effort.high":"高",
     "effort.max":"最高",
+    "effort.gemini.floor":"Gemini 无法完全关闭思考：选“关”会按思考级别 low 发送。",
     "attach.image.title":"拍照",
     "image.save.failed":"无法保存照片。",
     "image.save.hint":"长按照片可保存到「下载」。",
@@ -4833,8 +4835,8 @@ const I18N = {
     "general.thinkMode.label":"思考模式（决定请求什么）",
     "general.thinkMode.auto":"自动 - 交给服务端默认行为",
     "general.thinkMode.on":"强制开启 - 总是请求思考",
-    "general.thinkMode.off":"强制关闭 - 真正不思考",
-    "general.thinkMode.hint":"与下面的“显示思考”开关分开：那个只管展示。对 Qwen3 这类混合思考模型，这里会下发 <code>chat_template_kwargs.enable_thinking</code>（vLLM / SGLang / llama.cpp --jinja）以及 Ollama 的 <code>think</code> —— 不发这个字段的话，“隐藏思考”只是把 CoT 丢掉，token 和时延照付。",
+    "general.thinkMode.off":"强制关闭 - 在模型允许的范围内不思考",
+    "general.thinkMode.hint":"与下面的“显示思考”开关分开：那个只管展示。对 Qwen3 这类混合思考模型，这里会下发 <code>chat_template_kwargs.enable_thinking</code>（vLLM / SGLang / llama.cpp --jinja）以及 Ollama 的 <code>think</code> —— 不发这个字段的话，“隐藏思考”只是把 CoT 丢掉，token 和时延照付。Gemini 无法完全关闭思考：对它来说“关”会按思考级别 <code>low</code> 发送，芯片显示为 low。",
     "general.reasoningEffort.label":"Kimi / DeepSeek 思考强度",
     "general.reasoningEffort.omit":"不发送（其他供应商）",
     "general.reasoningEffort.hint":"Kimi：只发 reasoning_effort。DeepSeek：发 thinking.type + reasoning_effort，互不影响。其他端点可留空。",
@@ -4875,7 +4877,7 @@ const I18N = {
     "general.memoryMaxChars.label":"场景记忆大小上限（字符数）",
     "general.memoryMaxChars.hint":"对压缩出的长期记忆本身设置硬上限——每次压缩后都会强制截断到这个长度，记忆不会无限增长。记忆只存文字，绝不包含附件内容。",
     "general.showThinking.label":"启用并显示模型思考过程",
-    "general.showThinking.hint":"关闭后：折叠面板不显示；对 Gemini 2.5 会请求 <code>thinkingBudget:0</code> 节省 token；DeepSeek-R1 的 <code>&lt;think&gt;</code> 段落仍会被剥离不外露。",
+    "general.showThinking.hint":"关闭后：折叠面板不显示，请求按“不思考”发出（Gemini 无法完全关闭思考，对它按思考级别 <code>low</code> 发送）；DeepSeek-R1 的 <code>&lt;think&gt;</code> 段落仍会被剥离不外露。",
     "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — 基于 Chatbox Lite 的个人 Android WebView 手作工坊。<br><br><b>来源</b>：分叉自 <a href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>。原版是一个干净的单文件多模型聊天页。这个版本保留核心，并加上了规划 → 代码 → 运行的微应用循环、本机文件处理、引用/RAG，以及 Android 壳。<br><br><b>谁</b>：Henry（Henry_cattery）。湿实验室生物学家，给自己的实验台和手机做工具。<br><br><b>能做什么</b>：<br>- 多模型对话<br>- 规划小应用、交到代码模式、直接跑结果<br>- 用自己的文档做引用回答<br>- 本机保存和重新加载微应用<br><br><b>2026.10.28-a 更新</b>：冷启动现在固定落在一个空的 Chat（通用）会话上。已有空 Chat 会复用，没有时才新建一个。启动时不再自动打开上一次的对话。重复的空 Chat 会话会合并为一个；读取不到内容的会话永远不会被删除。<br><br><b>数据</b>：密钥和聊天记录存在这台设备上。你发出去的消息会送到你配置的 AI 服务商。<br><br><b>代码与支持</b>：<a href=\"https://github.com/Henry_cattery/OmniConduit\">github.com/Henry_cattery/OmniConduit</a>（占位）<br><br>如果它帮你省下了冷冰冰的实验室夜晚，<a href=\"https://ko-fi.com/henrycattery\">请我喝杯咖啡</a>——或者给猫买个罐头。",
     "modal.cancel":"取消",
     "modal.save":"保存",
@@ -19338,8 +19340,12 @@ async function streamResponse(chat, aiMsg, modelId){
         // Autoscroll is expensive on huge message trees; every other paint when large
         if((st?.uiN||0) % 2 === 0 || (aiMsg.content||"").length < 15000) maybeAutoScroll();
       }
-    }else if(due && aiMsg.reasoning && state.general.showThinking){
-      // reasoning-only phase: still throttle HUD / scroll
+    }else if(due && aiMsg.reasoning){
+      // reasoning-only phase: still throttle HUD / scroll.
+      /* Not gated on state.general.showThinking. That saved value is a REQUEST hint, and a
+         reply can arrive with thought parts while it is off (Gemini low always asks for
+         includeThoughts). The panel rule is "text arrived this turn → show it"; the saved
+         switch must not decide whether thoughts that already arrived are displayed. */
       if(st) st.lastUiAt = now;
       updateStreamDebugHud({
         chars: 0,
@@ -21583,6 +21589,23 @@ function llmTemp(){
 function thinkMode(){
   const v = state.general.thinkMode;
   return (v === "on" || v === "off") ? v : "auto";
+}
+/* Gemini 3+ rejects thinkingBudget ("use thinking level instead"), and the gate is per
+   model, so this client never writes a budget field on the Gemini route. Thinking also
+   cannot be switched fully off: the floor is the "low" thinking level. These helpers are
+   the single place that decides both, shared by the request builder (callGemini) and the
+   composer chip, so the knob and the wire can never disagree. */
+const GEMINI_NO_THINK_LEVEL = "low";
+function geminiRequestThinking(thinkModeValue, showThinking){
+  const m = (thinkModeValue === "on" || thinkModeValue === "off") ? thinkModeValue : "auto";
+  return m === "auto" ? !!showThinking : m === "on";
+}
+/* Saved value for the chip: untouched on a non-Gemini provider (each keeps its own
+   off/on/effort). On Gemini an "off" send is really the low level, so the chip reads low;
+   an "on" send has no level, so it keeps reading on. */
+function effortChipValue(rawValue, providerId){
+  if(providerId !== "gemini") return rawValue;
+  return geminiRequestThinking(thinkMode(), state.general.showThinking) ? rawValue : GEMINI_NO_THINK_LEVEL;
 }
 /* 可选数值参数：留空/非法 → null（该字段不发送）；显式填 0 必须保留。 */
 function optNum(raw){
@@ -25125,8 +25148,16 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onU
   };
   // 思考模式优先；auto 时沿用旧行为（跟随"显示思考"开关）
   const thinkG = thinkMode();
-  const wantThinkG = thinkG === "auto" ? !!state.general.showThinking : thinkG === "on";
-  genCfg.thinkingConfig = wantThinkG ? { includeThoughts: true } : { thinkingBudget: 0 };
+  const wantThinkG = geminiRequestThinking(thinkG, state.general.showThinking);
+  /* Gemini 3+ rejects thinkingBudget ("use thinking level instead"), and that check is
+     per model — a model-name list would rot. This builder IS the Gemini path, so it never
+     writes a budget field. Thinking cannot be fully off: off asks for the floor, the
+     "low" level. includeThoughts is ALWAYS set: the model thinks either way, and without
+     it the API returns no thought parts, so the chain-of-thought panel could never open.
+     On keeps exactly the old shape and adds no level. */
+  genCfg.thinkingConfig = wantThinkG
+    ? { includeThoughts: true }
+    : { includeThoughts: true, thinkingLevel: GEMINI_NO_THINK_LEVEL };
   const body = {
     contents: mergeAdjacentRoles(contents, (a,b)=>{ a.parts = [...(a.parts||[]), ...(b.parts||[])]; }),
     generationConfig: genCfg
@@ -26337,6 +26368,19 @@ function effortLabel(v){
   const key = "effort." + (v || "off");
   return t(key) || v || "off";
 }
+/* Provider of the model this chat would actually send to — the same resolution
+   populateModelSelect() uses. Only the provider half matters here; a bare model name
+   carries none, so it resolves to "" and every non-Gemini rule applies unchanged. */
+function currentSendProvider(){
+  try{
+    const chat = currentChat();
+    const mode = chat ? normalizeChatMode(chat.mode) : currentModeKey();
+    const models = getAllModels();
+    const want = (chat && chat.model) || lastModelForMode(mode) || (models[0] && models[0].id) || "";
+    const id = want || "";
+    return (String(id).indexOf("::") >= 0) ? String(id).split("::")[0] : "";
+  }catch(e){ return ""; }
+}
 function updateEffortSelect(){
   const el = document.getElementById("effortValue");
   if(!el) return;
@@ -26346,14 +26390,25 @@ function updateEffortSelect(){
   syncEffortPicker();
 }
 /* Mirror the current value onto the closed chip label and the menu radios.
-   #effortValue is the single source of truth; this is display only. */
+   #effortValue is the single source of truth; this is display only. The LABEL runs
+   through effortChipValue — on Gemini an "off" send is the low level, so the chip
+   reads low there and the real saved value everywhere else. The menu radios keep the
+   true saved value, so a manual toggle still writes exactly what was picked. */
 function syncEffortPicker(){
   const el = document.getElementById("effortValue");
   if(!el) return;
   const v = el.value || "off";
+  const provider = currentSendProvider();
+  const shown = effortChipValue(v, provider);
   const label = document.getElementById("effortChipLabel");
   // Chip shows the localized value only — never the group label.
-  if(label) label.textContent = effortLabel(v);
+  if(label) label.textContent = effortLabel(shown);
+  const chip = document.getElementById("effortChip");
+  if(chip){
+    const note = (shown !== v) ? t("effort.gemini.floor") : "";
+    chip.title = note || t("effort.group");
+    chip.setAttribute("aria-label", note || t("effort.group"));
+  }
   // Localize the visible option text too, so a locale switch updates both the
   // chip and the menu together (values are untouched).
   document.querySelectorAll("#effortPopup .effort-option").forEach(btn=>{
@@ -31418,6 +31473,9 @@ async function handoffPlanToCode(){
       c.cachePin = null;
     }
     setLastModelForMode(e.target.value, currentModeKey());
+    /* The chip label is provider-aware (Gemini off shows as low), so switching the
+       provider must repaint it. This writes no saved value and no pin. */
+    updateEffortSelect();
     saveState();
     /* Item 3: while the stage is open, the header dropdown also retargets document
        production. The sibling applies it to its own model field only — it must never
