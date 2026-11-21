@@ -3,12 +3,11 @@
 AI chat, planning, and coding environment for Android and desktop, with support for long chats and source citations.
 A private workshop on your phone or computer. Talk with an AI, plan a small tool, have the AI build it, and try it on the same device.
 
-Your chats, files, and API keys stay on that device. Use OmniConduit only on a device you trust.
-
-<a class="about-link" href="https://ko-fi.com/thecookiecattery">Support</a> me with a coffee, or a can for the cats.
+<a class="about-link" href="https://ko-fi.com/thecookiecattery">**Support**</a> me with a coffee, or a can for the cats if the app helps you in some way.
 
 <p>
   <img src="Example/cite.jpg" width="280" alt="Cite reference source so you can check the answer later.">
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
   <img src="Example/code.jpg" width="280" alt="An onboard micro-app running inside OmniConduit.">
 </p>
 
@@ -45,6 +44,7 @@ From the run screen you can go back to Code, reload, rotate, save, star, delete,
 Saved micro-apps stay on this device. Export, or the phone’s share sheet, is how you keep a copy somewhere else.
 
 # Worth knowing
+- Your chats, files, and API keys stay on that device. **Use OmniConduit only on a device you trust.**
 - In Cite, Send stays blocked until every source has been read. A book icon means it is still reading. Closing the app stops that reading; you can resume later.
 - Any cost shown in the app is an estimate, not your provider’s bill.
 - Starred chats are kept. Unstarred chats can be deleted after a number of days you set (90 by default).
