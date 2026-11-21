@@ -16193,17 +16193,44 @@ async function oneShotLLM(modelId, systemPrompt, userContent, signal, opts){
   let reasoning = "";
   const onContent = (d)=>{ out += d; };
   const onReasoning = (d)=>{ reasoning += d; };
-  /* Forward usage when the caller asked for it. Only callOpenAICompat() exposes an
-     onUsage hook; the other providers have no usage callback, and the ingest cost
-     line simply stays at tokens-only for them. */
-  const onUsage = (typeof opts.onUsage === "function") ? ((u)=>{ try{ opts.onUsage(u); }catch(e){} }) : undefined;
+  /* Forward usage when the caller asked for it. Converted into a flat, provider-neutral
+     {prompt, completion, cached, total, usd} before it leaves this function: callers of
+     callModel expect that shape, not the provider's raw usage object (OpenAI's
+     usage.prompt_tokens, Gemini's usageMetadata, …). The provider -> {prompt, completion,
+     cached, miss} mapping still lives in exactly one place per provider (extractUsage /
+     geminiUsageFrom). OpenAI-compat is unchanged: extractUsage(usage). Gemini has no
+     top-level usage key (usageMetadata is top level), so it takes both the usage object
+     and the message object. */
+  const onUsage = (typeof opts.onUsage === "function") ? ((usage, msgObj)=>{
+    try{
+      const src = (msgObj && msgObj.usageMetadata) ? msgObj : usage;
+      const mapped = (src && src.usageMetadata && typeof geminiUsageFrom === "function")
+        ? geminiUsageFrom(src)
+        : extractUsage(src);
+      if(!mapped) return;
+      const prompt = Math.max(0, Number(mapped.prompt) || 0);
+      const cached = Math.max(0, Number(mapped.cached) || 0);
+      const completion = Math.max(0, Number(mapped.completion) || 0);
+      const miss = (mapped.miss != null && Number.isFinite(Number(mapped.miss)))
+        ? Math.max(0, Number(mapped.miss))
+        : Math.max(0, prompt - cached);
+      const priced = (typeof estimateUsageUsd === "function")
+        ? estimateUsageUsd(mapped, modelId, Date.now())
+        : null;
+      opts.onUsage({
+        prompt, completion, cached, miss,
+        total: prompt + completion,
+        usd: (priced != null && Number.isFinite(priced)) ? priced : null
+      });
+    }catch(e){}
+  }) : undefined;
   if(provider==="ollama"){
     const useNative = await pickLocalProtocol(cfg);
     if(useNative) await callOllamaNative({cfg, model, chat:tmpChat, signal, onContent, onReasoning});
     else await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, onUsage, provider:"ollama"});
   }else if(isOpenAICompatProvider(provider)){ await callOpenAICompat({cfg, model, chat:tmpChat, signal, onContent, onReasoning, onUsage, provider}); }
   else if(provider==="claude"){ await callClaude({cfg, model, chat:tmpChat, signal, onContent, onReasoning}); }
-  else if(provider==="gemini"){ await callGemini({cfg, model, chat:tmpChat, signal, onContent, onReasoning}); }
+  else if(provider==="gemini"){ await callGemini({cfg, model, chat:tmpChat, signal, onContent, onReasoning, onUsage}); }
   else throw new Error("Unknown provider: " + provider);
   let text = (out||"").trim();
   // Thinking models sometimes put the whole reply in reasoning with empty content.
@@ -19458,7 +19485,7 @@ async function streamResponse(chat, aiMsg, modelId){
   }else if(provider==="claude"){
     runOnce = (signal)=>callClaude({cfg, model, chat, signal, onContent, onReasoning, onTruncated});
   }else if(provider==="gemini"){
-    runOnce = (signal)=>callGemini({cfg, model, chat, signal, onContent, onReasoning, onTruncated});
+    runOnce = (signal)=>callGemini({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated});
   }else{
     runOnce = async ()=>{};
   }
@@ -23044,6 +23071,27 @@ function extractUsage(obj){
   if(prompt === null && completion === null && cached === null) return null;
   return { prompt, completion, cached, miss };
 }
+/* Gemini generateContent usageMetadata (REST/JS camelCase, top-level sibling of
+   candidates) mapped onto the SAME { prompt, completion, cached, miss } contract
+   extractUsage returns. promptTokenCount already includes the cached content, so
+   prompt stays the full count and usageMiss() does the subtraction — exactly the
+   OpenAI cached_tokens / Anthropic cache_read_input_tokens convention. Thoughts are
+   output-billed and have no bucket of their own, so they fold into completion (OUT).
+   totalTokenCount is deliberately NOT read: it is prompt + tool + thoughts +
+   candidates, so showing it as IN or OUT would double-count. A zero or absent
+   cachedContentTokenCount is normal (implicit-cache miss, short prompt) and still
+   reports. */
+function geminiUsageFrom(j){
+  const m = j && j.usageMetadata;
+  if(!m || typeof m !== "object") return null;
+  const prompt = numOrNull(m.promptTokenCount);
+  const cached = numOrNull(m.cachedContentTokenCount) ?? 0;
+  const cand   = numOrNull(m.candidatesTokenCount) ?? 0;
+  const think  = numOrNull(m.thoughtsTokenCount) ?? 0;
+  const tool   = numOrNull(m.toolUsePromptTokenCount) ?? 0;
+  if(prompt === null && !cand && !think) return null;
+  return { prompt: (prompt ?? cached) + tool, completion: cand + think, cached, miss: null };
+}
 function fmtTokenK(n){
   if(n === null || n === undefined || !Number.isFinite(n)) return "";
   const a = Math.abs(n);
@@ -25033,7 +25081,7 @@ function geminiModelNames(j){
     .map(n => n.replace(/^.*?models\//, ""))
     .filter(Boolean);
 }
-async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onTruncated}){
+async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onUsage, onTruncated}){
   const url = isGeminiVertex(cfg)
     ? `${geminiRoot(cfg)}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
     : `${cfg.base.replace(/\/+$/,"")}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cfg.key)}`;
@@ -25088,9 +25136,13 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onT
   chatDebugAttach({ url, method:"POST", headers, merged:body, opts:null });
   const r = await fetch(url,{method:"POST",headers,body:JSON.stringify(body),signal});
   if(!r.ok) throw await httpError(r);
-  let streamErr = null, finish = "";
+  let streamErr = null, finish = "", lastUsage = null;
   await readSSE(r,(json)=>{
     if(json.error){ streamErr = new Error(streamErrMessage(json.error)); return; }
+    // usageMetadata rides the chunks and the FINAL event is content-free, so keep the
+    // LAST message that carries it — a first-chunk grab would lose the totals.
+    // geminiUsageFrom() reads usageMetadata off the message, so the MESSAGE is stored.
+    if(json.usageMetadata && typeof json.usageMetadata === "object") lastUsage = json;
     // 提示词被安全策略拦截：没有 candidates，只有 promptFeedback.blockReason
     const block = json.promptFeedback?.blockReason;
     if(block){ streamErr = new Error(t("msg.blocked")+" ("+block+")"); return; }
@@ -25105,6 +25157,13 @@ async function callGemini({cfg, model, chat, signal, onContent, onReasoning, onT
     }
   });
   if(streamErr) throw streamErr;
+  /* Report usage only after the stream succeeded: an HTTP error, a stream error or an
+     abort throws above and must never write a zero-cost success row. A missing or zero
+     cachedContentTokenCount still reports. */
+  if(lastUsage && typeof onUsage === "function"){
+    const u = geminiUsageFrom(lastUsage);
+    if(u) onUsage(u);
+  }
   if(finish === "MAX_TOKENS"){ if(typeof onTruncated === "function") onTruncated(); }
   else if(finish === "SAFETY" || finish === "RECITATION") onContent("\n\n> ⚠️ "+t("msg.blocked")+" ("+finish+")");
 }
