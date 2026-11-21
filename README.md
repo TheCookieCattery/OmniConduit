@@ -1,3 +1,5 @@
+# OmniConduit
+
 AI chat, planning, and coding environment for Android and desktop, with support for long chats and source citations.
 A private workshop on your phone or computer. Talk with an AI, plan a small tool, have the AI build it, and try it on the same device.
 
