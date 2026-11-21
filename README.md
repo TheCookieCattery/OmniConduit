@@ -6,8 +6,8 @@ A private workshop on your phone or computer. Talk with an AI, plan a small tool
 Your chats, files, and API keys stay on that device. Use OmniConduit only on a device you trust.
 
 <p>
-  <img src="example/cite.jpg" width="280" alt="Cite reference source so you can check the answer later.">
-  <img src="example/code.jpg" width="280" alt="An onboard micro-app running inside OmniConduit.">
+  <img src="Example/cite.jpg" width="280" alt="Cite reference source so you can check the answer later.">
+  <img src="Example/code.jpg" width="280" alt="An onboard micro-app running inside OmniConduit.">
 </p>
 
 Cite marks the sentence it used, and names the source and page.
