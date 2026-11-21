@@ -1,8 +1,17 @@
-# OmniConduit
+<img width="871" height="354" alt="image" src="https://github.com/user-attachments/assets/ece20694-85de-44c3-8c5c-407b3901cf52" /># OmniConduit
 AI chat, planning, and coding environment for Android and desktop, with support for long chats and source citations.
 A private workshop on your phone or computer. Talk with an AI, plan a small tool, have the AI build it, and try it on the same device.
 
 Your chats, files, and API keys stay on that device. Use OmniConduit only on a device you trust.
+
+<p>
+  <img src="example/cite.jpg" width="280" alt="Cite reference source so you can check the answer later.">
+  <img src="example/code.jpg" width="280" alt="An onboard micro-app running inside OmniConduit.">
+</p>
+
+Cite marks the sentence it used, and names the source and page.
+
+An onboard micro-app, running inside OmniConduit.
 
 # What you can do
 **Chat** is everyday talk. Attach a file or a photo, turn web search on or off, and choose how long and how careful the reply should be. For a long thread with one ongoing thread — a role-play, a serial, a project you keep coming back to — turn on Continuity. On a blank chat, press and hold the empty Send button. Continuity keeps a running summary of what still matters, so later replies stay on the same track.
