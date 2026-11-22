@@ -406,9 +406,9 @@ class HtmlShellBridge(private val context: Context) {
     fun getAllowlist(): String {
         return try {
             val extras = readAllowedHttpsExtras(context)
-            val merged = ALLOWED_HTTPS_HOSTS + extras
+            val merged = ALLOWED_HTTPS_BUILTINS + extras
             JSONObject()
-                .put("defaults", JSONArray(ALLOWED_HTTPS_HOSTS.toList().sorted()))
+                .put("defaults", JSONArray(ALLOWED_HTTPS_BUILTINS.toList().sorted()))
                 .put("extras", JSONArray(extras.toList().sorted()))
                 .put("merged", JSONArray(merged.toList().sorted()))
                 .toString()
@@ -443,6 +443,33 @@ class HtmlShellBridge(private val context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "setAllowlistExtras failed", e)
             fail(e.message ?: "invalid JSON array")
+        }
+    }
+
+    /**
+     * JS API: window.HtmlShell.openExternal(url, callbackName) -> void
+     *
+     * The About page's .about-link handler calls this so a tap LEAVES the WebView. The
+     * MainActivity opener applies the NetworkPolicy gate (isAllowedHttps) and fires
+     * Intent.ACTION_VIEW at the system browser, then invokes window[callbackName] with
+     * the JSON answer {ok:true} or {ok:false, error:"<specific reason>"}. Nothing is ever
+     * loaded inside the asset WebView, and a host the policy refuses is reported by name.
+     * Same gate as shouldOverrideUrlLoading: one opener, no second allowlist.
+     */
+    @JavascriptInterface
+    fun openExternal(url: String?, callbackName: String?) {
+        try {
+            val activity = context as? MainActivity
+            if (activity != null) {
+                activity.openExternalAsync(url, callbackName)
+            } else {
+                /* No WebView left to call back into; the answer stays a page error and the
+                   native Toast carries the reason, so this is never silent. */
+                postToast("External open failed: the app is not available.")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "openExternal failed", e)
+            postToast("External open failed: " + (e.message ?: "unknown error"))
         }
     }
 

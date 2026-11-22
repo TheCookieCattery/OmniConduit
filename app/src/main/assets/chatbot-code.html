@@ -1233,6 +1233,17 @@ html.verify-on .chat-view #messages.hide{display:none !important}
    SAME treatment as an in-row hint. Without this it falls back to the browser's
    default <p> size and reads like a section title. */
 .tab-panel > .hint{font-size:11.5px;color:var(--fg-2);font-weight:400;margin:0 0 12px;line-height:1.5}
+/* About → Source & support. One row of two links under the identity paragraph.
+   The paragraph above carries no bottom margin, so this row sets the gap itself;
+   wrap lets a narrow phone stack the two links instead of squeezing them. */
+.about-links{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;line-height:1.7;margin:12px 0 0}
+.about-link{display:inline-flex;align-items:center;min-height:32px;color:var(--accent);font-weight:600;text-decoration:none}
+.about-link:hover,.about-link:active{text-decoration:underline}
+/* The specific reason a tap did not leave the app (host refused by the outbound policy,
+   no browser installed, popup blocked). Empty by default and never shown empty, so it
+   costs no layout until there is something to say. Deliberately not an i18n key. */
+.about-link-status{display:none;margin:8px 0 0;font-size:12.5px;line-height:1.5;color:var(--danger, #c0392b)}
+.about-link-status.is-shown{display:block}
 /* Visual-only group heading inside a Settings tab. Purely a divider: it sits
    BETWEEN existing .form-row blocks and never wraps them, so every row keeps its
    own display state (.oc-power-user / .oc-no-local-models stay untouched).
@@ -2088,18 +2099,30 @@ html[data-theme="dark"] .alert{background:#3a2e10;color:#f5d57a;border-color:#5a
       <div class="tab-panel" data-panel="about" style="display:none">
         <p style="font-size:13px;line-height:1.7;color:var(--fg-2)" data-i18n-html="about.body">
           <b style="color:var(--fg)">OmniConduit</b> — a personal Android WebView workshop built on Chatbox Lite.<br><br>
-          <b>Origin</b>: Forked from <a href="https://github.com/lfbear/chatbox-lite" target="_blank" rel="noopener noreferrer">lfbear/chatbox-lite</a>. The original is a clean single-file multi-model chat page. This version keeps that core and adds a Plan → Code → Run micro-app loop, on-device file handling, Cite/RAG, and an Android shell.<br><br>
-          <b>Who</b>: Henry (Henry_cattery). Wet-lab biologist who builds tools for his own bench and phone.<br><br>
+          <b>Origin</b>: Forked from <a class="about-link" href="https://github.com/lfbear/chatbox-lite" target="_blank" rel="noopener noreferrer">lfbear/chatbox-lite</a>. The original is a clean single-file multi-model chat page. This version keeps that core and adds a Plan → Code → Run micro-app loop, on-device file handling, Cite/RAG, and an Android shell.<br><br>
+          <b>Who</b>: Henry (TheCookieCattery). Wet-lab biologist who builds tools for his own bench and phone.<br><br>
           <b>What it does</b>:<br>
           - Chat with multiple providers<br>
           - Plan a small app, hand it to Code, and run the result<br>
           - Cite answers from your own documents<br>
           - Save and reload micro-apps locally<br><br>
-          <b>Changes in 2026.10.28-a</b>: cold start now lands on exactly one empty Chat (General) session. An existing empty Chat is reused; one is created only when none exists. Chat startup no longer reopens the last conversation. Duplicate empty Chat sessions are collapsed to one, and a chat whose content could not be read is never removed.<br><br>
           <b>Data</b>: Keys and chats stay on this device. Messages you send go to the AI provider you configured.<br><br>
-          <b>Code & support</b>: <a href="https://github.com/Henry_cattery/OmniConduit" target="_blank" rel="noopener noreferrer">github.com/Henry_cattery/OmniConduit</a> (placeholder)<br><br>
-          If this saves you time on a cold lab night, <a href="https://ko-fi.com/henrycattery" target="_blank" rel="noopener noreferrer">buy me a coffee</a> — or a can for the cats.<br><br>
         </p>
+        <!-- Source: its own row, NOT inside about.body. applyI18n() rewrites
+             the <p data-i18n-html="about.body"> above with innerHTML, so any link kept
+             inside it is replaced on every language switch. The row is static markup
+             plus the Source label key ("Source" / "来源" — a label only, never a URL).
+             The Support sentence lives in about.body, not here, so it renders once.
+             Both hosts pass NetworkPolicy.isAllowedHttps(), which is what the shell's
+             external opener gates on; the page itself never navigates (see
+             aboutExternalLink at the end of the script). -->
+        <div class="about-links">
+          <a class="about-link" href="https://github.com/TheCookieCattery/OmniConduit" target="_blank" rel="noopener noreferrer"><span class="about-link-label" data-i18n="about.source.label">Source</span></a>
+        </div>
+        <!-- Where a failed external open reports itself. Lives outside the paragraph
+             applyI18n() rewrites, so a language switch cannot wipe it. The text is a
+             literal reason (not an i18n key): a missing key must never swallow an error. -->
+        <p class="about-link-status" id="aboutLinkStatus" role="status" aria-live="polite"></p>
       </div>
 
     </div>
@@ -2578,7 +2601,7 @@ window.__pdfjsLib = pdfjsLib;
    Settings → About changelog (HTML fallback + I18N en/zh
    "about.body") in the SAME edit. Silent core edits are not allowed.
    ============================================================ */
-const CORE_BUILD = "2026.10.28-a";
+const CORE_BUILD = "2026.10.28-b";
 const CORE_BUILD_TITLE = "OmniConduit core " + CORE_BUILD;
 
 const HS_FOLDER_DRAFTS = "Drafts";
@@ -4078,7 +4101,8 @@ const I18N = {
     "general.memoryMaxChars.hint":"Hard limit on the compressed long-term memory itself — it is hard-truncated to this length after every compression, so memory can never grow without bound. Memory only ever stores text; attachments are never included.",
     "general.showThinking.label":"Enable and show model thinking",
     "general.showThinking.hint":"When off: the panel is hidden, and the request goes out with thinking off (Gemini cannot fully turn thinking off, so off is sent as thinking level <code>low</code>); DeepSeek-R1's <code>&lt;think&gt;</code> blocks are still stripped so they don't leak.",
-    "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — a personal Android WebView workshop built on Chatbox Lite.<br><br><b>Origin</b>: Forked from <a href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>. The original is a clean single-file multi-model chat page. This version keeps that core and adds a Plan → Code → Run micro-app loop, on-device file handling, Cite/RAG, and an Android shell.<br><br><b>Who</b>: Henry (Henry_cattery). Wet-lab biologist who builds tools for his own bench and phone.<br><br><b>What it does</b>:<br>- Chat with multiple providers<br>- Plan a small app, hand it to Code, and run the result<br>- Cite answers from your own documents<br>- Save and reload micro-apps locally<br><br><b>Changes in 2026.10.28-a</b>: cold start now lands on exactly one empty Chat (General) session. An existing empty Chat is reused; one is created only when none exists. Chat startup no longer reopens the last conversation. Duplicate empty Chat sessions are collapsed to one, and a chat whose content could not be read is never removed.<br><br><b>Data</b>: Keys and chats stay on this device. Messages you send go to the AI provider you configured.<br><br><b>Code & support</b>: <a href=\"https://github.com/Henry_cattery/OmniConduit\">github.com/Henry_cattery/OmniConduit</a> (placeholder)<br><br>If this saves you time on a cold lab night, <a href=\"https://ko-fi.com/henrycattery\">buy me a coffee</a> — or a can for the cats.",
+    "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — a personal Android WebView workshop built on Chatbox Lite.<br><br><b>Origin</b>: Forked from <a class=\"about-link\" href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>. The original is a clean single-file multi-model chat page. This version keeps that core and adds a Plan → Code → Run micro-app loop, on-device file handling, Cite/RAG, and an Android shell.<br><br><b>Who</b>: Henry (TheCookieCattery). Wet-lab biologist who builds tools for his own bench and phone.<br><br><b>What it does</b>:<br>- Chat with multiple providers<br>- Plan a small app, hand it to Code, and run the result<br>- Cite answers from your own documents<br>- Save and reload micro-apps locally<br><br><b>Data</b>: Keys and chats stay on this device. Messages you send go to the AI provider you configured.<br><br><a class=\"about-link\" href=\"https://ko-fi.com/thecookiecattery\" target=\"_blank\" rel=\"noopener noreferrer\">Support</a> me with a coffee, or a can for the cats.",
+    "about.source.label":"Source",
     "modal.cancel":"Cancel",
     "modal.save":"Save",
     "modal.ok":"OK",
@@ -4878,7 +4902,8 @@ const I18N = {
     "general.memoryMaxChars.hint":"对压缩出的长期记忆本身设置硬上限——每次压缩后都会强制截断到这个长度，记忆不会无限增长。记忆只存文字，绝不包含附件内容。",
     "general.showThinking.label":"启用并显示模型思考过程",
     "general.showThinking.hint":"关闭后：折叠面板不显示，请求按“不思考”发出（Gemini 无法完全关闭思考，对它按思考级别 <code>low</code> 发送）；DeepSeek-R1 的 <code>&lt;think&gt;</code> 段落仍会被剥离不外露。",
-    "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — 基于 Chatbox Lite 的个人 Android WebView 手作工坊。<br><br><b>来源</b>：分叉自 <a href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>。原版是一个干净的单文件多模型聊天页。这个版本保留核心，并加上了规划 → 代码 → 运行的微应用循环、本机文件处理、引用/RAG，以及 Android 壳。<br><br><b>谁</b>：Henry（Henry_cattery）。湿实验室生物学家，给自己的实验台和手机做工具。<br><br><b>能做什么</b>：<br>- 多模型对话<br>- 规划小应用、交到代码模式、直接跑结果<br>- 用自己的文档做引用回答<br>- 本机保存和重新加载微应用<br><br><b>2026.10.28-a 更新</b>：冷启动现在固定落在一个空的 Chat（通用）会话上。已有空 Chat 会复用，没有时才新建一个。启动时不再自动打开上一次的对话。重复的空 Chat 会话会合并为一个；读取不到内容的会话永远不会被删除。<br><br><b>数据</b>：密钥和聊天记录存在这台设备上。你发出去的消息会送到你配置的 AI 服务商。<br><br><b>代码与支持</b>：<a href=\"https://github.com/Henry_cattery/OmniConduit\">github.com/Henry_cattery/OmniConduit</a>（占位）<br><br>如果它帮你省下了冷冰冰的实验室夜晚，<a href=\"https://ko-fi.com/henrycattery\">请我喝杯咖啡</a>——或者给猫买个罐头。",
+    "about.body":"<b style=\"color:var(--fg)\">OmniConduit</b> — 基于 Chatbox Lite 的个人 Android WebView 手作工坊。<br><br><b>来源</b>：分叉自 <a class=\"about-link\" href=\"https://github.com/lfbear/chatbox-lite\">lfbear/chatbox-lite</a>。原版是一个干净的单文件多模型聊天页。这个版本保留核心，并加上了规划 → 代码 → 运行的微应用循环、本机文件处理、引用/RAG，以及 Android 壳。<br><br><b>谁</b>：Henry（TheCookieCattery）。湿实验室生物学家，给自己的实验台和手机做工具。<br><br><b>能做什么</b>：<br>- 多模型对话<br>- 规划小应用、交到代码模式、直接跑结果<br>- 用自己的文档做引用回答<br>- 本机保存和重新加载微应用<br><br><b>数据</b>：密钥和聊天记录存在这台设备上。你发出去的消息会送到你配置的 AI 服务商。<br><br><a class=\"about-link\" href=\"https://ko-fi.com/thecookiecattery\" target=\"_blank\" rel=\"noopener noreferrer\">支持</a>我一杯咖啡，或给猫一罐罐头。",
+    "about.source.label":"来源",
     "modal.cancel":"取消",
     "modal.save":"保存",
     "modal.ok":"确定",
@@ -31821,6 +31846,123 @@ async function handoffPlanToCode(){
    exactly as before, so normal boot, the shell path, hydrate and the overlay are all
    untouched. No bridge (plain browser) or an empty index = one cheap no-op. */
 try{ chatBootPrePaintSidebarTitles(); }catch(e){ console.warn("[chatPrePaint] boot hook", e); }
+
+/* ===================== About → external links =====================
+   The ONLY page-level gesture handler in this file, and it owns exactly one thing:
+   a.about-link (the Origin / Support anchors inside about.body and the static Source
+   row). Everything else is untouched.
+
+   Why it exists: those anchors are real <a href> elements. Without this handler the
+   browser navigates the current document, which on the desktop REPLACES the workbench
+   and inside the Android shell is cancelled by shouldOverrideUrlLoading (asset-only
+   page), so the tap did nothing. So: preventDefault() ALWAYS, then hand the URL to the
+   one opener that already exists —
+     · Android: window.HtmlShell.openExternal(url, cb) → MainActivity gates on
+       NetworkPolicy.isAllowedHttps() and fires ACTION_VIEW. The answer comes back
+       through aboutLinkReply().
+     · Desktop: window.open(url, "_blank", "noopener,noreferrer"). A null return means
+       the popup was blocked and is reported as such.
+
+   No silent fallback: every failure path writes a literal reason into #aboutLinkStatus.
+   It lives OUTSIDE the <p data-i18n-html="about.body"> that applyI18n() rewrites, so a
+   language switch cannot erase an error. */
+
+/** Show ('' clears) the About error line. Literal text, never an i18n key. */
+function aboutLinkStatus(msg){
+  const el = document.getElementById("aboutLinkStatus");
+  const text = String(msg || "");
+  if(el){
+    el.textContent = text;
+    el.classList.toggle("is-shown", !!text);
+  }
+  /* #aboutLinkStatus is missing only if the markup drifted; the composer hint is then
+     the last place the reason can still reach the user. */
+  if(text && !el){ try{ if(typeof flashStatus === "function") flashStatus(text, 4000); }catch(e){} }
+  if(text){ try{ console.warn("[about.link]", text); }catch(e){} }
+}
+
+const ABOUT_LINK_CALLBACK = "__ocAboutLinkReply";
+
+/** Answer from window.HtmlShell.openExternal, invoked by the Kotlin side. */
+window[ABOUT_LINK_CALLBACK] = function(raw){
+  if(aboutLinkPending){ clearTimeout(aboutLinkPending); aboutLinkPending = 0; }
+  let res = null;
+  try{ res = (typeof raw === "string") ? JSON.parse(raw) : raw; }catch(e){ res = null; }
+  if(res && res.ok === true){ aboutLinkStatus(""); return; }
+  const reason = (res && typeof res.error === "string" && res.error) ? res.error : "";
+  aboutLinkStatus(reason
+    ? "Could not open the link. " + reason
+    : "Could not open the link: the app returned no result.");
+};
+
+/* Watchdog for the bridge answer. If the native reply never arrives (an old APK whose
+   bridge has no openExternal, a dropped callback), the tap must not end in silence:
+   after this long the About line states that the outcome is unknown. */
+let aboutLinkPending = 0;
+function aboutLinkAwaitAnswer(url){
+  if(aboutLinkPending) clearTimeout(aboutLinkPending);
+  aboutLinkPending = setTimeout(function(){
+    aboutLinkPending = 0;
+    aboutLinkStatus("No answer from the app after 6 s, so it is not known whether " +
+      "your browser opened " + String(url).replace(/^https?:\/\//, "").replace(/\/.*$/, "") +
+      ". If nothing opened, install a newer build or open the link on a desktop browser.");
+  }, 6000);
+}
+
+/* href → the URL to open, or a string starting with "error:" naming why not.
+   Non-http(s) is refused here too, so nothing but a web link can ever reach an opener. */
+function aboutLinkTarget(href){
+  let u;
+  try{ u = new URL(href, location.href); }catch(e){ return "error:that link is not a usable URL."; }
+  if(u.protocol !== "http:" && u.protocol !== "https:"){
+    return "error:only web links can be opened (" + u.protocol + " is not supported).";
+  }
+  return u.href;
+}
+
+function aboutLinkOpen(href, event){
+  const target = aboutLinkTarget(href);
+  if(target.indexOf("error:") === 0){ aboutLinkStatus(target.slice(6)); return; }
+  aboutLinkStatus("");
+  const bridge = (window.HtmlShell && typeof window.HtmlShell.openExternal === "function")
+    ? window.HtmlShell : null;
+  if(bridge){
+    try{ bridge.openExternal(target, ABOUT_LINK_CALLBACK); aboutLinkAwaitAnswer(target); return; }
+    catch(e){
+      aboutLinkStatus("Could not ask the app to open the link: " + ((e && e.message) || e));
+      return;
+    }
+  }
+  /* Desktop: a real user gesture is in progress (this runs inside the click), so the
+     popup is allowed. The noopener feature keeps the new tab detached from this one. */
+  let w = null;
+  try{ w = window.open(target, "_blank", "noopener,noreferrer"); }
+  catch(e){ aboutLinkStatus("The browser refused to open the link: " + ((e && e.message) || e)); return; }
+  if(w === null){
+    /* A null return is the popup-blocked signal. The anchor's own target="_blank" is
+       only the no-script fallback; when this script runs, default is prevented, so a
+       silent no-op here would be exactly the bug being fixed. Say it out loud. */
+    aboutLinkStatus("Your browser blocked the new tab. Allow pop-ups for this page, then try again.");
+  }
+}
+
+try{
+  document.addEventListener("click", function(e){
+    /* Only a plain left click on an About link. Modified / middle / right clicks keep
+       their native browser meaning (new tab, context menu, copy link). Button is 0 or
+       undefined for touch/keyboard activation. */
+    if(e.defaultPrevented) return;
+    if(e.button != null && e.button !== 0) return;
+    if(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target && e.target.closest ? e.target.closest("a.about-link") : null;
+    if(!a) return;
+    e.preventDefault();                      // the workbench is never replaced
+    const href = a.getAttribute("href") || "";
+    if(!href){ aboutLinkStatus("That link has no address to open."); return; }
+    aboutLinkOpen(href, e);
+  }, false);
+}catch(e){ console.warn("[about.link] listener not registered:", e); }
+
 
 /* Boot-brick guard: registered inside its own try/catch so this listener still goes on
    even if the pre-paint hook above were to throw. init() keeps its own try/catch. */

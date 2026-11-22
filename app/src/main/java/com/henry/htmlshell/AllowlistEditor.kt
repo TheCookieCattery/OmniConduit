@@ -33,7 +33,7 @@ object AllowlistEditor {
             setPadding(pad, pad, pad, pad)
         }
 
-        val builtIns = ALLOWED_HTTPS_HOSTS.sorted()
+        val builtIns = ALLOWED_HTTPS_BUILTINS.sorted()
         var extras = readAllowedHttpsExtras(context).sorted().toMutableList()
 
         val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -104,7 +104,7 @@ object AllowlistEditor {
                 toast(context, "Invalid host: ${raw?.trim().orEmpty()}")
                 return
             }
-            if (host in ALLOWED_HTTPS_HOSTS) {
+            if (host in ALLOWED_HTTPS_BUILTINS) {
                 toast(context, "Already built in: $host")
                 input.setText("")
                 return

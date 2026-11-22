@@ -99,6 +99,27 @@ val ALLOWED_HTTPS_HOSTS = setOf(
 )
 
 /**
+ * Project / support links shown on Settings → About (both shells). Exact host match
+ * ONLY: isAllowedHttps() never dot-anchors a subdomain onto these, because
+ * github.com would then also admit gist.github.com and ko-fi.com would admit
+ * anything.ko-fi.com. The www. entries are listed because the matcher is exact.
+ */
+val ALLOWED_SUPPORT_HOSTS = setOf(
+    "github.com",
+    "www.github.com",
+    "ko-fi.com",
+    "www.ko-fi.com"
+)
+
+/** Every built-in host. ALLOWED_HTTPS_HOSTS keeps its long-standing meaning and
+ *  set contents; this is the union the merge and the About-sourced matcher use. */
+val ALLOWED_HTTPS_BUILTINS = ALLOWED_HTTPS_HOSTS + ALLOWED_SUPPORT_HOSTS
+
+/** Hosts whose dot-anchored subdomains are allowed (provider API hosts).
+ *  Support hosts are deliberately absent — see ALLOWED_SUPPORT_HOSTS. */
+val ALLOWED_HTTPS_SUBDOMAIN_ROOTS: Set<String> = ALLOWED_HTTPS_HOSTS
+
+/**
  * User-added hosts live in their own prefs file, NOT htmlshell_migration.
  * Stored as a String set of bare lowercase hosts (no scheme, no path, no port).
  */
@@ -137,7 +158,7 @@ fun writeAllowedHttpsExtras(context: Context, hosts: Collection<String>): Set<St
 
 /** Defaults + extras. */
 fun mergedAllowedHttpsHosts(context: Context): Set<String> =
-    ALLOWED_HTTPS_HOSTS + readAllowedHttpsExtras(context)
+    ALLOWED_HTTPS_BUILTINS + readAllowedHttpsExtras(context)
 
 /**
  * UI prefs that belong to the shell rather than to the network policy. They live in
@@ -174,9 +195,17 @@ fun writeDoubleBackHints(context: Context, value: Int) {
         .apply()
 }
 
+/**
+ * Exact host match against built-ins + extras, plus a dot-anchored subdomain match
+ * that applies ONLY to ALLOWED_HTTPS_SUBDOMAIN_ROOTS (provider API hosts) and to
+ * user-added extras. Support hosts (github.com, ko-fi.com and their www. forms)
+ * are exact-only, so gist.github.com and anything.ko-fi.com stay blocked.
+ */
 fun isAllowedHttps(url: Uri, context: Context): Boolean {
     if (url.scheme != "https") return false
     val host = url.host?.lowercase() ?: return false
-    val merged = mergedAllowedHttpsHosts(context)
-    return host in merged || merged.any { host.endsWith(".$it") }
+    val extras = readAllowedHttpsExtras(context)
+    if (host in ALLOWED_HTTPS_BUILTINS || host in extras) return true
+    val roots = ALLOWED_HTTPS_SUBDOMAIN_ROOTS + extras
+    return roots.any { host.endsWith(".$it") }
 }

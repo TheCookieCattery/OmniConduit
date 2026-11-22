@@ -2,6 +2,7 @@ package com.henry.htmlshell
 
 import android.Manifest
 import android.app.DownloadManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -44,6 +45,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLDecoder
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
 
@@ -476,15 +478,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            /* The backstop for an external link that reached the WebView without the page
+               preventing the default (an older cached page, or any anchor the About guard
+               does not own). Asset URLs still load in the shell; http(s) is handed to the
+               system browser through the same openExternal() the About handler uses;
+               everything else is cancelled. No host is ever loaded inside the WebView. */
             override fun shouldOverrideUrlLoading(
                 view: WebView,
                 request: WebResourceRequest
             ): Boolean {
-                return !isAssetUrl(request.url)
+                return openExternal(request.url)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                return !isAssetUrl(Uri.parse(url))
+                return openExternal(Uri.parse(url))
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -955,6 +962,113 @@ class MainActivity : ComponentActivity() {
 
     private fun loadUrl() {
         binding.webView.loadUrl("https://$ASSET_HOST/assets/chatbot-code.html")
+    }
+
+    /* ---------------- external links (About → Source / Support) ----------------
+       ONE opener, two callers: shouldOverrideUrlLoading (backstop) and the
+       HtmlShell.openExternal bridge (the path the page's .about-link handler uses).
+       The gate is NetworkPolicy.isAllowedHttps() — the SAME list shouldInterceptRequest
+       already enforces, never a second one. A host that fails it is a specific error,
+       not a navigation: nothing is ever loaded inside this WebView, and nothing leaves
+       the app for a host the outbound policy would refuse. */
+
+    /**
+     * Opens [uri] in the system browser. Returns null when it was handed off, or the
+     * specific failure reason. MAIN THREAD ONLY (startActivity + Toast); both callers
+     * reach it on the UI thread — the WebView client override and openExternalAsync.
+     */
+    private fun safeOpenExternal(uri: Uri): String? {
+        val reason = externalOpenError(uri) ?: try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            null
+        } catch (e: ActivityNotFoundException) {
+            "No app on this device can open " + uri.host + "."
+        } catch (e: SecurityException) {
+            "The system refused to open " + uri.host + "."
+        }
+        if (reason != null) {
+            val shown = "External open failed: " + reason
+            Log.w("HtmlShellLink", shown + " (" + uri + ")")
+            toast(shown)
+        }
+        return reason
+    }
+
+    /** Gate shared by both callers: null = allowed to open, else the reason it may not. */
+    private fun externalOpenError(uri: Uri): String? {
+        if (uri.scheme != "https") {
+            return "Only https links can leave the app (this one is " + uri.scheme + ")."
+        }
+        if (!isAllowedHttps(uri, this)) {
+            return "Outbound host " + (uri.host ?: "?") + " is not on the allowlist." +
+                " Add it in Settings → allowlist, then try again."
+        }
+        return null
+    }
+
+    /**
+     * shouldOverrideUrlLoading body. Returns true when the WebView must NOT load the URL
+     * itself; an asset URL is the only thing that returns false.
+     */
+    internal fun openExternal(uri: Uri): Boolean {
+        if (isAssetUrl(uri)) return false
+        if (uri.scheme == "http" || uri.scheme == "https") safeOpenExternal(uri)
+        return true
+    }
+
+    /**
+     * JS API: HtmlShell.openExternal(url, callbackName) -> void. MainActivity's half of it:
+     * the answer is delivered later through window[callbackName] as a JSON string,
+     * {"ok":true} or {"ok":false,"error":"<specific reason>"}.
+     * Called by the page's .about-link handler. Only an absolute https URL is accepted
+     * (no relative or javascript: target can get through), and the SAME gate as the
+     * backstop above applies. The answer goes back to JS, so the page shows the reason
+     * even when the page is in a state where a native Toast would be missed.
+     */
+    internal fun openExternalJson(raw: String?): String {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return "{\"ok\":false,\"error\":\"No link URL was supplied.\"}"
+        if (!text.startsWith("https://", ignoreCase = true)) {
+            return "{\"ok\":false,\"error\":\"Only https links can leave the app.\"}"
+        }
+        val uri = try {
+            Uri.parse(text)
+        } catch (e: Exception) {
+            return "{\"ok\":false,\"error\":\"That link is not a usable URL.\"}"
+        }
+        return try {
+            val reason = safeOpenExternal(uri)
+            if (reason == null) "{\"ok\":true}"
+            else JSONObject().put("ok", false).put("error", reason).toString()
+        } catch (e: Exception) {
+            Log.w("HtmlShellLink", "openExternal failed", e)
+            JSONObject().put("ok", false)
+                .put("error", "External open failed: " + (e.message ?: "unknown error"))
+                .toString()
+        }
+    }
+
+    /**
+     * Bridge entry used by HtmlShellBridge.openExternal. The page passes a JS callback
+     * NAME (never an object), which is invoked with the JSON answer on the UI thread.
+     * Keeping the callback crossing one-way means a finished activity can never call
+     * back into a dead WebView, and the page always gets {ok} or a specific error.
+     */
+    internal fun openExternalAsync(raw: String?, callbackName: String?) {
+        val cb = callbackName?.trim().orEmpty()
+        mainHandler.post {
+            val answer = if (isFinishing || isDestroyed) {
+                "{\"ok\":false,\"error\":\"External open failed: the app is closing.\"}"
+            } else {
+                openExternalJson(raw)
+            }
+            if (cb.isNotEmpty() && cb.all { it.isLetterOrDigit() || it == '_' || it == '$' }) {
+                binding.webView.evaluateJavascript(
+                    "try{window['" + cb + "'](" + JSONObject.quote(answer) + ");}catch(e){}",
+                    null
+                )
+            }
+        }
     }
 
     companion object {
