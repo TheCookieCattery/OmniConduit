@@ -31,3 +31,8 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+.jsdom-tmp/
+NUKE_SURVEY.md
+POLICY_SCAN.md
+SURVEY.md
