@@ -36,3 +36,6 @@ google-services.json
 NUKE_SURVEY.md
 POLICY_SCAN.md
 SURVEY.md
+
+.dsh-continuity-test.mjs
+.dsh-extract-check.mjs
