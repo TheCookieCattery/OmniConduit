@@ -1,15 +1,24 @@
 # OmniConduit
 
-AI chat, planning, and coding environment for Android and desktop, with support for long chats and source citations.
+Cache-optimized AI chat, planning, and coding environment for Android and desktop, with support for long chats and source citations.
 A private workshop on your phone or computer. Talk with an AI, plan a small tool, have the AI build it, and try it on the same device.
 
 <a class="about-link" href="https://ko-fi.com/thecookiecattery">**Support**</a> me with a coffee, or a can for the cats if the app helps you in some way.
 
-<p>
-  <img src="Example/cite.jpg" width="280" alt="Cite reference source so you can check the answer later.">
-  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="Example/code.jpg" width="280" alt="An onboard micro-app running inside OmniConduit.">
-</p>
+<table>
+<tr>
+<td width="50%">
+<img src="Example/cite.jpg" alt="Cite mode">
+<br>
+Cite marks the sentences in the source and page.
+</td>
+<td width="50%">
+<img src="Example/code.jpg" alt="Onboard micro-app">
+<br>
+An onboard micro-app, running inside OmniConduit.
+</td>
+</tr>
+</table>
 
 Cite marks the sentence it used, and names the source and page.
 
