@@ -28,7 +28,7 @@ An onboard micro-app, running inside OmniConduit.
 **Chat** is everyday talk. Attach a file or a photo, turn web search on or off, and choose how long and how careful the reply should be. For a long thread with one ongoing thread — a role-play, a serial, a project you keep coming back to — turn on Continuity. On a blank chat, press and hold the empty Send button. Continuity keeps a running summary of what still matters, so later replies stay on the same track.
 
 **Cite** is for when the answer has to come from papers you supplied: a PDF, a text file, or a page you added to that chat. It names the source and the page, and it refuses if the material is not there. Use it for “what does this document say?” 
-Do not use it for general questions, brainstorming, or anything that needs the open web. Attach the document and discuss in Chat mode instead
+Do not use it for general questions, brainstorming, or anything that needs the open web. Attach the document and discuss in Chat mode instead. Will spend more tokens for accuracy.
 
 **Plan** turns an idea into a brief: goal, features, how it should look, and limits. It does not build the micro-app. When the brief looks right, hand it to Code.
 
